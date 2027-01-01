@@ -1,6 +1,7 @@
 // An entry and the working copies of its revisions are pages of their own. What an
 // editor has open beside the fields comes along from one to the other: the form's tab,
-// the history drawer and live preview.
+// the history drawer and live preview. Only the history that a copy is opened from closes:
+// it would lie over the copy.
 let open = null
 
 export default function carryOpen(hook) {
@@ -14,9 +15,10 @@ export default function carryOpen(hook) {
   const onLeaving = ({ detail }) => {
     const to = detail?.kind === 'redirect' ? detail.to : detail?.pop && !detail.patch && detail.href
     if (!to || new URL(to).pathname !== path) return
+    const toCopy = new URL(to).searchParams.has('copy')
     open = {
       tab: find('[data-form-tab][aria-pressed="true"]')?.dataset.formTab,
-      history: find(`[aria-controls="${drawer}"][aria-expanded="true"]`) &&
+      history: !toCopy && find(`[aria-controls="${drawer}"][aria-expanded="true"]`) &&
         find(`#${drawer} [role="tab"][aria-selected="true"]`)?.id,
       preview: !!find('.form-content.with-live-preview'),
     }

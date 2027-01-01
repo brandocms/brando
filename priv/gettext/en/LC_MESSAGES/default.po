@@ -7492,6 +7492,11 @@ msgstr ""
 msgid "Delete reference %{name}?"
 msgstr ""
 
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "Delete revision"
+msgstr ""
+
 #: lib/brando_admin/live/sites/notifications_live.ex
 #, elixir-autogen, elixir-format
 msgid "Delete route"
@@ -7581,11 +7586,6 @@ msgstr ""
 #: lib/brando_admin/components/form/var_layout.ex
 #, elixir-autogen, elixir-format
 msgid "Delete variable %{key}?"
-msgstr ""
-
-#: lib/brando_admin/components/form/revisions_drawer.ex
-#, elixir-autogen, elixir-format
-msgid "Delete version"
 msgstr ""
 
 #: lib/brando_admin/components/video_picker.ex
@@ -17190,14 +17190,14 @@ msgstr ""
 msgid "Proposed"
 msgstr ""
 
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "Protect revision"
+msgstr ""
+
 #: lib/brando_admin/live/sites/utils_live.ex
 #, elixir-autogen, elixir-format
 msgid "Protect this site at its static host. Brando cannot restrict access to published files."
-msgstr ""
-
-#: lib/brando_admin/components/form/revisions_drawer.ex
-#, elixir-autogen, elixir-format
-msgid "Protect version"
 msgstr ""
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
@@ -19291,6 +19291,11 @@ msgstr ""
 msgid "Revision #%{revision} was not published as scheduled: the entry was in the trash"
 msgstr ""
 
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "Revision %{revision} is now in the entry."
+msgstr ""
+
 #: lib/brando_admin/components/form/working_copy.ex
 #, elixir-autogen, elixir-format
 msgid "Revision %{revision} is open as a working copy."
@@ -19588,20 +19593,20 @@ msgstr ""
 msgid "Save an rsync target first."
 msgstr ""
 
-#: lib/brando_admin/components/form.ex
 #: lib/brando_admin/components/form/entry_skeleton.ex
+#: lib/brando_admin/components/form/working_copy.ex
 #: lib/brando_admin/components/shortcut_sheet.ex
 #, elixir-autogen, elixir-format
 msgid "Save and close"
 msgstr "Save and close"
 
-#: lib/brando_admin/components/form.ex
+#: lib/brando_admin/components/form/working_copy.ex
 #: lib/brando_admin/components/shortcut_sheet.ex
 #, elixir-autogen, elixir-format
 msgid "Save and continue editing"
 msgstr ""
 
-#: lib/brando_admin/components/form.ex
+#: lib/brando_admin/components/form/working_copy.ex
 #, elixir-autogen, elixir-format
 msgid "Save and create new"
 msgstr ""
@@ -19718,6 +19723,26 @@ msgstr ""
 #: lib/brando_admin/components/two_factor.ex
 #, elixir-autogen, elixir-format
 msgid "Save these recovery codes somewhere safe, away from your phone, such as a password manager. Each one signs you in once if you lose your authenticator app. They are not shown again."
+msgstr ""
+
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "Save to the entry"
+msgstr ""
+
+#: lib/brando_admin/components/form/working_copy.ex
+#, elixir-autogen, elixir-format
+msgid "Save to the entry and close"
+msgstr ""
+
+#: lib/brando_admin/components/form/working_copy.ex
+#, elixir-autogen, elixir-format
+msgid "Save to the entry and continue editing"
+msgstr ""
+
+#: lib/brando_admin/components/form/working_copy.ex
+#, elixir-autogen, elixir-format
+msgid "Save to the entry and create new"
 msgstr ""
 
 #: lib/brando_admin/live/sites/mcp_live.ex
@@ -19921,7 +19946,7 @@ msgstr ""
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
-msgid "Schedule version"
+msgid "Schedule revision"
 msgstr ""
 
 #: lib/brando_admin/components/entry_review.ex
@@ -25578,7 +25603,7 @@ msgstr ""
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
-msgid "Unprotect version"
+msgid "Unprotect revision"
 msgstr ""
 
 #: lib/brando_admin/components/activity.ex
@@ -26773,11 +26798,6 @@ msgstr ""
 msgid "What is this group for?"
 msgstr ""
 
-#: lib/brando_admin/components/form/revisions_drawer.ex
-#, elixir-autogen, elixir-format
-msgid "What is unsaved in the entry stays there until the working copy is saved."
-msgstr ""
-
 #: lib/brando_admin/live/sites/seo_live.ex
 #, elixir-autogen, elixir-format
 msgid "What the AI reads"
@@ -26886,6 +26906,16 @@ msgstr ""
 #: lib/brando_admin/components/form/alternates_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "When you have selected more than 1 connection, you can ensure that the child alternates are linked together as well."
+msgstr ""
+
+#: lib/brando_admin/components/form/working_copy.ex
+#, elixir-autogen, elixir-format
+msgid "When you save, it goes into the entry."
+msgstr ""
+
+#: lib/brando_admin/components/form/working_copy.ex
+#, elixir-autogen, elixir-format
+msgid "When you save, it goes into the published entry."
 msgstr ""
 
 #: lib/brando_admin/components/form/input/render_var.ex
@@ -27578,6 +27608,11 @@ msgstr ""
 #: lib/brando_admin/components/form/input.ex
 #, elixir-autogen, elixir-format
 msgid "Your timezone is"
+msgstr ""
+
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "Your unsaved changes stay in the entry while you work on the copy. Where the copy has something else, it replaces them when you save it."
 msgstr ""
 
 #: lib/brando/notifications/email.ex

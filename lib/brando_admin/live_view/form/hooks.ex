@@ -1217,7 +1217,7 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
   defp handle_hooks_dirty_fields_info({:dirty_fields, fields, user_id}, socket) do
     socket =
       if user_id == socket.assigns.current_user.id do
-        Brando.presence().update_dirty_fields(socket.assigns.uri.path, user_id, fields)
+        Brando.presence().update_dirty_fields(socket.assigns.previous_presence_path, user_id, fields)
         socket
       else
         BrandoAdmin.Hooks.push_dirty_fields(socket, user_id, fields)
@@ -1236,7 +1236,7 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
     socket =
       cond do
         tab == BrandoAdmin.Presence.tab() ->
-          schedule_active_field_write(socket.assigns.uri.path, field)
+          schedule_active_field_write(socket.assigns.previous_presence_path, field)
           socket
 
         user_id == socket.assigns.current_user.id ->

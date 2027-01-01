@@ -45,7 +45,7 @@ defmodule BrandoAdmin.Hooks do
       # A view can be present at another view's URL: the frontend editor
       # tracks itself at the admin form of the entry it edits (see
       # `BrandoAdmin.FrontendEdit.EditorLive`).
-      path = socket.assigns[:presence_path] || uri.path
+      path = socket.assigns[:presence_path] || present_at(uri, params)
       previous = socket.assigns[:previous_presence_path]
 
       if previous && previous != path do
@@ -168,6 +168,10 @@ defmodule BrandoAdmin.Hooks do
   def handle_info(_event, socket) do
     {:cont, socket}
   end
+
+  # An editor in a working copy (`Form.WorkingCopy`) is there, and not in the entry
+  defp present_at(%{path: path}, %{"revision" => _, "copy" => copy}) when is_binary(copy), do: path <> "?copy=" <> copy
+  defp present_at(%{path: path}, _params), do: path
 
   defp assign_uri_presences(socket, path) do
     socket = assign(socket, presences: %{}, presence_ids: %{})

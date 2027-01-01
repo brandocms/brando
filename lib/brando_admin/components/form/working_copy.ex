@@ -116,8 +116,12 @@ defmodule BrandoAdmin.Components.Form.WorkingCopy do
 
   attr :id, :string, required: true
   attr :copy, :map, required: true, doc: "with the fields it is from before, in words (`:older_than`)"
+  attr :published?, :boolean, default: false, doc: "whether the entry it goes into is"
 
-  @doc "Says above the form which revision it shows, with the way back to the entry."
+  @doc """
+  Says above the form which revision it shows and where a save of it goes, with the way
+  back to the entry.
+  """
   def notice(assigns) do
     ~H"""
     <div :if={@copy} id={@id} class="tab-notice tab-notice--banner" role="status" data-testid="working-copy-notice">
@@ -125,6 +129,9 @@ defmodule BrandoAdmin.Components.Form.WorkingCopy do
         <Brando.HTML.Icon.icon name="rotate-ccw-clock" class="tab-notice-icon" />
         <span>
           {gettext("Revision %{revision} is open as a working copy.", revision: @copy.revision)}
+          {if @published?,
+            do: gettext("When you save, it goes into the published entry."),
+            else: gettext("When you save, it goes into the entry.")}
           <span :if={@copy[:older_than]}>
             {gettext("It is from before these fields, which keep what the entry has now: %{fields}.",
               fields: @copy.older_than
@@ -136,6 +143,15 @@ defmodule BrandoAdmin.Components.Form.WorkingCopy do
     </div>
     """
   end
+
+  @doc "What a button that saves says, which in a copy puts it into the entry."
+  @spec save_label(t() | nil, :close | :stay | :new) :: String.t()
+  def save_label(nil, :close), do: gettext("Save and close")
+  def save_label(nil, :stay), do: gettext("Save and continue editing")
+  def save_label(nil, :new), do: gettext("Save and create new")
+  def save_label(_copy, :close), do: gettext("Save to the entry and close")
+  def save_label(_copy, :stay), do: gettext("Save to the entry and continue editing")
+  def save_label(_copy, :new), do: gettext("Save to the entry and create new")
 
   @doc "What the address of this page names of the entry, for its form: nothing when that is the entry."
   @spec found(module(), term()) :: found()

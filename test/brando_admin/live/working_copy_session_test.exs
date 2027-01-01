@@ -69,6 +69,41 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     assert Repo.reload!(c.article).title == "In the copy"
   end
 
+  test "a copy says where its save goes, and its editor isn't in the entry", c do
+    save_button = ".form-tool-save-button"
+    await(fn -> Enum.sort(faces(c.b)) == Enum.sort([c.ann.id, c.bob.id]) end)
+    assert has_element?(c.a, save_button, "Save and close")
+    number = revision!(c.article, c.ann)
+    a = open_revision(c.a, number)
+
+    notice = "[data-testid=working-copy-notice]"
+    assert has_element?(a, notice, "Revision #{number} is open as a working copy.")
+    assert has_element?(a, notice, "When you save, it goes into the entry.")
+    assert has_element?(a, save_button, "Save to the entry")
+    await(fn -> faces(c.b) == [c.bob.id] end)
+    assert faces(a) == [c.ann.id]
+
+    Brando.endpoint().subscribe("user:#{c.ann.id}")
+    save(a)
+    message = "Revision #{number} is now in the entry."
+    assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: ^message}}
+  end
+
+  test "a copy of a published entry says that its save is published", c do
+    c.article |> Ecto.Changeset.change(status: :published) |> Repo.update!()
+    a = c |> tab_conn("tab-p") |> open(c.article) |> open_revision(revision!(c.article, c.ann))
+    assert has_element?(a, "[data-testid=working-copy-notice]", "When you save, it goes into the published entry.")
+  end
+
+  defp faces(view) do
+    for id <-
+          view
+          |> render()
+          |> Floki.parse_document!()
+          |> Floki.attribute(".page-presences [data-presence-user-id]", "data-presence-user-id"),
+        do: String.to_integer(id)
+  end
+
   for mode <- [:legacy, :groups] do
     @tag mode: mode
     test "stored as a revision, the copy leaves everybody's work as it was, #{mode}", c do

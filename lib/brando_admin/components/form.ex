@@ -4518,7 +4518,11 @@ defmodule BrandoAdmin.Components.Form do
             {render_slot(@instructions)}
           </div>
 
-          <WorkingCopy.notice id={"#{@id}-working-copy"} copy={@copy_notice} />
+          <WorkingCopy.notice
+            id={"#{@id}-working-copy"}
+            copy={@copy_notice}
+            published?={Map.get(@entry, :status) == :published}
+          />
 
           <TabNotice.render
             id={"#{@id}-tab-notice"}
@@ -4686,11 +4690,11 @@ defmodule BrandoAdmin.Components.Form do
                   phx-click={JS.dispatch("brando:save-entry")}
                   type="button"
                   class="form-tool-save-button"
-                  title={gettext("Save and close")}
+                  title={WorkingCopy.save_label(@copy, :close)}
                   disabled={!@tab_editing?}
                 >
                   <.icon name="check" class="s" />
-                  <span>{gettext("Save and close")}</span>
+                  <span>{if @copy, do: gettext("Save to the entry"), else: WorkingCopy.save_label(nil, :close)}</span>
                 </button>
                 <SplitDropdown.render
                   id="save-dropdown"
@@ -4701,17 +4705,17 @@ defmodule BrandoAdmin.Components.Form do
                     value="close"
                     event={JS.dispatch("brando:save-entry")}
                   >
-                    {gettext("Save and close")}<Primitives.shortcut key="S" shift class="menu-item-hint" />
+                    {WorkingCopy.save_label(@copy, :close)}<Primitives.shortcut key="S" shift class="menu-item-hint" />
                   </Button.dropdown>
                   <Button.dropdown value="stay" event={JS.dispatch("brando:save-entry", detail: %{stay: true})}>
-                    {gettext("Save and continue editing")}<Primitives.shortcut key="S" class="menu-item-hint" />
+                    {WorkingCopy.save_label(@copy, :stay)}<Primitives.shortcut key="S" class="menu-item-hint" />
                   </Button.dropdown>
                   <Button.dropdown
                     :if={can_create_new?(@schema)}
                     value="new"
                     event={JS.dispatch("brando:save-entry", detail: %{mode: "new"})}
                   >
-                    {gettext("Save and create new")}
+                    {WorkingCopy.save_label(@copy, :new)}
                   </Button.dropdown>
                   <Button.dropdown
                     :if={Translation.source?(@translation)}
@@ -4886,7 +4890,7 @@ defmodule BrandoAdmin.Components.Form do
             disabled={!@tab_editing?}
             processing={@processing}
             form_id={@id}
-            label={gettext("Save and close")}
+            label={WorkingCopy.save_label(@copy, :close)}
             shortcut={%{key: "S", shift: true}}
             icon="check"
             class="btn btn--lg btn--save submit-button"
@@ -6875,14 +6879,18 @@ defmodule BrandoAdmin.Components.Form do
     save = Map.put(save, :blocks_left, blocks_left(socket, save, entry))
     socket = remember_saved_rows(socket, entry, save)
 
-    tell_saved(save)
+    tell_saved(socket, save)
     finish_save(socket, entry, baseline, save, &redirect_after_save_with_blocks(&1, entry, stale?, save))
   end
 
-  # A form that stays open says itself that it is saved (`DraftRecovery`)
-  defp tell_saved(%{save_redirect_target: :self}), do: :ok
+  # A form that stays open says itself that it is saved (`DraftRecovery`), but not where a
+  # working copy went
+  defp tell_saved(%{assigns: %{copy: %{revision: revision}}}, _save),
+    do: send(self(), {:toast, gettext("Revision %{revision} is now in the entry.", revision: revision)})
 
-  defp tell_saved(%{schema: schema, mutation_type: mutation_type}) do
+  defp tell_saved(_socket, %{save_redirect_target: :self}), do: :ok
+
+  defp tell_saved(_socket, %{schema: schema, mutation_type: mutation_type}) do
     singular = Brando.Blueprint.get_singular(schema)
     message = Gettext.dgettext(Brando.Gettext, "mutations", "#{mutation_type}", singular: singular)
     send(self(), {:toast, String.capitalize(message)})
@@ -7197,7 +7205,7 @@ defmodule BrandoAdmin.Components.Form do
     maybe_run_form_after_save(save.form_blueprint, entry, current_user)
     baseline = announce_save(socket, entry, save)
     socket = remember_saved_rows(socket, entry, save)
-    tell_saved(save)
+    tell_saved(socket, save)
     finish_save(socket, entry, baseline, save, &redirect_after_save(&1, entry, stale?, save))
   end
 

@@ -5,6 +5,8 @@ import { alertConfirm, alertWarning } from '../../alerts'
  *
  * The dialog's text comes from the element: `phx-confirm-click-message`, and
  * optionally `-title`, `-confirm` and `-cancel` for the heading and buttons.
+ * With `phx-confirm-click-when`, a selector, it only asks while the page has such an
+ * element.
  * With `phx-confirm-click-describe` the hook first asks the LiveView (that
  * event, with the element's `phx-value-id`) and uses the title, message and
  * labels it replies with — for text that depends on the entry, like what a
@@ -58,6 +60,12 @@ export default app => ({
 
       // A menu the action sat in closes, rather than staying open over the dialog.
       this.el.closest('.dropdown-content')?.classList.add('hidden')
+      const when = this.el.getAttribute('phx-confirm-click-when')
+      if (when && !document.querySelector(when)) {
+        app.liveSocket.execJS(this.el, event)
+        return
+      }
+
       const destructive = this.el.hasAttribute('phx-confirm-click-destructive')
 
       const confirm = ({ title, message, html, confirm, cancel, choice, values }) =>

@@ -2465,12 +2465,12 @@ msgstr "Aktiver for %{environment}"
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Activate revision"
-msgstr "Aktivér versjon"
+msgstr "Aktivér revisjon"
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Activate revision %{revision}?"
-msgstr "Aktivere versjon %{revision}?"
+msgstr "Aktivere revisjon %{revision}?"
 
 #: lib/brando_admin/live/sites/asset_live.ex
 #, elixir-autogen, elixir-format
@@ -2480,7 +2480,7 @@ msgstr "Aktiverte %{name}"
 #: lib/brando_admin/components/activity.ex
 #, elixir-autogen, elixir-format
 msgid "Activated revision #%{revision}, as scheduled"
-msgstr "Aktiverte versjon #%{revision}, som planlagt"
+msgstr "Aktiverte revisjon #%{revision}, som planlagt"
 
 #: lib/brando_admin/components/form/block/render.ex
 #: lib/brando_admin/components/form/draft_preview.ex
@@ -2511,7 +2511,7 @@ msgstr "Aktive filtre"
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Active, protected, or scheduled revisions cannot be deleted."
-msgstr "Aktive, beskyttede eller planlagte versjoner kan ikke slettes."
+msgstr "Aktive, beskyttede eller planlagte revisjoner kan ikke slettes."
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #: lib/brando_admin/live/sites/activity_live.ex
@@ -3404,7 +3404,7 @@ msgstr "En annen endring av det samme innholdet ble lagret i samme øyeblikk, og
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Another change to the same content was saved at the same moment, and the revision was not activated. Activate it again."
-msgstr "En annen endring av det samme innholdet ble lagret i samme øyeblikk, og versjonen ble ikke aktivert. Aktiver den igjen."
+msgstr "En annen endring av det samme innholdet ble lagret i samme øyeblikk, og revisjonen ble ikke aktivert. Aktiver den igjen."
 
 #: lib/brando_admin/live/sites/mcp_live.ex
 #, elixir-autogen, elixir-format
@@ -4441,7 +4441,7 @@ msgstr "Brando lagrer ingen SSH-nøkkel for dette nettstedet: stien til publiser
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen, elixir-format
 msgid "Brando was updated while that revision was open as a working copy, and this can't be restored. Open the revision again, and copy or download what you need from here."
-msgstr "Brando ble oppdatert mens den versjonen var åpen som arbeidskopi, og dette kan ikke gjenopprettes. Åpne versjonen på nytt, og kopier eller last ned det du trenger herfra."
+msgstr "Brando ble oppdatert mens den revisjonen var åpen som arbeidskopi, og dette kan ikke gjenopprettes. Åpne revisjonen på nytt, og kopier eller last ned det du trenger herfra."
 
 #: lib/brando_admin/components/form/entry_header.ex
 #, elixir-autogen, elixir-format
@@ -4757,7 +4757,7 @@ msgstr "Avbryt planlegging"
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Cancel scheduled publishing for this revision?"
-msgstr "Avbryte planlagt publisering for denne versjonen?"
+msgstr "Avbryte planlagt publisering for denne revisjonen?"
 
 #: lib/brando_admin/live/sites/environment_live.ex
 #, elixir-autogen, elixir-format
@@ -5816,12 +5816,12 @@ msgstr "Sammenlign på nytt"
 #: lib/brando_admin/live/sites/activity_live.ex
 #, elixir-autogen, elixir-format
 msgid "Compare revisions"
-msgstr "Sammenlign versjoner"
+msgstr "Sammenlign revisjoner"
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Compare revisions without changing your work. Select a revision number to open it as a working copy, beside the entry."
-msgstr "Sammenlign versjoner uten å endre arbeidet ditt. Velg et versjonsnummer for å åpne versjonen som en arbeidskopi, ved siden av oppføringen."
+msgstr "Sammenlign revisjoner uten å endre arbeidet ditt. Velg et revisjonsnummer for å åpne revisjonen som arbeidskopi, ved siden av oppføringen."
 
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen
@@ -6679,7 +6679,7 @@ msgstr "Klarte ikke lagre modulen. Sjekk de markerte feltene."
 #: lib/brando_admin/components/form.ex
 #, elixir-autogen, elixir-format
 msgid "Could not save revision"
-msgstr "Klarte ikke lagre versjonen"
+msgstr "Klarte ikke lagre revisjonen"
 
 #: lib/brando_admin/live/images/alt_text_live.ex
 #, elixir-autogen, elixir-format
@@ -7492,6 +7492,11 @@ msgstr "Slett referansen %{name}"
 msgid "Delete reference %{name}?"
 msgstr "Slette referansen %{name}?"
 
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "Delete revision"
+msgstr "Slett revisjon"
+
 #: lib/brando_admin/live/sites/notifications_live.ex
 #, elixir-autogen, elixir-format
 msgid "Delete route"
@@ -7545,7 +7550,7 @@ msgstr "Slette denne varslingsruten?"
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Delete this revision permanently?"
-msgstr "Slette denne versjonen permanent?"
+msgstr "Slette denne revisjonen permanent?"
 
 #: lib/brando_admin/live/content/shared_library_live.ex
 #, elixir-autogen, elixir-format
@@ -7582,11 +7587,6 @@ msgstr "Slett variabelen %{key}"
 #, elixir-autogen, elixir-format
 msgid "Delete variable %{key}?"
 msgstr "Slette variabelen %{key}?"
-
-#: lib/brando_admin/components/form/revisions_drawer.ex
-#, elixir-autogen, elixir-format
-msgid "Delete version"
-msgstr "Slett versjon"
 
 #: lib/brando_admin/components/video_picker.ex
 #, elixir-autogen, elixir-format
@@ -9448,7 +9448,7 @@ msgstr "Alt kan leses"
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Everything that happened to this entry, including publishing, trash and restores. Open a revision to see or reuse its content."
-msgstr "Alt som har skjedd med denne oppføringen, også publisering, papirkurv og gjenoppretting. Åpne en versjon for å se eller gjenbruke innholdet."
+msgstr "Alt som har skjedd med denne oppføringen, også publisering, papirkurv og gjenoppretting. Åpne en revisjon for å se eller gjenbruke innholdet."
 
 #: lib/brando_admin/live/sites/impact_live.ex
 #, elixir-autogen, elixir-format
@@ -9650,7 +9650,7 @@ msgstr "Klarte ikke importere moduler: %{reason}"
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Failed to load revisions."
-msgstr "Klarte ikke laste versjoner."
+msgstr "Klarte ikke laste revisjoner."
 
 #: lib/brando_admin/components/release_changes.ex
 #, elixir-autogen, elixir-format
@@ -12592,7 +12592,7 @@ msgstr "Last inn flere"
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Load more revisions"
-msgstr "Last flere versjoner"
+msgstr "Last flere revisjoner"
 
 #: lib/brando_admin/live/sites/activity_live.ex
 #, elixir-autogen, elixir-format
@@ -12622,7 +12622,7 @@ msgstr "Laster bilde..."
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Loading revisions..."
-msgstr "Laster versjoner …"
+msgstr "Laster revisjoner …"
 
 #: lib/brando_admin/live/sites/seo_live.ex
 #, elixir-autogen, elixir-format
@@ -12912,7 +12912,7 @@ msgstr "Utført av"
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen, elixir-format
 msgid "Made in revision %{number}"
-msgstr "Laget i versjon %{number}"
+msgstr "Laget i revisjon %{number}"
 
 #: lib/brando_admin/live/sites/utils_live.ex
 #, elixir-autogen, elixir-format
@@ -14593,7 +14593,7 @@ msgstr "Ingen løste notater."
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "No revisions have been stored yet."
-msgstr "Ingen versjoner er lagret ennå."
+msgstr "Ingen revisjoner er lagret ennå."
 
 #: lib/brando_admin/live/sites/block_audit_live.ex
 #, elixir-autogen, elixir-format
@@ -15719,7 +15719,7 @@ msgstr[1] "%{count} til som du ikke har tilgang til"
 #: lib/brando_admin/components/activity.ex
 #, elixir-autogen, elixir-format
 msgid "One of these revisions is no longer kept, so they can't be compared."
-msgstr "En av disse versjonene er ikke lenger lagret, så de kan ikke sammenlignes."
+msgstr "En av disse revisjonene er ikke lenger lagret, så de kan ikke sammenlignes."
 
 #: lib/brando_admin/components/form/input/form_fields.ex
 #, elixir-autogen, elixir-format
@@ -16031,7 +16031,7 @@ msgstr "Åpne forslaget"
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Open revision %{revision} as a working copy?"
-msgstr "Åpne versjon %{revision} som en arbeidskopi?"
+msgstr "Åpne revisjon %{revision} som arbeidskopi?"
 
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen, elixir-format
@@ -17190,15 +17190,15 @@ msgstr "Foreslå endringer. Du går gjennom og godkjenner dem i Brando, under As
 msgid "Proposed"
 msgstr "Foreslått"
 
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "Protect revision"
+msgstr "Beskytt revisjon"
+
 #: lib/brando_admin/live/sites/utils_live.ex
 #, elixir-autogen, elixir-format
 msgid "Protect this site at its static host. Brando cannot restrict access to published files."
 msgstr "Beskytt nettstedet hos leverandøren av statisk hosting. Brando kan ikke begrense tilgangen til publiserte filer."
-
-#: lib/brando_admin/components/form/revisions_drawer.ex
-#, elixir-autogen, elixir-format
-msgid "Protect version"
-msgstr "Beskytt versjon"
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #: lib/brando_admin/live/users/groups_live.ex
@@ -17416,7 +17416,7 @@ msgstr "Publiseringer, planlagte revisjoner og utløp du har tilgang til, i %{ti
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Purge every inactive revision that is not protected or scheduled? This cannot be undone."
-msgstr "Slette alle inaktive versjoner som ikke er beskyttet eller planlagt? Dette kan ikke angres."
+msgstr "Slette alle inaktive revisjoner som ikke er beskyttet eller planlagt? Dette kan ikke angres."
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
@@ -17426,7 +17426,7 @@ msgstr "Slett inaktive versjoner"
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Purged %{count} revisions"
-msgstr "Slettet %{count} versjoner"
+msgstr "Slettet %{count} revisjoner"
 
 #: lib/brando_admin/components/crawler_policy.ex
 #, elixir-autogen, elixir-format
@@ -18583,7 +18583,7 @@ msgstr "Erstattet av en nyere versjon"
 #: lib/brando_admin/components/activity.ex
 #, elixir-autogen, elixir-format
 msgid "Replaced revision #%{revision}"
-msgstr "Erstattet versjon #%{revision}"
+msgstr "Erstattet revisjon #%{revision}"
 
 #: lib/brando_admin/components/activity.ex
 #, elixir-autogen, elixir-format
@@ -18643,7 +18643,7 @@ msgstr "GitHub-tilkobling"
 #: lib/brando_admin/components/form/input/blocks/markdown_source_block.ex
 #, elixir-autogen, elixir-format
 msgid "Repository updates will change this placement automatically after you save the entry. Restored revisions also follow the current source."
-msgstr "Oppdateringer i repositoryet endrer denne plasseringen automatisk etter at du lagrer oppføringen. Gjenopprettede versjoner følger også den gjeldende kilden."
+msgstr "Oppdateringer i repositoryet endrer denne plasseringen automatisk etter at du lagrer oppføringen. Gjenopprettede revisjoner følger også den gjeldende kilden."
 
 #: lib/brando_admin/live/sites/seo_live.ex
 #, elixir-autogen, elixir-format
@@ -18941,7 +18941,7 @@ msgstr "Gjenopprettet"
 #: lib/brando_admin/components/activity.ex
 #, elixir-autogen, elixir-format
 msgid "Restored a revision"
-msgstr "Gjenopprettet en versjon"
+msgstr "Gjenopprettet en revisjon"
 
 #: lib/brando_admin/components/activity.ex
 #, elixir-autogen, elixir-format
@@ -18951,7 +18951,7 @@ msgstr "Gjenopprettet fra papirkurven"
 #: lib/brando_admin/components/activity.ex
 #, elixir-autogen, elixir-format
 msgid "Restored revision #%{revision}"
-msgstr "Gjenopprettet versjon #%{revision}"
+msgstr "Gjenopprettet revisjon #%{revision}"
 
 #: lib/brando_admin/live/ai/guidance_live.ex
 #: lib/brando_admin/live/sites/mcp_live.ex
@@ -19262,7 +19262,7 @@ msgstr "Revisjon"
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Revision #%{from} → revision #%{to}"
-msgstr "Versjon #%{from} → versjon #%{to}"
+msgstr "Revisjon #%{from} → revisjon #%{to}"
 
 #: lib/brando_admin/components/entry_review.ex
 #: lib/brando_admin/components/form/revisions_drawer.ex
@@ -19274,42 +19274,47 @@ msgstr "Revisjon nr. %{number}"
 #: lib/brando_admin/live/sites/activity_live.ex
 #, elixir-autogen, elixir-format
 msgid "Revision #%{revision}"
-msgstr "Versjon #%{revision}"
+msgstr "Revisjon #%{revision}"
 
 #: lib/brando_admin/components/activity.ex
 #, elixir-autogen, elixir-format
 msgid "Revision #%{revision} was not published as scheduled: %{block} uses the module “%{module}”, which is in the trash"
-msgstr "Versjon #%{revision} ble ikke publisert som planlagt: %{block} bruker modulen «%{module}», som ligger i papirkurven"
+msgstr "Revisjon #%{revision} ble ikke publisert som planlagt: %{block} bruker modulen «%{module}», som ligger i papirkurven"
 
 #: lib/brando_admin/components/activity.ex
 #, elixir-autogen, elixir-format
 msgid "Revision #%{revision} was not published as scheduled: it is no longer valid"
-msgstr "Versjon #%{revision} ble ikke publisert som planlagt: den er ikke lenger gyldig"
+msgstr "Revisjon #%{revision} ble ikke publisert som planlagt: den er ikke lenger gyldig"
 
 #: lib/brando_admin/components/activity.ex
 #, elixir-autogen, elixir-format
 msgid "Revision #%{revision} was not published as scheduled: the entry was in the trash"
 msgstr "Revisjon #%{revision} ble ikke publisert som planlagt: oppføringen lå i papirkurven"
 
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "Revision %{revision} is now in the entry."
+msgstr "Revisjon %{revision} ligger nå i oppføringen."
+
 #: lib/brando_admin/components/form/working_copy.ex
 #, elixir-autogen, elixir-format
 msgid "Revision %{revision} is open as a working copy."
-msgstr "Versjon %{revision} er åpen som en arbeidskopi."
+msgstr "Revisjon %{revision} er åpen som arbeidskopi."
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Revision activated"
-msgstr "Versjon aktivert"
+msgstr "Revisjon aktivert"
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Revision deleted"
-msgstr "Versjon slettet"
+msgstr "Revisjon slettet"
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Revision error"
-msgstr "Versjonsfeil"
+msgstr "Revisjonsfeil"
 
 #: lib/brando_admin/live/calendar_live.ex
 #, elixir-autogen, elixir-format
@@ -19319,12 +19324,12 @@ msgstr "Revisjon publiseres"
 #: lib/brando_admin/components/form.ex
 #, elixir-autogen, elixir-format
 msgid "Revision saved"
-msgstr "Versjon lagret"
+msgstr "Revisjon lagret"
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Revisions"
-msgstr "Versjoner"
+msgstr "Revisjoner"
 
 #: lib/brando_admin/live/sites/mcp_live.ex
 #: lib/brando_admin/live/sites/site_live.ex
@@ -19588,20 +19593,20 @@ msgstr "Lagre tilgang"
 msgid "Save an rsync target first."
 msgstr "Lagre et rsync-mål først."
 
-#: lib/brando_admin/components/form.ex
 #: lib/brando_admin/components/form/entry_skeleton.ex
+#: lib/brando_admin/components/form/working_copy.ex
 #: lib/brando_admin/components/shortcut_sheet.ex
 #, elixir-autogen, elixir-format
 msgid "Save and close"
 msgstr "Lagre og lukk"
 
-#: lib/brando_admin/components/form.ex
+#: lib/brando_admin/components/form/working_copy.ex
 #: lib/brando_admin/components/shortcut_sheet.ex
 #, elixir-autogen, elixir-format
 msgid "Save and continue editing"
 msgstr "Lagre og redigér videre"
 
-#: lib/brando_admin/components/form.ex
+#: lib/brando_admin/components/form/working_copy.ex
 #, elixir-autogen, elixir-format
 msgid "Save and create new"
 msgstr "Lagre og opprett ny"
@@ -19719,6 +19724,26 @@ msgstr "Lagre oppføringen for å se de strukturerte dataene siden gir søkemoto
 #, elixir-autogen, elixir-format
 msgid "Save these recovery codes somewhere safe, away from your phone, such as a password manager. Each one signs you in once if you lose your authenticator app. They are not shown again."
 msgstr "Lagre disse gjenopprettingskodene et trygt sted, ikke på telefonen, for eksempel i en passordbehandler. Hver kode logger deg inn én gang hvis du mister autentiseringsappen. De vises ikke igjen."
+
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "Save to the entry"
+msgstr "Lagre i oppføringen"
+
+#: lib/brando_admin/components/form/working_copy.ex
+#, elixir-autogen, elixir-format
+msgid "Save to the entry and close"
+msgstr "Lagre i oppføringen og lukk"
+
+#: lib/brando_admin/components/form/working_copy.ex
+#, elixir-autogen, elixir-format
+msgid "Save to the entry and continue editing"
+msgstr "Lagre i oppføringen og fortsett å redigere"
+
+#: lib/brando_admin/components/form/working_copy.ex
+#, elixir-autogen, elixir-format
+msgid "Save to the entry and create new"
+msgstr "Lagre i oppføringen og opprett ny"
 
 #: lib/brando_admin/live/sites/mcp_live.ex
 #, elixir-autogen, elixir-format
@@ -19843,7 +19868,7 @@ msgstr "Lagrer upubliserte oversettelser i ditt navn uten gjennomgang: satt av %
 #: lib/brando_admin/components/form.ex
 #, elixir-autogen, elixir-format
 msgid "Saving a revision..."
-msgstr "Lagrer en versjon …"
+msgstr "Lagrer en revisjon …"
 
 #: lib/brando_admin/live/sites/site_live.ex
 #, elixir-autogen, elixir-format
@@ -19921,8 +19946,8 @@ msgstr "Planlegg live-bytte"
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
-msgid "Schedule version"
-msgstr "Planlegg versjon"
+msgid "Schedule revision"
+msgstr "Planlegg revisjon"
 
 #: lib/brando_admin/components/entry_review.ex
 #: lib/brando_admin/components/form/revisions_drawer.ex
@@ -19976,7 +20001,7 @@ msgstr "Planlagt publisering kunne ikke oppdateres."
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Scheduled revision for publishing"
-msgstr "Planlagt versjon for publisering"
+msgstr "Planlagt revisjon for publisering"
 
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
@@ -22385,7 +22410,7 @@ msgstr "Tilgangstokenet nedenfor."
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "The active revision cannot be scheduled."
-msgstr "Den aktive versjonen kan ikke planlegges."
+msgstr "Den aktive revisjonen kan ikke planlegges."
 
 #: lib/brando_admin/live/sites/notifications_live.ex
 #: lib/brando_admin/live/sites/webhooks_live.ex
@@ -23402,17 +23427,17 @@ msgstr "Den omvendte proxyen får ikke vite om den: den er en av installasjonens
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "The revision could not be activated."
-msgstr "Versjonen kunne ikke aktiveres."
+msgstr "Revisjonen kunne ikke aktiveres."
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "The revision could not be activated. %{reasons}. Load it, correct this and save it."
-msgstr "Versjonen kunne ikke aktiveres. %{reasons}. Last den inn, rett dette og lagre den."
+msgstr "Revisjonen kunne ikke aktiveres. %{reasons}. Last den inn, rett dette og lagre den."
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "The revision could not be activated. %{reasons}. This is locked for you: a superuser can activate the revision."
-msgstr "Versjonen kunne ikke aktiveres. %{reasons}. Dette er låst for deg: en superbruker kan aktivere versjonen."
+msgstr "Revisjonen kunne ikke aktiveres. %{reasons}. Dette er låst for deg: en superbruker kan aktivere revisjonen."
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
@@ -23422,7 +23447,7 @@ msgstr "Revisjonen kunne ikke aktiveres: en blokk den inneholder, er borte eller
 #: lib/brando_admin/components/form.ex
 #, elixir-autogen, elixir-format
 msgid "The revision was not saved. Please try again."
-msgstr "Versjonen ble ikke lagret. Prøv igjen."
+msgstr "Revisjonen ble ikke lagret. Prøv igjen."
 
 #: lib/brando_admin/components/form/meta_previews.ex
 #, elixir-autogen, elixir-format
@@ -24044,7 +24069,7 @@ msgstr "Disse tillatelsene er ikke lenger registrert og gir ingen tilgang."
 #: lib/brando_admin/components/activity.ex
 #, elixir-autogen, elixir-format
 msgid "These revisions have the same content."
-msgstr "Disse versjonene har samme innhold."
+msgstr "Disse revisjonene har samme innhold."
 
 #: lib/brando_admin/components/form/input/blocks/file_block.ex
 #, elixir-autogen, elixir-format
@@ -24741,7 +24766,7 @@ msgstr[1] "Denne revisjonen har %{count} farger som ikke er gyldige farger. De b
 #: lib/brando_admin/components/form/working_copy.ex
 #, elixir-autogen, elixir-format
 msgid "This revision no longer exists."
-msgstr "Denne versjonen finnes ikke lenger."
+msgstr "Denne revisjonen finnes ikke lenger."
 
 #: lib/brando/revisions.ex
 #, elixir-autogen, elixir-format
@@ -24907,7 +24932,7 @@ msgstr "Dette ble skrevet i versjon %{number} mens den var åpen i redigeringen.
 #: lib/brando_admin/components/form/working_copy.ex
 #, elixir-autogen, elixir-format
 msgid "This working copy has been saved, or a revision was activated from it. You see the entry as it is now."
-msgstr "Denne arbeidskopien er lagret, eller en versjon er aktivert fra den. Du ser oppføringen slik den er nå."
+msgstr "Denne arbeidskopien er lagret, eller en revisjon er aktivert fra den. Du ser oppføringen slik den er nå."
 
 #: lib/brando_admin/live/sites/utils_live.ex
 #: lib/brando_admin/live/users/groups_live.ex
@@ -25580,7 +25605,7 @@ msgstr "Region uten samsvar"
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
-msgid "Unprotect version"
+msgid "Unprotect revision"
 msgstr "Fjern beskyttelse"
 
 #: lib/brando_admin/components/activity.ex
@@ -26775,11 +26800,6 @@ msgstr "Det som står i oppføringen nå, og det du skrev."
 msgid "What is this group for?"
 msgstr "Hva skal denne gruppen brukes til?"
 
-#: lib/brando_admin/components/form/revisions_drawer.ex
-#, elixir-autogen, elixir-format
-msgid "What is unsaved in the entry stays there until the working copy is saved."
-msgstr "Det som er ulagret i oppføringen, blir der til arbeidskopien lagres."
-
 #: lib/brando_admin/live/sites/seo_live.ex
 #, elixir-autogen, elixir-format
 msgid "What the AI reads"
@@ -26890,6 +26910,16 @@ msgstr "Når noen kobler til en app, vises den her sammen med hvem som koblet de
 msgid "When you have selected more than 1 connection, you can ensure that the child alternates are linked together as well."
 msgstr "Når du har valgt mer enn 1 kobling så kan klikke knappen under for å forsikre at disse underelementene også er koblet sammen."
 
+#: lib/brando_admin/components/form/working_copy.ex
+#, elixir-autogen, elixir-format
+msgid "When you save, it goes into the entry."
+msgstr "Når du lagrer, går den inn i oppføringen."
+
+#: lib/brando_admin/components/form/working_copy.ex
+#, elixir-autogen, elixir-format
+msgid "When you save, it goes into the published entry."
+msgstr "Når du lagrer, går den inn i den publiserte oppføringen."
+
 #: lib/brando_admin/components/form/input/render_var.ex
 #, elixir-autogen, elixir-format
 msgid "Where the link dialog opens while no link is set. Editors can still switch."
@@ -26938,7 +26968,7 @@ msgstr "Hvilken versjon skal nettstedet bruke?"
 #: lib/brando_admin/live/sites/activity_live.ex
 #, elixir-autogen, elixir-format
 msgid "Who created, changed, published and deleted content, and when. Changes that saved a revision can be compared with the one before."
-msgstr "Hvem som opprettet, endret, publiserte og slettet innhold, og når. Endringer som lagret en versjon kan sammenlignes med den forrige."
+msgstr "Hvem som opprettet, endret, publiserte og slettet innhold, og når. Endringer som lagret en revisjon kan sammenlignes med den forrige."
 
 #: lib/brando_admin/live/sites/site_live.ex
 #, elixir-autogen, elixir-format
@@ -27581,6 +27611,11 @@ msgstr "Teksten din er ikke en del av oppføringen lenger. Kopier det du trenger
 #, elixir-autogen, elixir-format
 msgid "Your timezone is"
 msgstr "Din tidssone er"
+
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "Your unsaved changes stay in the entry while you work on the copy. Where the copy has something else, it replaces them when you save it."
+msgstr "De ulagrede endringene dine blir i oppføringen mens du arbeider i kopien. Der kopien har noe annet, erstatter den dem når du lagrer den."
 
 #: lib/brando/notifications/email.ex
 #, elixir-autogen, elixir-format
