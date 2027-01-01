@@ -107,6 +107,7 @@ defmodule Brando.EditSession do
   alias Brando.Tenant
   alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.BlockField.Authors
+  alias BrandoAdmin.Components.Form.BlockField.Ground
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.Replica
   alias BrandoAdmin.Components.Form.BlockField.Settlement
@@ -276,14 +277,17 @@ defmodule Brando.EditSession do
     * `:seen`, `:confirmed` — the revisions the caller has had
       (`Replica.seen/1`), and the ids of the operations that a session has
       confirmed of those in `state`.
-    * `:late` — `%{version: state, saved?: boolean}`, for a caller that comes
-      back with other editors' work too. A session in which somebody has begun
-      on the field can have newer from all of them, and takes nothing of
-      `state`. Nor does any when the entry has been saved since (`:saved?`).
-      The reply has `late: %{seen: _, began: _}` then, by which the caller
-      brings what is their own (`BlockField.LateWork`). `:version` is `state`
-      with only what a pending version changed, which is nobody's: the session
-      takes that until it has a version.
+    * `:late` — `%{base: rows, saved?: boolean}`, for a caller that comes back
+      with other editors' work too, built on `base`. A session in which somebody
+      has begun on the field can have newer from all of them, and takes nothing of
+      `state`. Nor does any when the entry has been saved since (`:saved?`). The
+      reply has `late: %{seen: _, began: _}` then, by which the caller brings what
+      is their own (`BlockField.LateWork`).
+    * `:over` — the pending version of a synchronized translation, with the rows
+      it has changed (`BlockField.Ground.over/1`). A field begins with them, also
+      for a caller who may only look. One that is without the version answers
+      `{:error, :base_mismatch}` too: the caller puts it on that first
+      (`rebase/5`).
     * `:wrote` — the blocks the caller's first save wrote: what it does next
       can still name their rows as when they were new (`Ops.keep_rows/2`).
   """
@@ -580,9 +584,25 @@ defmodule Brando.EditSession do
   back removed work then (any other caller, `sync_saved/2` from the
   editor's own process, is).
   """
-  @spec rebase(pid(), term(), Ops.t(), :own_save | {:after, non_neg_integer()} | :carry, keyword()) ::
-          {:ok, map()} | {:error, term()}
-  def rebase(session, field, %Ops{} = base, mode, opts \\ []) do
+  @spec rebase(
+          pid(),
+          term(),
+          Ground.t() | Ops.t(),
+          :own_save | {:after, non_neg_integer()} | :carry,
+          keyword()
+        ) :: {:ok, map()} | {:error, term()}
+  def rebase(session, field, rows, mode, opts \\ [])
+
+  def rebase(session, field, %Ground{} = ground, mode, opts) do
+    opts = [rows: ground.rows, over: Ground.over(ground)] ++ opts
+
+    case rebase(session, field, ground.base, mode, opts) do
+      {:error, :unmarked} -> settle(session, field, ground, [], opts)
+      result -> result
+    end
+  end
+
+  def rebase(session, field, %Ops{} = base, mode, opts) do
     {rows, opts} = Keyword.pop(opts, :rows, [])
 
     with {:ok, info} <- GenServer.call(session, {:rebase, self(), field, base, mode, opts}) do
@@ -591,6 +611,15 @@ defmodule Brando.EditSession do
     end
   catch
     :exit, _ -> {:error, :no_session}
+  end
+
+  # What editors have unsaved is made again on what there is now, but for the operations
+  # that are `settled`, by id (`Settlement.unsaved/4`)
+  defp settle(session, field, ground, settled, opts \\ []) do
+    with {:ok, %{state: state, base: base}} <- fetch(session, field, purpose: :settle) do
+      left = Settlement.unsaved(state, settled, base, ground)
+      rebase(session, field, ground, :own_save, [left: left] ++ opts)
+    end
   end
 
   @doc """
@@ -637,21 +666,24 @@ defmodule Brando.EditSession do
   end
 
   # The operations in the blocks go, by id (`Ops.operation_ids/1`), and what editors have
-  # done since stays, on the rows as they are now (`Settlement.after_copy/4`).
+  # done since stays, on what there is now.
   defp drop_replaced(pid, schema, id, operations) do
-    rows = if schema.has_trait(Brando.Trait.Blocks), do: saved_rows(schema, id), else: %{}
-
-    for {field, rows} <- rows do
-      with {:ok, %{state: state, base: base}} <- fetch(pid, field, purpose: :settle),
-           left = Settlement.after_copy(state, operations, base, rows),
-           {:ok, _info} <- rebase(pid, field, Ops.from_entry_blocks(rows), :own_save, left: left, rows: rows) do
-        :ok
-      else
+    for {field, ground} <- grounds(pid, schema, id) do
+      case settle(pid, field, ground, operations) do
+        {:ok, _info} -> :ok
         # Nobody has begun on it
         {:error, :unknown_field} -> :ok
         {:error, _reason} -> :error
       end
     end
+  end
+
+  # What is stored in the block fields, with the pending version when the session of a
+  # translation has one. Any other entry has none to read.
+  defp grounds(pid, schema, id) do
+    if schema.has_trait(Brando.Trait.Blocks),
+      do: Ground.read(schema, id, :all, version(pid) != :unset),
+      else: %{}
   end
 
   @doc """
@@ -662,10 +694,6 @@ defmodule Brando.EditSession do
   (save and close, save and create new): the block fields that would
   otherwise do it are going away.
 
-  The pending version is unset (`Data.reset_version/1`): the editor leaves
-  without loading what its save left pending, and the next form to decide
-  loads it.
-
   `ref` is the form's session: the first save of a new entry was made in the
   creation's.
   """
@@ -673,47 +701,22 @@ defmodule Brando.EditSession do
   def saved(%_{} = entry, left \\ %{}, ref \\ nil) do
     ref = ref || ref_for(entry)
     rebase_all(entry, :own_save, left, ref)
-
-    case whereis(ref) do
-      pid when is_pid(pid) -> GenServer.cast(pid, {:reset_version, self()})
-      _ -> :ok
-    end
-
-    :ok
   end
 
   @doc """
-  Which pending version of a synchronized translation the caller's form
-  loads (`Data.take_version/3`): `{:load, id}` when it loads `wanted` and the
-  block fields take it too, `{:keep, id}` when the session's unsaved state
-  is built on `id` (`nil` for none) and the form loads only its own fields
-  from it. Options: `saved: true` after the form's own save, `adopt: true`
-  when it rejoins a replaced session with the version it holds.
-
-  `{:error, :no_session}` when no session runs for `ref`: the form decides
-  alone, as one without block fields does. A change is broadcast on the
-  session's topic as `{:edit_session_version, %{version, origin, epoch}}`.
+  The pending version of a synchronized translation that the block fields hold in the
+  session with `ref`: its id, `nil` for none, and `:unset` when there is no session or
+  nobody has brought one. Every form loads this one into its entry fields. A change is
+  broadcast on the session's topic as `{:edit_session_version, %{version, origin, epoch}}`.
   """
-  @spec take_version(ref(), nil | integer(), keyword()) :: {:load | :keep, nil | integer()} | {:error, :no_session}
-  def take_version(ref, wanted, opts \\ []) do
-    case whereis(ref) do
-      nil -> {:error, :no_session}
-      pid -> GenServer.call(pid, {:take_version, self(), wanted, opts})
-    end
+  @spec version(ref() | pid()) :: Ground.version()
+  def version(pid) when is_pid(pid) do
+    GenServer.call(pid, :version)
   catch
-    :exit, _ -> {:error, :no_session}
+    :exit, _ -> :unset
   end
 
-  @doc "The caller took `version` to load (`{:load, version}`) and could not: the session unsets it, if it still holds it."
-  @spec release_version(ref(), nil | integer()) :: :ok
-  def release_version(ref, version) do
-    case whereis(ref) do
-      nil -> :ok
-      pid -> GenServer.call(pid, {:release_version, self(), version})
-    end
-  catch
-    :exit, _ -> :ok
-  end
+  def version(ref), do: if(pid = whereis(ref), do: version(pid), else: :unset)
 
   @doc """
   This process is done bringing back the blocks of `group`, as the session
@@ -822,10 +825,7 @@ defmodule Brando.EditSession do
 
   @decorate span("brando.edit_session.rebase", schema: :schema, entry_id: :id, mode: :mode)
   defp rebase_fields(pid, schema, id, mode, left) do
-    if schema.has_trait(Brando.Trait.Blocks) do
-      for {field, rows} <- saved_rows(schema, id),
-          do: rebase(pid, field, Ops.from_entry_blocks(rows), mode, left: left[field], rows: rows)
-    end
+    for {field, ground} <- grounds(pid, schema, id), do: rebase(pid, field, ground, mode, left: left[field])
   end
 
   @doc "The entry blocks of each block field, or of `fields`, as they are in the database."
@@ -973,24 +973,14 @@ defmodule Brando.EditSession do
 
     reason = if mode == :carry, do: :external, else: :saved
     exclude = if opts[:replica], do: pid
-    session = do_rebase(session, field, base, mode, pid, reason, exclude, opts[:left] || [])
-    {:reply, {:ok, info(session, field, pid, false)}, session}
+
+    case do_rebase(session, field, base, mode, {pid, reason, exclude}, opts[:left] || [], opts[:over]) do
+      {:error, _reason} = error -> {:reply, error, session}
+      session -> {:reply, {:ok, info(session, field, pid, false)}, session}
+    end
   end
 
-  # A client that may not change the entry (`read_only`) shows a version
-  # without taking it, and so has none to release.
-  def handle_call({:take_version, pid, wanted, opts}, _from, session) do
-    opts = Keyword.put(opts, :read_only, read_only?(session, pid))
-    {answer, data} = Data.take_version(session.data, wanted, opts)
-    {:reply, answer, put_version(session, data, pid)}
-  end
-
-  def handle_call({:release_version, pid, version}, _from, session) do
-    if read_only?(session, pid),
-      do: {:reply, :ok, session},
-      else: {:reply, :ok, put_version(session, Data.release_version(session.data, version), pid)}
-  end
-
+  def handle_call(:version, _from, session), do: {:reply, Data.version(session.data), session}
   def handle_call(:worked_on?, _from, session), do: {:reply, session.recovery.worked_on?, session}
 
   def handle_call({:draft, pid}, _from, session) do
@@ -1032,9 +1022,6 @@ defmodule Brando.EditSession do
   def handle_call(:flush, from, session), do: {:noreply, Flush.await(session, from)}
 
   @impl true
-  def handle_cast({:reset_version, pid}, session),
-    do: {:noreply, put_version(session, Data.reset_version(session.data), pid)}
-
   def handle_cast({:saved_parts, field, parts}, session), do: {:noreply, Flush.saved_parts(session, field, parts)}
 
   def handle_cast({:seeded, part}, session) do
@@ -1300,10 +1287,15 @@ defmodule Brando.EditSession do
   # `exclude`: an editor whose replica moves on with the reply of the call
   # that caused this rebase (a join, the replica's own rebase), and never
   # sees the broadcast.
-  defp do_rebase(session, field, base, mode, origin, reason, exclude, left \\ []) do
-    old = Data.state(session.data, field)
-    {:ok, data, conflicts} = Data.rebase(session.data, field, base, mode, now(), left)
-    session = Flush.rows_written(%{session | data: data}, session, field, conflicts)
+  defp do_rebase(session, field, base, mode, {origin, _reason, _exclude} = by, left \\ [], over \\ nil) do
+    with {:ok, data, conflicts} <- Data.rebase(session.data, field, base, mode, now(), left, over) do
+      %{session | data: data} |> rebased(session, field, mode, by, conflicts) |> tell_version(session, origin)
+    end
+  end
+
+  defp rebased(session, %{data: before} = was, field, mode, {origin, reason, exclude}, conflicts) do
+    [old, data] = [Data.state(before, field), session.data]
+    session = Flush.rows_written(session, was, field, conflicts)
 
     if conflicts != [] do
       Logger.warning("[EditSession] unsaved work on #{inspect(conflicts)} could not be carried onto the new rows")
@@ -1312,6 +1304,9 @@ defmodule Brando.EditSession do
     {session, rescues} = assign_rescues(session, field, old, Data.state(data, field), conflicts, exclude)
     worked = if rescues != [], do: Ops.worked(old)
     broadcast_state(session, field, origin, reason, conflicts, rescues, worked)
+
+    # A pending version can have put another text beneath what somebody is in
+    session = if Data.version(data) == :unset, do: session, else: reconcile_text(session, field)
 
     # A normal save replays all later ops onto the same rows. Keep those
     # bindings (including undo history) across the new database ids.
@@ -1375,7 +1370,9 @@ defmodule Brando.EditSession do
 
   defp assign_rescues(session, field, old, new, conflicts, exclude) do
     here = session.clients |> Map.keys() |> Enum.filter(&Process.alive?/1) |> Enum.sort()
-    able = Enum.reject(here, &(&1 == exclude or session.clients[&1].read_only))
+    # A translation has the blocks its source has, so nobody brings one back there
+    able? = Data.version(session.data) == :unset
+    able = if able?, do: Enum.reject(here, &(&1 == exclude or session.clients[&1].read_only)), else: []
     authors = Map.new(conflicts, &{&1, old |> Ops.marks(&1) |> Authors.accounts()})
     theirs? = fn pid, uid -> session.clients[pid].user_id in authors[uid] end
 
@@ -2107,10 +2104,11 @@ defmodule Brando.EditSession do
 
     case Data.join(session.data, field, base, brought, held_base, data_opts) do
       {:mismatch, data} ->
-        if opts[:rebase] == true do
+        # A pending version's changes aren't carried: the joiner puts the field on them
+        if opts[:rebase] == true and is_nil(opts[:over]) and Data.version(data) == :unset do
           # the joiner read the rows again and they are not the ones the
           # session was built on: every editor reads them (`:rows_read`)
-          session = do_rebase(%{session | data: data}, field, base, :carry, pid, :rows_read, pid)
+          session = do_rebase(%{session | data: data}, field, base, :carry, {pid, :rows_read, pid})
           {session, conflicts} = merge_held(session, field, brought, held_base, pid, data_opts)
           {{:ok, joined(session, field, pid, held, conflicts, late?, opts)}, session}
         else
@@ -2118,12 +2116,12 @@ defmodule Brando.EditSession do
         end
 
       {{:merged, conflicts}, data} ->
-        session = %{session | data: data}
+        session = tell_version(%{session | data: data}, session, pid)
         broadcast_state(session, field, pid, :joined, conflicts)
         {{:ok, joined(session, field, pid, held, conflicts, late?, opts)}, session}
 
       {result, data} ->
-        session = %{session | data: data}
+        session = tell_version(%{session | data: data}, session, pid)
         {{:ok, %{joined(session, field, pid, held, [], late?, opts) | seeded?: result == :seeded}}, session}
     end
   end
@@ -2171,15 +2169,17 @@ defmodule Brando.EditSession do
   # Someone who may not change the entry brings nothing into the session,
   # not even through a rejoin with work it holds.
   defp brought(data, field, {base, held}, late?, opts) do
-    held_base = opts[:held_base] || base
+    {_version, clean} = opts[:over] || {:unset, base}
+
+    # A working copy is its editor's alone, and a tab that only shows it can be the
+    # one that has it
+    looks? = opts[:read_only] == true and (opts[:private] != true or Data.begun?(data, field))
 
     cond do
-      # A working copy is its editor's alone, and a tab that only shows it can be the
-      # one that has it
-      opts[:read_only] == true and (opts[:private] != true or Data.begun?(data, field)) -> {base, base}
-      not late? -> {held, held_base}
-      Data.begun?(data, field) and Data.version(data) != :unset -> {held_base, held_base}
-      true -> {opts[:late].version, held_base}
+      looks? -> {clean, clean}
+      # The rows it had name what it sends next
+      late? -> {opts[:late].base, opts[:late].base}
+      true -> {held, opts[:held_base] || base}
     end
   end
 
@@ -2242,16 +2242,13 @@ defmodule Brando.EditSession do
 
   # The pending version moved: every form in the entry hears it (routed to
   # the Form by `BrandoAdmin.LiveView.Form.Hooks`).
-  defp put_version(session, data, origin) do
-    if data.version != session.data.version do
-      PubSub.broadcast(
-        Brando.pubsub(),
-        session.topic,
-        {:edit_session_version, %{version: data.version, origin: origin, epoch: data.epoch}}
-      )
+  defp tell_version(%{data: %{version: version, epoch: epoch}} = session, %{data: before}, origin) do
+    if version != before.version do
+      message = {:edit_session_version, %{version: version, origin: origin, epoch: epoch}}
+      PubSub.broadcast(Brando.pubsub(), session.topic, message)
     end
 
-    %{session | data: data}
+    session
   end
 
   defp broadcast(session, field, message) do

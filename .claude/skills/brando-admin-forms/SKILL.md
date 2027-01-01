@@ -252,12 +252,12 @@ area in [the section map](form-map.md) and grep for the names it lists.
   lives in `test/brando_admin/live/entry_saved_elsewhere_test.exs` and
   `transformer_saved_elsewhere_test.exs`.
 - A synchronized translation's pending version belongs to the entry's edit
-  session (`Brando.EditSession.take_version/3`, `Data.version`), so the
-  entry fields and the shared block fields load the same one. The Form
-  decides only at mount (a reconnect too) and after its own save
-  (`Form.Translation.decide/2`, from `action: :apply_translation`):
-  `{:load, id}` loads it into the fields and every block field,
-  `{:keep, id}` into the entry fields alone (the blocks are in the session).
+  session (`Brando.EditSession.version/1`), so the entry fields and the shared
+  block fields load the same one. The block fields bring it with their join
+  (the `brando-blocks` skill), and the Form loads it into the entry fields
+  alone. It decides only at mount (a reconnect too), after its own save and
+  after an activation (`Form.Translation.decide/2`, from
+  `action: :apply_translation`): it takes the session's.
   A parent update rebuilds the state on the held version and only notes a
   newer one (`waiting?`); never load a version there. Another form moving
   the session (`{:edit_session_version, …}`, routed by the hooks) makes this
@@ -274,10 +274,9 @@ area in [the section map](form-map.md) and grep for the names it lists.
   working copy. Any version load keeps the values received from other
   editors (`SharedText.keep_missing/3`) and
   records the replaced input values as the AI fill does, against a
-  `validate` sent before the load reached the browser. A read-only client (no update permission, a tab that
-  does not edit) shows a version without setting it; after a session crash
-  the first form back puts its held version on the new session unless it
-  is `behind?`. A form without block fields decides alone. Coverage
+  `validate` sent before the load reached the browser. After a session crash
+  the first block field back brings the version that is current, and the forms
+  follow. A form without block fields decides alone. Coverage
   lives in the "one pending version" describe of
   `test/brando_admin/live/translation_form_test.exs`.
 - Read pending subform associations through the helpers in

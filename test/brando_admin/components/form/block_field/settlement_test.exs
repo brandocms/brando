@@ -18,6 +18,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
   alias Brando.Villain.Blocks.GalleryObjectOverride
   alias Brando.Villain.Blocks.TextBlock
   alias BrandoAdmin.Components.Form.BlockField.Authors
+  alias BrandoAdmin.Components.Form.BlockField.Ground
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.Settlement
   alias Ecto.Changeset
@@ -53,8 +54,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
   defp after_save(ops, before, asked, returned, stored) do
     collected = before |> Ops.from_entry_blocks() |> apply_all(ops)
     save = %{before: before, changesets: Enum.map(asked, &%Changeset{data: &1, action: :update}), returned: returned}
-    left = Settlement.after_save(collected, save, stored)
-    {left, Settlement.state(stored, left)}
+    ground = Ground.stored(stored)
+    left = Settlement.after_save(collected, save, ground)
+    {left, Settlement.state(ground, left)}
   end
 
   defp who(state, uid), do: state |> Ops.marks(uid) |> Authors.accounts() |> Enum.sort()
@@ -391,7 +393,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
           data
         end)
 
-      left = data |> Data.state(:blocks) |> Settlement.after_copy(replaced, base, rows)
+      left = data |> Data.state(:blocks) |> Settlement.unsaved(replaced, base, Ground.stored(rows))
       data = Data.mark_save(data, :blocks, :saver, 0)
       {:ok, data, conflicts} = Data.rebase(data, :blocks, Ops.from_entry_blocks(rows), {:client, :saver}, 0, left)
       {Data.state(data, :blocks), Enum.sort(conflicts)}
@@ -707,11 +709,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
     end
   end
 
-  describe "after_copy/4" do
+  describe "after the save of a working copy" do
     defp after_copy(ops, replaced, base, rows) do
-      base = Ops.from_entry_blocks(base)
-      left = base |> apply_all(ops) |> Settlement.after_copy(replaced, base, rows)
-      Settlement.state(rows, left)
+      [base, ground] = [Ops.from_entry_blocks(base), Ground.stored(rows)]
+      Settlement.state(ground, base |> apply_all(ops) |> Settlement.unsaved(replaced, base, ground))
     end
 
     defp anchor(uid, value), do: {:set_field, uid, ["block", "anchor"], value, nil}
@@ -744,40 +745,80 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
     end
   end
 
-  describe "of_version/3" do
-    defp of_version(ops, loaded, rows \\ nil),
-      do: loaded |> Ops.from_entry_blocks() |> apply_all(ops) |> Settlement.of_version(loaded, rows || loaded)
-
-    defp described(uid, value), do: {:set_field, uid, ["block", "description"], value, nil}
-
-    test "is what nobody has changed, and that nobody has saved over since" do
-      loaded = [entry_block("a", 1), entry_block("b", 2), entry_block("c", 3)]
-
-      ops = [
-        {described("a", "Loaded"), by(nil)},
-        {described("a", "Ann"), by(:ann)},
-        {described("b", "Loaded"), by(nil)},
-        {described("c", "Loaded"), by(nil)}
-      ]
-
-      saved = [entry_block("a", 1), entry_block("b", 2), entry_block("c", 3, description: "Saved")]
-
-      for {rows, expected} <- [{nil, ["b", "c"]}, {saved, ["b"]}] do
-        state = of_version(ops, loaded, rows)
-        assert for({uid, %{"block" => %{"description" => "Loaded"}}} <- state.diffs, do: uid) == expected
-        assert Map.keys(state.authors) == expected
-      end
+  # What nobody has done is a pending version's. It is made from the version that is
+  # current, and whatever an earlier one had is gone.
+  describe "on a pending version" do
+    # The stored `rows` with what the version has: `shown`, by these `ops`
+    defp ground(rows, shown, ops) do
+      stored = Ground.stored(rows)
+      %{stored | version: 7, ops: apply_all(stored.ops, for(op <- ops, do: {op, by(nil)})), changesets: shown}
     end
 
-    test "has a row a version added that somebody has worked in, whole, until it is stored" do
+    defp again(ops, loaded, ground) do
+      base = Ops.from_entry_blocks(loaded)
+      base |> apply_all(ops) |> Settlement.again(base, ground)
+    end
+
+    defp described(uid, value), do: {:set_field, uid, ["block", "description"], value, nil}
+    defp shown_description(state, uid), do: get_in(state.diffs, [uid, "block", "description"])
+
+    test "what somebody has changed is over the version's, and of the earlier version there is nothing" do
+      rows = [entry_block("a", 1), entry_block("b", 2), entry_block("c", 3)]
+
       ops = [
-        {list([@ann], [@ann, @new]), by(nil)},
+        {described("a", "First"), by(nil)},
+        {described("a", "Ann"), by(:ann)},
+        {described("b", "First"), by(nil)},
+        {described("c", "Bob"), by(:bob)}
+      ]
+
+      shown = [
+        entry_block("a", 1, description: "Second"),
+        entry_block("b", 2),
+        entry_block("c", 3, description: "Second")
+      ]
+
+      now = ground(rows, shown, [described("a", "Second"), described("c", "Second")])
+      state = again(ops, rows, now)
+
+      assert {shown_description(state, "a"), shown_description(state, "b"), shown_description(state, "c")} ==
+               {"Ann", nil, "Bob"}
+
+      assert {who(state, "a"), who(state, "b"), who(state, "c")} == {[:ann], [], [:bob]}
+      assert again([], rows, now) == now.ops
+    end
+
+    test "a block the version adds has what somebody has typed in it, as long as the version has it, or it is stored" do
+      rows = [entry_block("a", 1)]
+      added = {:insert, "new", :end, %{"block" => %{"uid" => "new", "description" => "Source"}}}
+      ops = [{added, by(nil)}, {described("new", "Ann"), by(:ann)}]
+      new = entry_block("new", 2, description: "Source")
+
+      state = again(ops, rows, ground(rows, rows ++ [new], [added]))
+      assert {state.order, state.statuses["new"], shown_description(state, "new")} == {~w(a new), :inserted, "Ann"}
+
+      stored = rows ++ [new]
+      state = again(ops, rows, ground(stored, stored, []))
+      assert {state.order, state.statuses["new"], shown_description(state, "new")} == {~w(a new), :persisted, "Ann"}
+
+      assert again(ops, rows, ground(rows, rows, [])).order == ["a"]
+      base = Ops.from_entry_blocks(rows)
+
+      assert [{{:set_fields, "new", [], nil}, _}] =
+               base |> apply_all(ops) |> Settlement.unsaved([], base, ground(rows, rows, []))
+    end
+
+    test "a row the version adds has what somebody has typed in it" do
+      added = list([@ann], [@ann, @new])
+
+      ops = [
+        {added, by(nil)},
         {cell({"sync_uid", "new"}, "By Ann"), by(:ann)},
         {cell({"sync_uid", "r1"}, "By Bob"), by(:bob)}
       ]
 
-      assert rows(of_version(ops, table([@ann]))) == [{1, nil}, {"new", "By Ann"}]
-      assert of_version(ops, table([@ann]), table([@ann, {3, "new", "By Bob, later"}])).authors == %{}
+      now = ground(table([@ann]), table([@ann, {nil, "new", nil}]), [added])
+      assert rows(again(ops, table([@ann]), now)) == [{1, "By Bob"}, {"new", "By Ann"}]
     end
   end
 

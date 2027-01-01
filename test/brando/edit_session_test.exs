@@ -734,17 +734,15 @@ defmodule Brando.EditSessionTest do
     end
 
     # What a page brings back that holds the others' work too (`:late`)
-    test "a rejoiner brings everybody's work until somebody has begun, and then what is nobody's" do
-      [all, version] =
-        for paths <- [~w(anchor description type), ~w(type)] do
-          Enum.reduce(paths, rows(), fn path, held ->
-            {:ok, held} = Ops.apply_op(held, {:set_field, "b", ["block", path], path, nil})
-            held
-          end)
-        end
+    test "a rejoiner brings everybody's work until somebody has begun, and then none" do
+      all =
+        Enum.reduce(~w(anchor description), rows(), fn path, held ->
+          {:ok, held} = Ops.apply_op(held, {:set_field, "b", ["block", path], path, nil})
+          held
+        end)
 
       rejoin = fn ref, saved? ->
-        opts = [user_id: :ann, seen: [{1, 5}], confirmed: ["ann:1"], late: %{version: version, saved?: saved?}]
+        opts = [user_id: :ann, seen: [{1, 5}], confirmed: ["ann:1"], late: %{base: rows(), saved?: saved?}]
         {:ok, info} = EditSession.join(ref, @field, {rows(), all}, opts)
         {info[:late], info.state.diffs |> get_in(["b", "block"]) |> List.wrap() |> Enum.flat_map(&Map.keys/1)}
       end
@@ -753,28 +751,24 @@ defmodule Brando.EditSessionTest do
       for joiner <- [[read_only: true], []] do
         ref = new_ref()
         {:ok, _} = EditSession.join(ref, @field, {rows(), rows()}, joiner)
-        assert rejoin.(ref, false) == {nil, ~w(anchor description type)}
+        assert rejoin.(ref, false) == {nil, ~w(anchor description)}
         assert {%{seen: [_ | [{1, 5}]], began: %{seen: [{1, 5}], known: ["ann:1"]}}, _} = rejoin.(ref, false)
       end
 
       # nor is anything told apart once the entry has been saved
-      assert {%{seen: [_], began: %{known: []}}, ~w(type)} = rejoin.(new_ref(), true)
+      assert {%{seen: [_], began: %{known: []}}, []} = rejoin.(new_ref(), true)
 
-      # somebody has, and a version is nobody's to bring before the session has one
-      for {version, expected} <- [{nil, ~w(type)}, {7, []}] do
-        ref = new_ref()
-        {:ok, info} = EditSession.join(ref, @field, {rows(), rows()})
-        EditSession.submit(info.session, @field, anchor("a", "begun"), 1)
-        if version, do: {:keep, ^version} = EditSession.take_version(ref, version, adopt: true)
-        assert {%{}, ^expected} = rejoin.(ref, false)
-      end
+      ref = new_ref()
+      {:ok, info} = EditSession.join(ref, @field, {rows(), rows()})
+      EditSession.submit(info.session, @field, anchor("a", "begun"), 1)
+      assert {%{}, []} = rejoin.(ref, false)
     end
 
     # Work in a block another write has removed comes back, if this session hasn't had it
     test "a late rejoiner is asked for its work in a block that is gone, once" do
       without_b = Ops.from_entry_blocks([entry_block("a", 1, 10, [child("a1", 11)])])
       {:ok, held} = Ops.apply_op(rows(), anchor("b", "Ann's"), Authors.operation(:ann, :default, "ann:1"))
-      late = %{version: rows(), saved?: true}
+      late = %{base: rows(), saved?: true}
       opts = [user_id: :ann, rebase: true, held_base: rows(), confirmed: ["ann:1"], seen: [{1, 5}], late: late]
 
       for {seen, rescued} <- [{nil, ["b"]}, {[{1, 5}], []}] do
@@ -1557,114 +1551,89 @@ defmodule Brando.EditSessionTest do
 
   # The pending version of a synchronized translation the session's unsaved
   # state is built on (#3760): one value for every form in the entry, so
-  # entry fields and block fields load the same one.
+  # entry fields and block fields load the same one. Its changes are made from
+  # it each time (`BlockField.Ground`), and never carried.
   describe "the pending version" do
     defp version_ref do
       ref = new_ref()
-      {_a, _info} = editor(ref)
       Phoenix.PubSub.subscribe(Brando.pubsub(), ref.topic)
       ref
     end
 
-    test "with none set, the first form loads the version it wants" do
-      ref = version_ref()
-      assert EditSession.take_version(ref, 7) == {:load, 7}
-      assert_receive {:edit_session_version, %{version: 7, origin: origin}}
-      assert origin == self()
+    # `base` with the description that version `version` has for `b`
+    defp over(version, base \\ rows()) do
+      {:ok, ops} = Ops.apply_op(base, described("b", "Version #{version}"), Authors.operation(nil, nil, "version"))
+      {version, ops}
     end
 
-    test "a form that wants the session's version keeps it" do
-      ref = version_ref()
-      {:load, 7} = EditSession.take_version(ref, 7)
-      assert EditSession.take_version(ref, 7) == {:keep, 7}
+    defp described(uid, text), do: {:set_field, uid, ["block", "description"], text, nil}
+    defp description(%Ops{diffs: diffs}, uid), do: get_in(diffs, [uid, "block", "description"])
+
+    defp join_over(ref, {_version, ops} = over, opts \\ []),
+      do: EditSession.join(ref, @field, {rows(), ops}, [held_base: ops, over: over] ++ opts)
+
+    test "a field begins with the version the first page brings, also one that only looks" do
+      for opts <- [[], [read_only: true]] do
+        ref = version_ref()
+        assert EditSession.version(ref) == :unset
+        assert {:ok, %{state: state}} = join_over(ref, over(7), opts)
+        assert {description(state, "b"), EditSession.version(ref)} == {"Version 7", 7}
+        assert_receive {:edit_session_version, %{version: 7, origin: origin}}
+        assert origin == self()
+      end
     end
 
-    test "a form that wants another version keeps the session's" do
+    test "a page that comes later has the session's version, whichever it brings" do
       ref = version_ref()
-      {:load, 7} = EditSession.take_version(ref, 7)
-      assert EditSession.take_version(ref, 9) == {:keep, 7}
-      assert EditSession.take_version(ref, nil) == {:keep, 7}
+      {:ok, _info} = join_over(ref, over(7))
+      assert {:ok, %{state: state}} = join_over(ref, over(9))
+      assert {description(state, "b"), EditSession.version(ref)} == {"Version 7", 7}
     end
 
-    test "no version is a version: a session built on none keeps none" do
+    test "no version is a version: a translation without one" do
       ref = version_ref()
-      assert EditSession.take_version(ref, nil) == {:load, nil}
-      assert EditSession.take_version(ref, 9) == {:keep, nil}
+      {:ok, _info} = join_over(ref, {nil, rows()})
+      assert EditSession.version(ref) == nil
+      assert {:ok, %{state: state}} = join_over(ref, over(9))
+      assert {description(state, "b"), EditSession.version(ref)} == {nil, nil}
     end
 
-    test "a form's own save sets the version it loads next" do
+    test "a field that is without a version is put on it first" do
       ref = version_ref()
-      {:load, 7} = EditSession.take_version(ref, 7)
+      {:ok, info} = EditSession.join(ref, @field, {rows(), rows()})
+      EditSession.submit(info.session, @field, anchor("a", "typed"), 1)
+      assert join_over(ref, over(7), rebase: true) == {:error, :base_mismatch}
+      assert EditSession.version(ref) == :unset
+    end
+
+    test "it is not carried, whatever a page without one brings" do
+      ref = version_ref()
+      {:ok, _info} = join_over(ref, over(7))
+      other = Ops.from_entry_blocks([entry_block("b", 2, 20)])
+      assert EditSession.join(ref, @field, {other, other}, rebase: true) == {:error, :base_mismatch}
+    end
+
+    test "a save moves every form to the version there is after it, and what was typed since stays" do
+      ref = version_ref()
+      {:ok, info} = join_over(ref, over(7), user_id: :ann)
       assert_receive {:edit_session_version, %{version: 7}}
+      {:ok, _} = EditSession.fetch(info.session, @field, purpose: :save)
+      EditSession.submit(info.session, @field, anchor("a", "typed"), 1)
 
-      assert EditSession.take_version(ref, 9, saved: true) == {:load, 9}
+      assert {:ok, %{state: state}} = EditSession.rebase(info.session, @field, rows(), :own_save, over: over(9))
+      assert {description(state, "b"), get_in(state.diffs, ["a", "block", "anchor"])} == {"Version 9", "typed"}
       assert_receive {:edit_session_version, %{version: 9}}
-      assert EditSession.take_version(ref, 11) == {:keep, 9}
     end
 
-    test "a load that failed releases the version it took, and only that one" do
+    test "without a record of what the save read, the saver has to say what is unsaved" do
       ref = version_ref()
-      {:load, 7} = EditSession.take_version(ref, 7)
-      assert EditSession.release_version(ref, 9) == :ok
-      assert EditSession.take_version(ref, 9) == {:keep, 7}
-
-      assert EditSession.release_version(ref, 7) == :ok
-      assert EditSession.take_version(ref, 9) == {:load, 9}
+      {:ok, info} = join_over(ref, over(7), user_id: :ann)
+      EditSession.submit(info.session, @field, described("b", "Ann"), 1)
+      assert EditSession.rebase(info.session, @field, rows(), :own_save, over: over(9)) == {:error, :unmarked}
     end
 
-    @tag :capture_log
-    test "a save that closes the form unsets it" do
-      ref = new_ref()
-      {_a, _info} = editor(ref)
-      {_prefix, schema, id, _language} = ref.key
-      {:load, 7} = EditSession.take_version(ref, 7)
-
-      # the rows are read again from the database, which this test has not:
-      # the version is unset all the same
-      EditSession.saved(struct(schema, id: id))
-
-      assert EditSession.take_version(ref, 9) == {:load, 9}
-    end
-
-    test "a form that rejoins a replaced session puts back the version it holds" do
-      ref = new_ref()
-      {_a, _info} = editor(ref)
-      {:load, 7} = EditSession.take_version(ref, 7)
-
-      session = EditSession.whereis(ref)
-      Process.exit(session, :kill)
-      wait_until(fn -> EditSession.whereis(ref) != session end)
-      {_b, _info} = editor(ref)
-
-      assert EditSession.take_version(ref, 7, adopt: true) == {:keep, 7}
-      assert EditSession.take_version(ref, 9) == {:keep, 7}
-      # a second rejoiner on another version keeps the one put back first
-      assert EditSession.take_version(ref, 9, adopt: true) == {:keep, 7}
-    end
-
-    # The form loads the version it decided on, and the load fails
-    # (`Form.Translation.undecide/3`): the session lets go of it only if
-    # this form took it to load. One it kept is the other forms', on their
-    # blocks.
-    test "a form whose load failed releases the version only if it took it" do
-      ref = version_ref()
-      {:load, 7} = EditSession.take_version(ref, 7)
-
-      socket = %Phoenix.LiveView.Socket{
-        assigns: %{__changed__: %{}, translation: %{decided?: true, applied_version_id: 7}}
-      }
-
-      socket = BrandoAdmin.Components.Form.Translation.undecide(socket, ref, :keep)
-      refute socket.assigns.translation.decided?
-      assert EditSession.take_version(ref, 9) == {:keep, 7}
-
-      BrandoAdmin.Components.Form.Translation.undecide(
-        socket |> put_in([Access.key(:assigns), :translation, :applied_version_id], 7),
-        ref,
-        :load
-      )
-
-      assert EditSession.take_version(ref, 9) == {:load, 9}
+    test "without a session there is none" do
+      assert EditSession.version(new_ref()) == :unset
     end
 
     # An event the browser sent before the form caught up carries the ticks
@@ -1682,30 +1651,6 @@ defmodule Brando.EditSessionTest do
 
       current = BrandoAdmin.Components.Form.Translation.put_acknowledged(socket, params.("9"))
       assert current.assigns.translation.acknowledged == ["title"]
-    end
-
-    test "without a session the form decides alone" do
-      assert EditSession.take_version(new_ref(), 7) == {:error, :no_session}
-    end
-
-    test "the rules, as pure functions" do
-      data = Data.new(1)
-      assert Data.version(data) == :unset
-
-      assert {{:load, 7}, data} = Data.take_version(data, 7, [])
-      assert {{:keep, 7}, ^data} = Data.take_version(data, 9, [])
-      assert {{:keep, 7}, ^data} = Data.take_version(data, 9, adopt: true)
-      assert {{:load, 9}, data} = Data.take_version(data, 9, saved: true)
-      assert Data.version(data) == 9
-      assert data |> Data.release_version(7) |> Data.version() == 9
-      assert data |> Data.release_version(9) |> Data.version() == :unset
-      assert data |> Data.reset_version() |> Data.version() == :unset
-      assert {{:keep, 3}, data} = Data.take_version(Data.new(2), 3, adopt: true)
-      assert Data.version(data) == 3
-      # a read-only form shows a version without taking it
-      assert {{:load, 3}, unset} = Data.take_version(Data.new(2), 3, read_only: true, saved: true)
-      assert Data.version(unset) == :unset
-      assert {{:keep, 3}, ^data} = Data.take_version(data, 5, read_only: true)
     end
   end
 

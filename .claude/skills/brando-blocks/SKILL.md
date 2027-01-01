@@ -787,10 +787,10 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   page and a session of its own (`Form.WorkingCopy`), and what it has is unsaved CHANGES on top of
   the current rows. The first BlockField to come to the session puts them in as it joins
   (`join/2` → `EditSession.seed/3`, `copied/2`): what the copy's drafts say, or the revision's
-  blocks through `replacement/4` (blocks the entry lost come back with new uids, the same each
+  blocks through `Ground.replace/5` (blocks the entry lost come back with new uids, the same each
   time). A block field the
   revision is from before comes as nil, and keeps the entry's rows: an empty list empties it. A copy's diffs hold only what
-  the revision has otherwise than the rows (`only_changes/3`): a whole block would put the rest
+  the revision has otherwise than the rows (`whole: true`): a whole block would put the rest
   back over what a colleague saves there. Whoever writes the entry tells its session and those of its
   copies (`EditSession.tell_copies/2`, a carry). A saved copy is over for every form that shows it
   (`EditSession.copy_over/1`), also when a revision is activated from it. What the copy replaces in
@@ -805,14 +805,8 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   `EditSession.sync_saved/2` drops exactly those operations from the entry's session, by the
   copy's note (`SharedText.settle_copy/3`), and what others have done since stays, on the rows
   the copy wrote. It goes right after the write, before any callback, which can fail. What the
-  save left in the copy is in drafts of the entry's from then on (`Drafts.Store.end_copy/2`). A
-  synchronized translation's pending
-  version is cast in `Brando.Drafts.Restore.prepare_version/5`, for the form and for a save on the
-  server alike, arrives as `restore_draft` with `source: :translation` and is carried onto the
-  field (`{:carry, ...}`) whatever it holds: only the form that took the version for the
-  session sends it (`EditSession.take_version/3` → `{:load, id}`); a form joining a session
-  that holds a version loads its entry fields alone. Do not bring back a per-field "joined
-  with work" skip. Anything that replaces the editor's blocks
+  save left in the copy is in drafts of the entry's from then on (`Drafts.Store.end_copy/2`).
+  Anything that replaces the editor's blocks
   wholesale must go through the session as ops or get a private session like this — never
   leave the session holding work the editor no longer shows. Writes outside the editor (Assistant apply, revision
   activation in `Revisions.set_entry_to_revision`, content transfer, stale-block upgrades in
@@ -829,8 +823,7 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   nobody has begun on (`Data.begun?/2`): a page that only follows, or was opened just then,
   seeds it with the bare rows. Once somebody has, or the entry has been saved since, the
   joiner is LATE (`:late` in the join and its reply): what it holds of the others' is older
-  than what they have, and the session takes nothing of it but a loaded pending version,
-  which is nobody's. The field brings its editor's own work after the join
+  than what they have, and the session takes nothing of it. The field brings its editor's own work after the join
   (`BlockField.LateWork`), and a change made without having seen what it would replace
   doesn't replace it: one no session had confirmed goes in, but not over what somebody
   has done since the replica's last state, and one this session has had is earlier than
@@ -878,6 +871,18 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   on the type while it is new, `Boundary.may_edit?/2`) join read-only: the session refuses
   their ops, the blocks go back to what it holds, and they are told. Ops must stay pure: the
   session and every replica must reach the same state from the same ops.
+- **A synchronized translation's pending version** is put in the session beneath what editors have
+  unsaved, never as somebody's work and never carried. A field is made by one rule: the rows that
+  are stored, the changes of the version that is current, then what has an author
+  (`BlockField.Ground`, `Settlement.unsaved/4`). The version's operations have no author
+  (`Authors.operation(nil, …)`), and are made from the version each time: at a join, whoever
+  brings it (`:over`), a save, an activation and any write that calls `sync_saved/2`, which reads
+  the version with the rows when the session has one (`EditSession.version/1`). So a write that
+  skips `sync_saved/2` leaves an old version on old rows. A block the source has added keeps its
+  uid from version to version (`Sync.keep_new_uids/3`), or what somebody has typed in it would
+  lose its place. Work in a block that is gone goes to its author's draft: a translation has the
+  blocks of its source, so nothing is brought back as a new one. A working copy, and an editor on
+  the website alone, has no version.
 - **Every change has an author.** `Ops.authors` holds, per block, who last changed each
   field, its place, its insertion or its removal, and with which operation
   (`BlockField.Authors`: the account, the named form, and an id `<client stream>:<seq>`).

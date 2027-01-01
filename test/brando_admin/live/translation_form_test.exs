@@ -1087,6 +1087,26 @@ defmodule BrandoAdmin.TranslationFormTest do
           do: hd(child.refs).data.data.text
     end
 
+    # A module's save gives its blocks' variables the type they have in it, so this is one
+    # that was written past that. It counts as reset (`VarGuard.redefined?/2`).
+    test "a variable the source has of another type is saved with the source's", %{conn: conn} = c do
+      vars = [%{type: "text", key: "tone", label: %{"en" => "Tone"}, sequence: 0, value: "Default"}]
+      {:ok, _} = Brando.Content.update_module(c.module.id, %{help_text: "Text", vars: vars}, c.current_user)
+      # The save gave both blocks the variable
+      [%{id: id} = theirs, block] =
+        for article <- [c.target, c.source], [%{block: block}] = load(article.id).entry_blocks, do: hd(block.vars)
+
+      Repo.update!(Ecto.Changeset.change(theirs, type: :string, value: "Warm"))
+      Repo.update!(Ecto.Changeset.change(block, value: "Varm"))
+
+      {:ok, _} = SyncTest.update_article(c.source.id, %{year: 2024}, c.current_user)
+      version = Translations.get_pending_version(Article, c.target.id)
+      conn |> open_version(c.target.id, version) |> save()
+
+      [%{block: saved}] = assert_follows_source(c, version).entry_blocks
+      assert [%{id: ^id, key: "tone", type: :text, value: "Varm"}] = Repo.preload(saved, :vars, force: true).vars
+    end
+
     test "a stale block the source kept stays and saves", %{conn: conn} = c do
       c = pair(c, &add_stale_block(c, &1, "Gammelt avsnitt", 1))
       translate(c.target, ["First paragraph", "Old paragraph"])
@@ -1355,7 +1375,7 @@ defmodule BrandoAdmin.TranslationFormTest do
 
   # A synchronized translation's form (its entry fields) and its block fields
   # (the shared edit session) load one pending version: the session's
-  # (`Brando.EditSession.take_version/3`). The form decides at mount, at a
+  # (`Brando.EditSession.version/1`). The form decides at mount, at a
   # reconnect and after its own save, never on a parent update (#3760).
   describe "one pending version for the form and its block fields" do
     def held_version(view),
@@ -1416,16 +1436,16 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert Brando.EditSessionEditors.shown_text(other, uid) == "Typed paragraph"
       assert waiting?(other)
 
-      # the second editor saves and closes; the first is not behind it: the
-      # session is unset, and its form holds what was saved
+      # the second editor saves and closes; the first gets the newer one, and is told
       save(other)
       assert load(c.target.id).year == 2024
       Brando.EditSessionEditors.await(fn -> Brando.EditSessionEditors.shows_saved?(view, uid) end)
-
-      save_and_stay(view)
       await_selector(view, "input[name='article[year]'][value='2030']")
+      assert has_element?(view, "#translation-panel [data-translation-caught-up]")
+
+      save(view)
       saved = load(c.target.id)
-      assert {saved.year, hd(texts(saved))} == {2024, "Typed paragraph"}
+      assert {saved.year, hd(texts(saved))} == {2030, "Typed paragraph"}
     end
 
     # The translation has pictures and texts from before they had names
@@ -1493,6 +1513,34 @@ defmodule BrandoAdmin.TranslationFormTest do
     # from outside the session (the listing, a proposal). A form that joins
     # keeps that version for its blocks, and shows the entry's fields as they
     # are saved: the version's older copy would take the write back.
+    # It opens on what is saved, and has the newer blocks once somebody in the form has them
+    test "an editor on the website saves beside a form with a newer version, and its work stays", %{conn: conn} = c do
+      put_test_env(Brando.FrontendEdit, enabled: true)
+      uid = first_block_uid(c)
+      version = change_source(c)
+      {_other, other_conn} = other_conn()
+      {web, _html} = live_form(other_conn, "/admin/frontend-edit?uid=#{uid}", "article_form")
+      await_selector(web, "#base-#{uid}")
+      assert session_blocks(c) == [uid]
+
+      view = open_version(conn, c.target.id, version)
+      assert [^uid, added] = session_blocks(c)
+      Brando.EditSessionEditors.type(view, added, "Typed in the new one")
+      Brando.EditSessionEditors.type(web, uid, "From the website")
+      for _submit <- 1..2, do: web |> form("#article_form_form") |> render_submit()
+      await(fn -> texts(load(c.target.id)) == ["From the website", "Typed in the new one"] end)
+
+      open =
+        for %{resolved_at: nil} = item <- Translations.get_pending_version(Article, c.target.id).work_items, do: item.kind
+
+      assert :translate in open
+    end
+
+    defp session_blocks(c) do
+      session = Brando.EditSession.whereis(Brando.EditSession.ref(Article, c.target.id, "en"))
+      Brando.EditSession.Data.state(:sys.get_state(session).data, :blocks).order
+    end
+
     test "a form joining after the translation was written elsewhere does not bring the older values back",
          %{conn: conn} = c do
       first = change_source(c)
@@ -1621,12 +1669,9 @@ defmodule BrandoAdmin.TranslationFormTest do
       submit_review(view, token)
       assert_push_event(view, "b:submit", %{token: continuation})
 
-      # Let another editor's version notice reach the form before any block reload.
-      version = change_year(c, 2030)
-      session = Brando.EditSession.ref(Article, c.target.id, "en")
-      assert {:load, _} = Brando.EditSession.take_version(session, version.id, saved: true)
+      change_year(c, 2030)
+      Brando.EditSession.sync_saved(load(c.target.id))
       await_selector(view, "#translation-panel [data-translation-behind]")
-      assert form_assigns(view).all_blocks_received?
       submit_review(view, continuation)
       assert_push_event(view, "b:alert", %{type: "error"})
       load_session_version(view)
@@ -1898,7 +1943,7 @@ defmodule BrandoAdmin.TranslationFormTest do
       type_title(other, "Typed title")
 
       {:ok, _} = SyncTest.update_article(c.target.id, %{slug: "written-elsewhere"}, c.current_user)
-      refute Translations.pending_base_current?(Article, c.target.id, third.id)
+      refute Translations.get_pending_version(Article, c.target.id).base_fingerprint == third.base_fingerprint
 
       load_session_version(other)
       await_selector(other, "input[name='translation_review[version_id]'][value='#{third.id}']")
