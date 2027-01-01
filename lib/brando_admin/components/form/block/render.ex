@@ -24,6 +24,9 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
   alias Ecto.Changeset
   alias Phoenix.LiveView.JS
 
+  # It has its place, and waits for its turn (`BlockField`, "Drawn in turn").
+  def render(%{waits: %{}} = assigns), do: ~H"<div data-block-waits></div>"
+
   def render(%{module_not_found: true} = assigns) do
     ~H"""
     <div>

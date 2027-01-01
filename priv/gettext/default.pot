@@ -4238,7 +4238,6 @@ msgid "Blockquote (optional)"
 msgstr ""
 
 #: lib/brando_admin/components/form/block_field.ex
-#: lib/brando_admin/components/form/entry_skeleton.ex
 #: lib/brando_admin/components/form/module_props.ex
 #: lib/brando_admin/components/release_changes.ex
 #: lib/brando_admin/live/ai/assistant_live.ex
@@ -12578,21 +12577,9 @@ msgstr ""
 msgid "Load older events"
 msgstr ""
 
-#: lib/brando_admin/components/form/entry_skeleton.ex
-#, elixir-autogen, elixir-format
-msgid "Loading %{count} block"
-msgid_plural "Loading %{count} blocks"
-msgstr[0] ""
-msgstr[1] ""
-
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Loading activity..."
-msgstr ""
-
-#: lib/brando_admin/components/form.ex
-#, elixir-autogen, elixir-format
-msgid "Loading blocks"
 msgstr ""
 
 #: lib/brando_admin/components/form/image_drawer.ex
@@ -16106,7 +16093,6 @@ msgid "Opened a preview of a proposed page"
 msgstr ""
 
 #: lib/brando/blueprint/listings/components/core.ex
-#: lib/brando_admin/components/form.ex
 #: lib/brando_admin/components/form/entry_skeleton.ex
 #, elixir-autogen, elixir-format
 msgid "Opening"

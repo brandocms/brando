@@ -89,7 +89,9 @@ test('a block is marked, brought into view and then focused where the caller say
   assert.deepEqual(log, ['scroll a start'], 'the top of the block, and no focus, unless told')
 })
 
-test('a missing block is reported, and gone to when it is drawn', async () => {
+test('a missing block is reported and asked for, and gone to when it is drawn', async () => {
+  const wanted = []
+  page.addEventListener('brando:block-wanted', ({ detail }) => wanted.push(detail.uid))
   const then = at => { log.push(`then ${at?.name}`) }
   visitBlock('late', then)
   await settle()
@@ -105,6 +107,7 @@ test('a missing block is reported, and gone to when it is drawn', async () => {
   log.push('patched')
   await settle()
   assert.deepEqual(log, ['then undefined', 'patched', 'then late', 'scroll late start'])
+  assert.deepEqual(wanted, ['late'])
 })
 
 test('the next visit ends the one before it, whatever that waits for', async () => {

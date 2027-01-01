@@ -535,10 +535,6 @@ defmodule Brando.LiveCase do
   @doc """
   Mounts an entry form and waits for it to finish rendering, returning
   `{view, html}`.
-
-  An entry with more blocks than `Form.light_block_limit/0` arrives in two
-  steps: its fields with the first render, its blocks from
-  `start_async(:blocks_load, …)`. `render_async/2` waits for the second.
   """
   defmacro live_form(conn, path, form_id \\ "page_form") do
     # A macro, not a function: `Phoenix.LiveViewTest.live/2` is itself a macro

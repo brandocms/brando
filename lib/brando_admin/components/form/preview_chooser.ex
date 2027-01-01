@@ -9,8 +9,7 @@ defmodule BrandoAdmin.Components.Form.PreviewChooser do
   def mount(socket), do: {:ok, assign(socket, :open?, false)}
 
   def handle_event("toggle_preview_targets", _, socket) do
-    %{blocks_ready?: ready?, active?: active?, open?: open?} = socket.assigns
-    {:noreply, assign(socket, :open?, !open? and (ready? or active?))}
+    {:noreply, update(socket, :open?, &(!&1))}
   end
 
   def handle_event("close_preview_targets", _, socket), do: {:noreply, assign(socket, :open?, false)}
@@ -26,7 +25,6 @@ defmodule BrandoAdmin.Components.Form.PreviewChooser do
         id={"#{@id}-preview-trigger"}
         type="button"
         class={["live-preview-toggle preview-chooser-trigger", @active? && "active"]}
-        disabled={!@blocks_ready? && !@active?}
         data-toggle-preview={JS.push("open_live_preview", target: @form_cid)}
         phx-click="toggle_preview_targets"
         phx-target={@myself}
@@ -51,13 +49,11 @@ defmodule BrandoAdmin.Components.Form.PreviewChooser do
         phx-key="Escape"
       >
         <div id={"#{@id}-preview-heading"} class="preview-choices-heading">{gettext("Preview as")}</div>
-        <%!-- Another target renders the blocks: not before they load --%>
         <button
           :for={preview <- @targets}
           type="button"
           class="preview-choice"
           data-collect-entry="preview"
-          disabled={!@blocks_ready?}
           phx-click={
             JS.push("select_preview_target", target: @form_cid, value: %{name: preview.name})
             |> JS.focus(to: "##{@id}-preview-trigger")

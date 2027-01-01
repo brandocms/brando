@@ -8,13 +8,10 @@ a `def handle_event("name"` clause is a browser event.
 
 ## Mount and load
 
-`mount/1`, the catch-all `update(assigns, socket)`, `finish_form_update`
-(`finish_form_fields` then `finish_form_blocks`), `open_entry` (read before
-the first render; `@light_block_limit` decides whether the blocks come with
-it), `run_load` (`start_async`, in-process on a sandboxed E2E server),
-`handle_async` (`:blocks_load`, `:entry_load`), `put_loaded_blocks`,
-`entry_not_found`, `action: :render_blocks`. `blocks_ready?` false: fields
-read-only, Save and recovery copies wait. Fixed per mount:
+`mount/1`, the catch-all `update(assigns, socket)`, `finish_form_update`,
+`open_entry` (the entry and all its blocks are read before the first render;
+a long entry's later blocks are drawn in turn, by `BlockField`),
+`entry_not_found` (`missing?` until the page has left). Fixed per mount:
 `assign_addon_statuses`, `assign_header`, `assign_default_params`.
 
 ## Params to changeset, and the form assign
@@ -117,8 +114,8 @@ rest is in `Form.EntryRows`, `Form.UnsavedRows` and `Form.Rows`.
 
 ## Unsaved work that comes back
 
-`handle_event("recover_form"`, `"unstored"`, `take_waiting` (both have to be
-there, and the blocks), `ask_for_typing`, `take_typing`, `in_lists` (what was typed
+`handle_event("recover_form"`, `"unstored"`, `take_waiting` (takes either
+as it comes), `ask_for_typing`, `take_typing`, `in_lists` (what was typed
 in one list is cast once), `take_input`, `change_rows`, `apart`, `typing_taken`,
 `keep_typing_apart`, `forget_typing`; `restore_draft`, `restore_rows`,
 `make_again`, `available_fields`; another tab: `hand_over_tab`, `take_handed`. The rest is in `Form.Drafts`,
@@ -145,8 +142,8 @@ store of the blocks),
 
 ## Render
 
-`render/1` (four clauses: skeletons while `entry_loading?`, frontend edit,
-the form; `EntrySkeleton` draws the loading states), `toolbar_more`, `form_presences`, `follow_frame`, `form_tabs`,
+`render/1` (three clauses: an entry that isn't there, frontend edit, the
+form; `EntrySkeleton` is the layout's, before LiveView connects), `toolbar_more`, `form_presences`, `follow_frame`, `form_tabs`,
 `tab_fields`, `live_preview/1`.
 
 ## AI

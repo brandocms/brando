@@ -70,6 +70,7 @@ export default function visitBlock(uid, then, { inside = false, ref, drawers = t
     let block = findBlock(uid)
     if (!block) {
       then?.(null)
+      document.dispatchEvent(new CustomEvent('brando:block-wanted', { detail: { uid } }))
       await blockMounted(uid, signal)
       block = findBlock(uid)
       if (signal.aborted || !block) return
