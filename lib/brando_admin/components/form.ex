@@ -1434,6 +1434,16 @@ defmodule BrandoAdmin.Components.Form do
     socket
   end
 
+  # The translation follows its source no more. The form keeps what it has from that, which
+  # is this editor's now, as anything else they haven't saved.
+  defp leave_source(%{assigns: %{form: form}} = socket) do
+    left = Translation.assign_state(socket)
+
+    if Translation.version_id(socket.assigns),
+      do: socket |> rebuild(left) |> put_local_form(form, :action) |> Drafts.dirty(),
+      else: left
+  end
+
   # It doesn't change the field that its editor is in (`in_hand/3`)
   defp take_waiting_version(%{assigns: %{earlier_versions: []}} = socket), do: socket
   defp take_waiting_version(socket), do: take_saved_entry(socket, %{})
@@ -6811,7 +6821,7 @@ defmodule BrandoAdmin.Components.Form do
         do:
           send(self(), {:toast, gettext("Open the translation again before you change the media in its gallery blocks.")})
 
-      {:noreply, Translation.assign_state(socket)}
+      {:noreply, leave_source(socket)}
     else
       error -> {:noreply, translation_action_failed(socket, error)}
     end
@@ -6825,7 +6835,7 @@ defmodule BrandoAdmin.Components.Form do
          {:ok, _member} <- Brando.Translations.transfer_source(schema, entry.id, user) do
       BrandoAdmin.LiveView.Listing.update_list_entries(schema)
       send(self(), {:toast, gettext("This translation is now the source.")})
-      {:noreply, Translation.assign_state(socket)}
+      {:noreply, leave_source(socket)}
     else
       error -> {:noreply, translation_action_failed(socket, error)}
     end

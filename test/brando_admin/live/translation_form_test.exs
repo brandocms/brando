@@ -2119,6 +2119,29 @@ defmodule BrandoAdmin.TranslationFormTest do
       await(fn -> not has_element?(view, line) end)
     end
 
+    test "a translation that is made independent keeps what it has from the source, until it is saved",
+         %{conn: conn} = c do
+      c = with_quotes(c, ["En"])
+      add_source_quote(c, "To")
+      view = open_version(conn, c.target.id, change_source(c))
+      view |> element("button[phx-click='make_translation_independent']") |> render_click()
+      write_elsewhere(c, %{title: "From elsewhere"})
+      await(fn -> shown_title(view) == "From elsewhere" end)
+      assert {shown_year(view), shown_quotes(view)} == {"2024", ["En", "To"]}
+
+      save_and_stay(view)
+      await(fn -> load(c.target.id).year == 2024 end)
+      assert Enum.map(load(c.target.id).quotes, & &1.text) == ["En", "To"]
+      write_elsewhere(c, %{year: 2031})
+      await(fn -> shown_year(view) == "2031" end)
+    end
+
+    # As a proposal does
+    defp write_elsewhere(c, attrs) do
+      {:ok, _} = SyncTest.update_article(c.target.id, attrs, c.current_user)
+      Brando.EditSession.sync_saved(load(c.target.id))
+    end
+
     # A block of the source's, as the pending version has it
     defp shown_uid(c, join) do
       version = Translations.get_pending_version(Article, c.target.id)
