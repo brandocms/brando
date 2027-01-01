@@ -201,12 +201,12 @@ defmodule Brando.EditSession.FlushTest do
   end
 
   test "typing goes on into another draft when somebody closed or took the one it went to", ctx do
-    %{page: page, ref: ref, alice: alice} = ctx
+    %{page: page, alice: alice} = ctx
 
     for close <- [&Drafts.discard/1, &Drafts.take(&1, Ecto.UUID.generate())] do
       {ann, session} = editor(page, alice)
       run(ann, fn -> for {key, value} <- [title: "Before", uri: "before"], do: type(session, key, value) end)
-      stored(ref, alice)
+      :ok = EditSession.flush(session)
       id = run(ann, fn -> EditSession.draft(session) end).id
       [draft] = Enum.filter(Drafts.offers(Drafts.identity(Page, page.id, alice.id)).drafts, &(&1.id == id))
       close.(draft)
