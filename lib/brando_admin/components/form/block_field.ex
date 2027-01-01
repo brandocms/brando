@@ -889,7 +889,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> assign(:edit_session, nil)
     |> assign(:local_focus, nil)
     |> assign(:local_focus_field, nil)
-    |> assign(:form_numbers, %{})
     |> assign(:refused_blocks, [])
     |> assign(:deferred_roots, %{})
     |> assign(:remote_refresh, MapSet.new())
@@ -2790,6 +2789,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       show_child(shown, parent_uid, Block.build_form_from_changeset(moved, uid, :child), at)
 
       moved_socket
+      |> update(:form_numbers, &Map.drop(&1, [uid | Ops.descendants(shown, uid)]))
       |> refresh_live_preview()
       |> rebuild_outline_items()
     else
@@ -3356,7 +3356,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   # Every form a block gets after its first. What its editor did in the one before can
-  # get here once this one is made: an op has the number of the form it was made in.
+  # get here once this one is made: an op has the number of the form it was made in. One
+  # that is drawn anew, back after a deletion or moved to another block, has its first again.
   defp send_form(socket, uid, form, opts) do
     %{block_ops: ops, form_numbers: numbers} = socket.assigns
     number = System.unique_integer([:monotonic])
@@ -3483,6 +3484,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> tell_gone_media_drops(ops_state)
     |> assign(:block_ops, ops_state)
     |> assign(:root_order, ops_state.order)
+    |> assign(:form_numbers, Map.filter(socket.assigns[:form_numbers] || %{}, &Ops.known?(ops_state, elem(&1, 0))))
     |> assign(:typed_in_gone, for(uid <- socket.assigns[:typed_in_gone] || [], not Ops.known?(ops_state, uid), do: uid))
     |> maybe_assign_starting_modules()
     |> notify_note_observers()

@@ -95,6 +95,33 @@ defmodule Brando.EditSessionEditors do
     view |> element(selector) |> render_change(params)
   end
 
+  @doc """
+  Counts how often each block in `view` is given its form again. Call what it gives for
+  the numbers so far, and to stop.
+  """
+  def count_drawn(view) do
+    {id, test, pid} = {make_ref(), self(), view.pid}
+
+    sent = fn _event, _measurements, %{assigns_sockets: updates}, _config ->
+      for {%{event: "replace_form"}, socket} <- updates, self() == pid, do: send(test, {id, socket.assigns.uid})
+    end
+
+    :telemetry.attach(id, [:phoenix, :live_component, :update, :start], sent, nil)
+
+    fn ->
+      :telemetry.detach(id)
+      Enum.frequencies(drawn(id))
+    end
+  end
+
+  defp drawn(id) do
+    receive do
+      {^id, uid} -> [uid | drawn(id)]
+    after
+      0 -> []
+    end
+  end
+
   @doc "Types `text` at the start of a block's shared text, whose input the form has at `path`."
   def type_shared(view, form, path, text) do
     typed = shared_edit(view, form, path, text)

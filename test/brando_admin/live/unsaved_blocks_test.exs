@@ -412,33 +412,6 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
     assert drawn.() == Map.new([multi | children], &{&1, 1})
   end
 
-  # How often each block has been given its form again since
-  defp count_drawn(view) do
-    {id, test, pid} = {make_ref(), self(), view.pid}
-
-    :telemetry.attach(
-      id,
-      [:phoenix, :live_component, :update, :start],
-      fn _event, _measurements, %{assigns_sockets: updates}, _config ->
-        for {%{event: "replace_form"}, socket} <- updates, self() == pid, do: send(test, {id, socket.assigns.uid})
-      end,
-      nil
-    )
-
-    fn ->
-      :telemetry.detach(id)
-      Enum.frequencies(drawn(id))
-    end
-  end
-
-  defp drawn(id) do
-    receive do
-      {^id, uid} -> [uid | drawn(id)]
-    after
-      0 -> []
-    end
-  end
-
   # A page can send what has no input any more while the blocks still have what it
   # sent before
   test "typing sent twice, one right after the other, is all in the form or on offer", c do
