@@ -197,22 +197,30 @@ test.describe('While a colleague changes the list around it', () => {
 
   // What is typed on has nowhere to go: "g" and "s" are the way to Search, and a space
   // scrolls
-  test('letters do nothing once the row they were for is taken out, until the editor puts the cursor somewhere', async ({ page: ann, secondUserPage: bo }) => {
-    await quotes(ann, bo)
-    const url = ann.url()
-    await ann.keyboard.type('and for do')
-    await expect(editorOf(quoteRows(bo).nth(1))).toHaveText('and for do')
-    await quoteRows(bo).nth(1).locator('.subform-delete').click()
-    await expect(quoteRows(ann)).toHaveCount(1)
-    const scrolled = await ann.evaluate(() => window.scrollY)
-    await ann.keyboard.type('gs and such', { delay: 25 })
-    await ann.keyboard.press('PageDown')
-    await syncLV(ann)
-    expect(ann.url()).toBe(url)
-    expect(await ann.evaluate(() => window.scrollY)).toBe(scrolled)
+  const lastly = {
+    'typing': () => {},
+    'a shortcut': page => page.keyboard.press('ControlOrMeta+b'),
+    'a click in it': page => editorOf(quoteRows(page).nth(1)).click(),
+  }
+  for (const [what, act] of Object.entries(lastly)) {
+    test(`letters do nothing once the row they were for is taken out, after ${what}, until the editor puts the cursor somewhere`, async ({ page: ann, secondUserPage: bo }) => {
+      await quotes(ann, bo)
+      const url = ann.url()
+      await ann.keyboard.type('and for do')
+      await expect(editorOf(quoteRows(bo).nth(1))).toHaveText('and for do')
+      await act(ann)
+      await quoteRows(bo).nth(1).locator('.subform-delete').click()
+      await expect(quoteRows(ann)).toHaveCount(1)
+      const scrolled = await ann.evaluate(() => window.scrollY)
+      await ann.keyboard.type('gs and such', { delay: 25 })
+      await ann.keyboard.press('PageDown')
+      await syncLV(ann)
+      expect(ann.url()).toBe(url)
+      expect(await ann.evaluate(() => window.scrollY)).toBe(scrolled)
 
-    await ann.keyboard.press('Escape')
-    await ann.keyboard.type('gs')
-    await expect(ann).not.toHaveURL(url)
-  })
+      await ann.keyboard.press('Escape')
+      await ann.keyboard.type('gs')
+      await expect(ann).not.toHaveURL(url)
+    })
+  }
 })

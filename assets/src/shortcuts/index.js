@@ -180,7 +180,7 @@ function target(event) {
   return (event.composedPath && event.composedPath()[0]) || event.target
 }
 
-// The field somebody writes in, until they leave it themselves. A colleague can take
+// The field somebody writes in, for as long as it has the focus. A colleague can take
 // out the row or the block it is in, and the letters that were meant for it are no
 // shortcuts then, nor is a space to scroll by: they do nothing until the editor has put
 // the cursor somewhere. What they press with ⌘, Ctrl or Alt is meant.
@@ -190,18 +190,19 @@ const gone = el => !el.getClientRects().length
 
 function noteWriting({ type, target: el }) {
   if (type === 'focusin') writing = isTextTarget(el) ? el : null
-  else if (type === 'pointerdown') writing = null
+  // A click in the field they are in, too, or beside it: that moves the focus by itself
+  else if (type === 'pointerdown') writing = writing === document.activeElement ? writing : null
   // Chromium sends a focusout for a field that is being taken out, too
   else setTimeout(() => { if (el === writing && el !== document.activeElement && !gone(el)) writing = null })
 }
 
 function writesNowhere(event) {
-  const meant = event.ctrlKey || event.metaKey || event.altKey || /^F\d+$/.test(event.key)
+  if (event.ctrlKey || event.metaKey || event.altKey || /^F\d+$/.test(event.key)) return false
   const leaves = event.key === 'Tab' || event.key === 'Escape'
   const el = target(event)
-  if (isTextTarget(el)) writing = meant || leaves || (event.key === 'Enter' && el.tagName === 'INPUT') ? null : el
+  if (isTextTarget(el)) writing = leaves || (event.key === 'Enter' && el.tagName === 'INPUT') ? null : el
   else if (leaves) writing = null
-  return !meant && !!writing && gone(writing) && [null, document.body].includes(document.activeElement)
+  return !!writing && gone(writing) && [null, document.body].includes(document.activeElement)
 }
 
 export default function installShortcuts(app) {
