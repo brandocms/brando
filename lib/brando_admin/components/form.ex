@@ -5159,7 +5159,8 @@ defmodule BrandoAdmin.Components.Form do
       <%= if @user.avatar do %>
         <Content.image image={@user.avatar} size={:thumb} />
       <% else %>
-        <span class="avatar-placeholder user-initial" aria-hidden="true">{String.first(@user.name || "?")}</span>
+        <%!-- Drawn by CSS: a copy of this stands in the label of the field they are in --%>
+        <span class="avatar-placeholder user-initial" data-initial={String.first(@user.name || "?")} aria-hidden="true"></span>
       <% end %>
       <span :if={@user[:frontend?]} class="user-presence-website" aria-hidden="true">
         <.icon name="globe" />
