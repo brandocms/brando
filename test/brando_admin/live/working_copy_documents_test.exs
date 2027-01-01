@@ -1645,6 +1645,13 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     w = let_go(w, fn value, typed -> typed.of == :entry and {typed.part, value} in gone end)
     shown = w.shows
     shows = Map.new(shown, fn {who, shows} -> {who, if(shows == copy, do: :entry, else: shows)} end)
+    # A block of the source's that isn't stored yet, where the copy has its own
+    own? = fn {part, _op} ->
+      match?({:text, _}, part) and is_nil(value(w.saved, part)) and value(document, part) != nil
+    end
+
+    {others, ops} = Enum.split_with(ops, own?)
+    unsure = unsure ++ for {part, op} <- others, do: {part, op.value}
     ops = Map.new(ops)
     ops = if List.keymember?(unsure, :order, 0), do: Map.put(ops, :order, op(w, nil)), else: ops
     w = stored_now(%{w | ops: any_order(ops), shows: shows}, document)
