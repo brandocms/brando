@@ -627,6 +627,33 @@ defmodule Brando.Content.TransferLockedFieldsTest do
     end
   end
 
+  describe "LockedFields.lock_added_rows/1" do
+    defp added(count, title) do
+      quotes = for n <- 1..count, do: %{text: "#{n}"}
+      Note.changeset(%Note{quotes: []}, %{title: title, quotes: quotes}, :system, nil, [])
+    end
+
+    test "puts the entry together once, however many rows are new" do
+      work = fn count ->
+        changeset = added(count, "Title")
+        {:reductions, before} = Process.info(self(), :reductions)
+        %{changes: %{quotes: quotes}} = LockedFields.lock_added_rows(changeset)
+        {:reductions, now} = Process.info(self(), :reductions)
+        assert Enum.all?(quotes, &(&1.changes.source == "Of Title"))
+        now - before
+      end
+
+      work.(20)
+      assert work.(200) < 20 * work.(20)
+    end
+
+    test "asks once for a default row that can't be made" do
+      LockedFields.lock_added_rows(added(3, "Unread"))
+      assert_received :asked_unread
+      refute_received :asked_unread
+    end
+  end
+
   describe "the crop editor" do
     setup do
       user = Factory.insert(:random_user, role: :editor, config: %Brando.Users.UserConfig{})

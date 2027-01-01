@@ -92,7 +92,11 @@ defmodule Brando.LockedProposalTest.Note do
   end
 
   # As one that reads a relation that isn't loaded
-  def sourced(%{title: "Unread"} = note, _asset), do: note.nothing.name
+  def sourced(%{title: "Unread"} = note, _asset) do
+    send(self(), :asked_unread)
+    note.nothing.name
+  end
+
   def sourced(note, _asset), do: struct!(Brando.LockedProposalTest.Quote, source: "Of #{note.title}")
 end
 

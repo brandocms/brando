@@ -439,9 +439,11 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
     params = string_keys(params)
 
     for %{subform: %{name: name}} = locked <- held_subforms(schema, form),
+        is_map_key(params, to_string(name)),
+        locked = for_new_rows(locked, entry),
         stored = stored_row(locked, entry),
         %{} = row <- param_rows(params[to_string(name)], locked),
-        input <- written_inputs(string_keys(row), stored, locked, entry),
+        input <- written_inputs(string_keys(row), stored, locked),
         uniq: true,
         do: "#{name}.#{input}"
   end
@@ -450,9 +452,9 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   defp param_rows(%{} = rows, %{kind: :many}), do: Map.values(rows)
   defp param_rows(rows, _locked), do: List.wrap(rows)
 
-  defp written_inputs(row, stored, %{locked: inputs, related: related} = locked, entry) do
+  defp written_inputs(row, stored, %{locked: inputs, related: related} = locked) do
     stored = stored.(row)
-    held = lock_param_row(row, stored, locked, entry)
+    held = lock_param_row(row, stored, locked)
 
     for %{name: name} <- inputs, written?(row, row_key(related, name) || name, {stored, held}, related), do: name
   end
@@ -518,28 +520,10 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
 
       case Enum.reject(inputs, &(&1.name in taken)) do
         [] -> held
-        inputs -> [%{locked | locked: inputs, subform: Map.update!(locked.subform, :default, &readable/1)} | held]
+        inputs -> [locked |> Map.merge(%{locked: inputs, outside?: true}) | held]
       end
     end)
   end
-
-  # Outside the form an entry has only what was read for the write. When a subform's
-  # `default` needs more, its new rows have the inputs' own
-  defp readable(default) when is_function(default, 2) do
-    fn entry, asset ->
-      try do
-        default.(entry, asset)
-      rescue
-        # The site's function, and the write goes on without what it gives
-        # credo:disable-for-next-line ExSlop.Check.Warning.RescueWithoutReraise
-        error ->
-          Logger.warning("A subform's default row can't be made outside its form: #{inspect(error.__struct__)}")
-          nil
-      end
-    end
-  end
-
-  defp readable(default), do: default
 
   @doc """
   `params` (after `hold/3`) with a slug for each locked `:slug` input of
@@ -653,10 +637,11 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
 
   defp lock_params(rows, locked, entry, opts) when is_map(rows) or is_list(rows) do
     stored = stored_row(locked, entry)
+    locked = for_new_rows(locked, entry)
 
     lock = fn row ->
       is = if is_map(row), do: stored.(row)
-      if is_map(row) and not (is != nil and opts[:added] == true), do: lock_param_row(row, is, locked, entry), else: row
+      if is_map(row) and not (is != nil and opts[:added] == true), do: lock_param_row(row, is, locked), else: row
     end
 
     cond do
@@ -692,9 +677,9 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   defp to_param(value) when value in [nil, ""], do: nil
   defp to_param(value), do: to_string(value)
 
-  defp lock_param_row(row, stored, %{locked: inputs, related: related} = locked, entry) do
+  defp lock_param_row(row, stored, %{locked: inputs, related: related} = locked) do
     data = stored || struct(related)
-    server_row = if stored == nil, do: server_row(locked.subform.default, entry)
+    server_row = if stored == nil, do: locked.new_row.()
 
     inputs
     |> Enum.reduce(row, fn input, row ->
@@ -709,7 +694,7 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
     |> derive_param_slugs(data, locked)
   end
 
-  # What `lock_row/4` keeps: a saved row's own value, put in only while it is
+  # What `lock_row/3` keeps: a saved row's own value, put in only while it is
   # empty; a new row's server value
   defp param_value(input, key, nil, server_row, related),
     do: with(nil <- server_row_value(server_row, key), do: input_default(input, related, key))
@@ -765,16 +750,18 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   # insert replaced it, unless the rows have no id to tell them apart
   defp lock_subform(%Changeset{} = row, %{kind: :one, related: related} = locked, changeset) do
     stored = Map.get(changeset.data, locked.subform.name)
+    locked = for_new_rows(locked, changeset)
 
     if is_struct(stored, related) and
          (row.action == :update or (row.action == :insert and related.__schema__(:primary_key) == [])),
-       do: lock_row(row, {:saved, stored}, locked, changeset),
-       else: lock_row(row, nil, locked, changeset)
+       do: lock_row(row, {:saved, stored}, locked),
+       else: lock_row(row, nil, locked)
   end
 
   defp lock_subform(rows, %{kind: :many} = locked, changeset) when is_list(rows) do
     stored = stored_rows(changeset.data, locked)
-    Enum.map(rows, &lock_row(&1, Map.get(stored, row_id(&1, locked.related)), locked, changeset))
+    locked = for_new_rows(locked, changeset)
+    Enum.map(rows, &lock_row(&1, Map.get(stored, row_id(&1, locked.related)), locked))
   end
 
   defp lock_subform(rows, _locked, _changeset), do: rows
@@ -789,24 +776,24 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   defp row_id(%Changeset{data: data}, related), do: row_id(data, related)
   defp row_id(row, related), do: Enum.map(related.__schema__(:primary_key), &Map.get(row, &1))
 
-  defp lock_row(row, {:saved, _stored}, %{added?: true}, _changeset), do: row
+  defp lock_row(row, {:saved, _stored}, %{added?: true}), do: row
 
-  defp lock_row(%Changeset{action: action} = row, {:saved, stored}, locked, _changeset)
+  defp lock_row(%Changeset{action: action} = row, {:saved, stored}, locked)
        when action in [:insert, :update] do
     lock_inputs(row, locked, fn input, key ->
       with nil <- Map.get(stored, key), do: input_default(input, locked.related, key)
     end)
   end
 
-  defp lock_row(%Changeset{action: :insert} = row, nil, locked, changeset) do
-    server_row = server_row(locked.subform.default, Changeset.apply_changes(changeset))
+  defp lock_row(%Changeset{action: :insert} = row, nil, locked) do
+    server_row = locked.new_row.()
 
     lock_inputs(row, locked, fn input, key ->
       with nil <- server_row_value(server_row, key), do: input_default(input, locked.related, key)
     end)
   end
 
-  defp lock_row(row, _stored, _locked, _changeset), do: row
+  defp lock_row(row, _stored, _locked), do: row
 
   defp lock_inputs(row, %{locked: inputs, related: related}, server_value) do
     inputs
@@ -883,9 +870,28 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
 
   defp input_default(_input, _related, _key), do: nil
 
-  # The row the subform's **Add entry** makes, as `Subform` makes it
-  defp server_row(default, entry) when is_function(default, 2), do: default.(entry, nil)
-  defp server_row(default, _entry), do: default
+  # `locked` with what makes the row that the subform's **Add entry** makes, as `Subform`
+  # makes it: of `entry`, or of the one that a changeset writes, put together once
+  defp for_new_rows(%{subform: %{default: default}} = locked, entry) when is_function(default, 2) do
+    entry = with %Changeset{} <- entry, do: Changeset.apply_changes(entry)
+    readable? = not is_map_key(locked, :outside?) or readable?(default, entry)
+    Map.put(locked, :new_row, fn -> if readable?, do: default.(entry, nil) end)
+  end
+
+  defp for_new_rows(%{subform: %{default: default}} = locked, _entry), do: Map.put(locked, :new_row, fn -> default end)
+
+  # Outside the form an entry has only what was read for the write. When a subform's
+  # `default` needs more, its new rows have the inputs' own
+  defp readable?(default, entry) do
+    default.(entry, nil)
+    true
+  rescue
+    # The site's function, and the write goes on without what it gives
+    # credo:disable-for-next-line ExSlop.Check.Warning.RescueWithoutReraise
+    error ->
+      Logger.warning("A subform's default row can't be made outside its form: #{inspect(error.__struct__)}")
+      false
+  end
 
   defp server_row_value(%Changeset{} = row, key), do: Changeset.get_field(row, key)
   defp server_row_value(%{} = row, key), do: Map.get(row, key)
