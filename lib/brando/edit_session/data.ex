@@ -150,7 +150,8 @@ defmodule Brando.EditSession.Data do
       entry = Map.fetch!(data.fields, field)
       rev = entry.rev + 1
       state = Ops.keep_rows(held, opts[:wrote] || [])
-      entry = %{entry | state: state, rev: rev, begun?: true, touched: touch(entry, state, rev, nil)}
+      touched = touch(entry, state, rev, nil)
+      entry = %{entry | state: state, rev: rev, log: [], marks: %{}, begun?: true, touched: touched}
       {{:merged, []}, data |> put_field(field, begin_with(entry, opts)) |> put_version(field, elem(opts[:over], 0))}
     end
   end
@@ -166,11 +167,10 @@ defmodule Brando.EditSession.Data do
       end
 
     entry = %{new_field(base, Ops.keep_rows(state, opts[:wrote] || [])) | begun?: not nothing?(held, held_base)}
-    data = data |> put_field(field, begin_with(entry, opts)) |> put_version(field, version)
+    data = put_field(data, field, begin_with(entry, opts))
+    data = if opts[:over], do: put_version(data, field, version), else: data
     {if(conflicts == [], do: :seeded, else: {:merged, conflicts}), data}
   end
-
-  defp put_version(data, _field, :unset), do: data
 
   defp put_version(data, field, version),
     do: update_field(%{data | version: version}, field, &%{&1 | version: version})
@@ -442,7 +442,8 @@ defmodule Brando.EditSession.Data do
   A translation's field goes on with the pending version there is now (`over`).
   Nothing of an earlier one may stay, so it is never carried: `{:error, :unmarked}`
   says that there is no record of what the save read, and what is unsaved has to be
-  told anew (`Settlement.unsaved/4`).
+  told anew (`Settlement.unsaved/4`). Without `over` the entry has none any more, and
+  what the last one had is carried as any unsaved change.
 
   The rebase counts as one revision. Returns the data and the blocks whose
   unsaved work could not be carried (`Ops.carry/3`).

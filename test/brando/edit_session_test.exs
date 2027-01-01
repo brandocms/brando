@@ -4,10 +4,12 @@ defmodule Brando.EditSessionTest do
   import Brando.EditSessionEditors, only: [await: 1]
   import Brando.Test.Support, only: [put_test_env: 2]
 
+  alias Brando.Content.Block
   alias Brando.EditSession
   alias Brando.EditSession.Data
   alias Brando.Tenant
   alias BrandoAdmin.Components.Form.BlockField.Authors
+  alias BrandoAdmin.Components.Form.BlockField.Ground
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.Replica
 
@@ -1611,6 +1613,36 @@ defmodule Brando.EditSessionTest do
       EditSession.submit(info.session, @field, anchor("a", "typed"), 1)
       assert join_over(ref, over(7), rebase: true) == {:error, :base_mismatch}
       assert EditSession.version(ref) == :unset
+    end
+
+    test "a field can't begin with another version than the others have" do
+      ref = version_ref()
+      {:ok, _info} = join_over(ref, over(7))
+      {version, ops} = over(9)
+      join = &EditSession.join(ref, :notes, {rows(), ops}, held_base: ops, over: {&1, ops})
+      assert join.(version) == {:error, :base_mismatch}
+      assert {:ok, _info} = join.(7)
+    end
+
+    # Nobody had begun on it, so a save that runs has read none of it
+    test "what a page brings back whole while a save runs is there after it" do
+      block = fn uid, id, children ->
+        %Block{uid: uid, id: id, children: children, refs: [], vars: [], table_rows: [], block_identifiers: []}
+      end
+
+      stored = [%{id: 1, block: block.("a", 10, [block.("a1", 11, [])])}, %{id: 2, block: block.("b", 20, [])}]
+      {7, ops} = over = over(7)
+      {9, after_it} = over(9)
+      ref = version_ref()
+      {:ok, %{session: session}} = join_over(ref, over)
+      {:ok, _} = EditSession.fetch(session, @field, purpose: :save)
+      {:ok, held} = Ops.apply_op(ops, anchor("a", "brought"), Authors.operation(:ann, :default, "ann:1"))
+      ann = Task.async(fn -> EditSession.join(ref, @field, {rows(), held}, held_base: ops, over: over) end)
+      {:ok, _} = Task.await(ann)
+
+      ground = %{Ground.stored(stored) | version: 9, ops: after_it}
+      {:ok, %{state: state}} = EditSession.rebase(session, @field, ground, :own_save)
+      assert {description(state, "b"), get_in(state.diffs, ["a", "block", "anchor"])} == {"Version 9", "brought"}
     end
 
     test "it is not carried, whatever a page without one brings" do

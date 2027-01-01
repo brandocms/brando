@@ -615,6 +615,22 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert saved.status == c.target.status
     end
 
+    # What the source had changed is the translation's from there on, for whoever has it open
+    for {name, button} <- [{"independent", "Make independent"}, {"the source", "Make source"}] do
+      @tag button: button
+      test "made #{name}, a translation keeps the source's unsaved blocks through a write from elsewhere", c do
+        change_source(c)
+        view = open(c.conn, c.target.id)
+        await_selector(view, "input[name='article[year]'][value='2024']")
+        view |> element("button", c.button) |> render_click()
+
+        c.target.id |> load() |> Brando.EditSession.sync_saved()
+        settle(view)
+        save(view)
+        assert texts(load(c.target.id)) == ["First paragraph", "Nytt avsnitt"]
+      end
+    end
+
     test "make source hands the role to the translation", %{conn: conn} = c do
       view = open(conn, c.target.id)
       await_selector(view, ".translation-panel.is-target")

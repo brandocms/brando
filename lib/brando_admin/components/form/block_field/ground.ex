@@ -12,7 +12,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ground do
 
   `version` is the pending version's id, `nil` for a translation without one, and
   `:unset` for what has none to show: any other entry, a working copy, and an editor on
-  the website, who sees the entry as it is saved.
+  the website, who sees the entry as it is saved. So it is for a translation that
+  follows its source no more: what the last version had is an unsaved change there.
   """
   alias Brando.Drafts.Restore
   alias Brando.EditSession
@@ -58,18 +59,21 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ground do
   """
   @spec read(module(), term(), [atom()] | :all, boolean()) :: %{optional(atom()) => t()}
   def read(schema, id, fields, version?) do
+    # Before the rows: it can wait for a save that writes them
+    version = if version?, do: pending(schema, id), else: :unset
     rows = EditSession.saved_rows(schema, id, fields)
-    entry = if version? and rows != %{}, do: Brando.Repo.get(schema, id)
+    entry = if version != :unset and rows != %{}, do: Brando.Repo.get(schema, id)
 
     if entry,
-      do: on_entry(entry, rows, pending(schema, id)),
+      do: on_entry(entry, rows, version),
       else: Map.new(rows, fn {field, rows} -> {field, stored(rows)} end)
   end
 
   defp pending(schema, id) do
     case Translations.editor_state(schema, id) do
       %{member: %{role: :target, synchronized: true}, pending: %PendingVersion{} = pending} -> pending
-      _ -> nil
+      %{member: %{role: :target, synchronized: true}} -> nil
+      _ -> :unset
     end
   end
 
