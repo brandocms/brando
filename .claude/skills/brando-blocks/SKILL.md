@@ -283,6 +283,9 @@ So params for a copy of a block have to leave it out (`rename_block/2`,
   numbered the rows in, and is done to the rows the form has (`Block.PostedList`, with
   `Ops.merge_list/4`). The rows and the event's `_target` get new indexes. What a picture
   is, and who put it in, comes from the form: the page has no say in it.
+- A gallery's form has inputs for a caption of every picture. A caption is stored once
+  somebody writes something in one: the empty ones that are made to be shown
+  (`GalleryObjectOverride.for_objects/3`) are in no op.
 - What is typed in a row, for a picture or for a picked entry that is gone by then has no
   place. Its author gets it as a draft, on offer with the text to copy
   (`keep_typed_in_gone/3` in `BlockField`): told by the block's form when that knows the row

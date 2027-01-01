@@ -810,6 +810,19 @@ defmodule BrandoAdmin.EntryPlacesTest do
       agree([a, b], Map.take(everywhere(~w(one three)), places))
     end
 
+    for ended? <- [false, true] do
+      @tag titles: false, ended: ended?
+      test "have what a page typed offline for a picture without a title (session ended: #{ended?})", c do
+        {a, b} = editors(c)
+        html = leave(a)
+        if c.ended, do: ended(c, [b]), else: move(b, :block_picture, 2, 0)
+        typed = for {index, text} <- [{0, ""}, {1, "by Ann"}], do: typed_offline(html, :block_picture, index, text)
+        a = back(c, :ann, html, typed)
+        agree([a], %{block_picture: if(c.ended, do: [nil, "by Ann", nil], else: [nil, nil, "by Ann"])})
+        refute offered?(a)
+      end
+    end
+
     # An entry's picture has no input that a page could send again: its texts are sent by
     # an event of their own
     test "or have moved are where a page finds what it typed offline, or not", c do

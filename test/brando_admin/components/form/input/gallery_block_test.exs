@@ -779,7 +779,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       assert resulting_overrides(socket) == [{{:image, to_string(ctx.shared_id)}, "Image caption"}]
     end
 
-    test "adding a video next to an image with the same id gives it its own override", ctx do
+    test "adding a video next to an image with the same id leaves the image's override to the image", ctx do
       entry_block = drop_video_override(ctx.entry_block)
       socket = block_socket(entry_block, ctx.user)
       id = to_string(ctx.shared_id)
@@ -787,7 +787,7 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       {:ok, socket} =
         Block.update(%{event: "update_ref_data", ref_name: "gallery", add_gallery_video_id: ctx.shared_id}, socket)
 
-      assert resulting_overrides(socket) == [{{:image, id}, "Image caption"}, {{:video, id}, nil}]
+      assert resulting_overrides(socket) == [{{:image, id}, "Image caption"}]
     end
 
     test "adding an image the gallery already holds leaves the gallery as it was", ctx do

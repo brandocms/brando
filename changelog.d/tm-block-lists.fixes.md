@@ -1,5 +1,7 @@
 - Two editors who change the same table, gallery or selection in a block at once both have what they did: one's drag, another's new or removed row, and the captions of the pictures. A drag used to be undone by whoever added a row, and a removed picture came back when somebody dragged another.
 
+- The first caption that somebody writes for a picture in a block's gallery stays when a colleague types something in the block at that moment. An empty one was stored for every picture with the first change in the block, over theirs.
+
 - A caption typed for a picture that a colleague takes out is offered to its author when the page is saved without the picture. It was stored for a picture that was gone.
 
 - A picture that is removed from a block's gallery elsewhere, or moved there, is so in an open editor too, whatever its editor has changed in the gallery.

@@ -597,8 +597,7 @@ defmodule BrandoAdmin.Components.Form.Block do
       |> clear_preloaded_associations(params)
 
     {updated_ref, updated_block} =
-      {updated_ref, updated_block}
-      |> add_gallery_ref_media(params, assigns)
+      {add_gallery_ref_media(updated_ref, params, assigns), updated_block}
       |> remove_gallery_ref_media(params)
       |> replace_gallery_ref_image(params, assigns)
 
@@ -633,26 +632,13 @@ defmodule BrandoAdmin.Components.Form.Block do
   defp maybe_put_ref_video(updated_ref, _params, _assigns), do: updated_ref
 
   # Handle adding media (image or video) to gallery association
-  defp add_gallery_ref_media({updated_ref, updated_block}, params, assigns) do
-    cond do
-      Map.has_key?(params, :add_gallery_image_id) ->
-        current_user = %{id: assigns.current_user_id}
-        id = params.add_gallery_image_id
-        updated_ref = add_media_to_gallery_ref(updated_ref, :image, id, current_user)
-        updated_block = add_gallery_media_override(updated_block, updated_ref, id, :image)
-        {updated_ref, updated_block}
+  defp add_gallery_ref_media(updated_ref, %{add_gallery_image_id: id}, assigns),
+    do: add_media_to_gallery_ref(updated_ref, :image, id, %{id: assigns.current_user_id})
 
-      Map.has_key?(params, :add_gallery_video_id) ->
-        current_user = %{id: assigns.current_user_id}
-        id = params.add_gallery_video_id
-        updated_ref = add_media_to_gallery_ref(updated_ref, :video, id, current_user)
-        updated_block = add_gallery_media_override(updated_block, updated_ref, id, :video)
-        {updated_ref, updated_block}
+  defp add_gallery_ref_media(updated_ref, %{add_gallery_video_id: id}, assigns),
+    do: add_media_to_gallery_ref(updated_ref, :video, id, %{id: assigns.current_user_id})
 
-      true ->
-        {updated_ref, updated_block}
-    end
-  end
+  defp add_gallery_ref_media(updated_ref, _params, _assigns), do: updated_ref
 
   # Handle removing media (image or video) from gallery association
   defp remove_gallery_ref_media({updated_ref, updated_block}, params) do
@@ -3375,37 +3361,6 @@ defmodule BrandoAdmin.Components.Form.Block do
     case Brando.Videos.get_video(%{matches: %{id: id}, preload: [:thumbnail]}) do
       {:ok, video} -> Map.put(base_fields, :video, video)
       _ -> base_fields
-    end
-  end
-
-  defp add_gallery_media_override(block_changeset, ref_changeset, media_id, media_type) do
-    current_data = Changeset.get_field(block_changeset, :data)
-    {current_overrides, data_map} = extract_gallery_data(current_data)
-    object_id_str = to_string(media_id)
-    objects = Changeset.get_field(ref_changeset, :gallery).gallery_objects
-    object = Enum.find(objects, &(to_string(Map.get(&1, media_id_field(media_type))) == object_id_str))
-
-    override_exists =
-      Enum.any?(current_overrides, &GalleryObjectOverride.for_media?(&1, media_type, media_id))
-
-    if override_exists do
-      block_changeset
-    else
-      new_override = %{
-        uid: GalleryObjectOverride.unique_uid(object, MapSet.new(current_overrides, &GalleryObjectOverride.uid/1)),
-        object_id: object_id_str,
-        object_type: media_type,
-        title: nil,
-        credits: nil,
-        alt: nil,
-        use_default_title: true,
-        use_default_credits: true,
-        use_default_alt: true
-      }
-
-      updated_overrides = current_overrides ++ [new_override]
-      updated_data_map = Map.put(data_map, :gallery_object_overrides, updated_overrides)
-      Changeset.put_change(block_changeset, :data, updated_data_map)
     end
   end
 

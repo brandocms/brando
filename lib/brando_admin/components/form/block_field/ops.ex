@@ -1232,6 +1232,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   @spec row_params(struct()) :: params()
   def row_params(row), do: struct_to_params(row)
 
+  @doc "The caption of a picture, as it is before anybody writes in it."
+  @spec empty_caption(params()) :: params()
+  def empty_caption(caption),
+    do: %GalleryObjectOverride{} |> row_params() |> Map.merge(GalleryObjectOverride.of(caption))
+
   # A gallery's captions have been stored without a name, which every change to one has
   defp struct_to_params(%Ref{} = ref),
     do: ref |> fields_to_params() |> GalleryObjectOverride.name_overrides()
@@ -3329,7 +3334,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   Under `"table_rows"` a row is merged cell by cell: the editor's changes to
   it go onto the row as it is now. Its place says its `"sequence"`, so a row
   that only moved is not changed. One someone else removed stays removed. The
-  same goes for a text or a setting under `"gallery_object_overrides"`.
+  same goes for a text or a setting under `"gallery_object_overrides"`, also when
+  both were the first to write a caption for the picture.
 
   ## Examples
 
@@ -3395,6 +3401,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   # added by this editor, or changed by it: its version; left as it was
   # and removed by someone else: gone; left as it was: as it is now
+  defp kept_version(item, nil, %{} = now, "gallery_object_overrides"),
+    do: [changed_row(now, empty_caption(item), item)]
+
   defp kept_version(item, nil, _now, _key), do: [item]
   defp kept_version(_item, _was, nil, key) when key in @merged_by_field, do: []
   defp kept_version(item, was, now, key) when key in @merged_by_field, do: [changed_row(now, was, item)]

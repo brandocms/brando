@@ -7,6 +7,7 @@ defmodule BrandoAdmin.Components.Form.Block.GalleryPictures do
   use of an image that the gallery has more than once: that follows from the order.
   """
 
+  alias Brando.Captions
   alias Brando.Galleries.GalleryObject
   alias Brando.Villain.Blocks.GalleryObjectOverride
   alias BrandoAdmin.Components.Form.Block.PostedList
@@ -19,6 +20,9 @@ defmodule BrandoAdmin.Components.Form.Block.GalleryPictures do
   `params`, a ref's, and the `target` input its event names, as if the page had seen the
   pictures that `ref`, the one the form has, has now (`PostedList`). A caption goes with its
   picture, and the input of one is `"removed"` when its picture is gone.
+
+  A page has inputs for the caption of every picture. There is a caption once somebody
+  writes something in one of them.
   """
   @spec settle(map(), [String.t()] | nil, struct()) :: {map(), [String.t()] | nil}
   def settle(%{"gallery" => %{} = posted} = params, target, %{gallery: gallery} = ref)
@@ -52,40 +56,46 @@ defmodule BrandoAdmin.Components.Form.Block.GalleryPictures do
 
   defp settle_captions(params, target, [], _pictures), do: {params, target}
 
-  # There is a caption for each picture, stored or not, and the page has one for each that
-  # it shows. Which is which goes by the picture: what one that isn't stored is called
-  # depends on the others.
+  # Which is which goes by the picture: what one that isn't stored is called depends on the
+  # others.
   defp settle_captions(params, target, posted, {ref, shown, pictures, left}) do
     [drawn, here] = for pictures <- [shown, pictures], do: by_key(pictures)
     posted = for {index, caption} <- posted, do: {index, drawn[key(caption)], caption}
     as_posted = for {_index, name, caption} <- posted, into: %{}, do: {name, caption}
 
+    {stored, made} = captions(ref, pictures)
+    written = written(target, posted)
+    first = Enum.filter(made, &(here[key(&1)] == written))
+
     captions =
-      for caption <- captions(ref, pictures), name = here[key(caption)] do
-        {name, Map.merge(as_posted[name] || caption, Map.take(caption, ~w(uid object_id object_type placement)))}
-      end
+      for caption <- stored ++ first,
+          name = here[key(caption)],
+          do: {name, Map.merge(as_posted[name] || caption, GalleryObjectOverride.of(caption))}
 
     [before, after_it] =
       for pictures <- [pictures, left], do: Enum.map(pictures, fn {name, picture} -> {name, media(picture)} end)
 
     settled = captions |> Enum.map(&elem(&1, 1)) |> GalleryObjectOverride.follow_objects(before, after_it)
-    {put_in(params, ["data", "data", @captions], settled), put_target(target, posted, captions, settled)}
+    target = put_target(target, posted, {captions, settled}, names(pictures))
+    {put_in(params, ["data", "data", @captions], settled), target}
   end
 
-  # The captions of the form, as params, with those of the pictures that have none
-  defp captions(%{gallery: %{gallery_objects: objects}} = ref, pictures) do
-    ref = Map.update!(ref, :data, &(&1 |> Changeset.change() |> Changeset.apply_changes()))
-
-    ref =
-      update_in(
-        ref.data.data.gallery_object_overrides,
-        &GalleryObjectOverride.for_objects(&1, objects, placements(pictures))
-      )
-
-    Ops.row_params(ref)["data"]["data"][@captions]
+  # The captions of the form, as params, and the empty ones of the pictures that have none
+  defp captions(%{gallery: %{gallery_objects: objects}, data: data}, pictures) do
+    %{data: data} = data |> Changeset.change() |> Changeset.apply_changes()
+    {stored, made} = GalleryObjectOverride.for_objects(data.gallery_object_overrides, objects, placements(pictures))
+    {Enum.map(stored, &Ops.row_params/1), Enum.map(made, &Ops.row_params/1)}
   end
 
-  defp captions(_ref, _pictures), do: []
+  defp captions(_ref, _pictures), do: {[], []}
+
+  # The picture whose caption the event puts something in
+  defp written(["data", "data", @captions, index, field], posted) do
+    with {_index, name, caption} <- List.keyfind(posted, index, 0),
+         do: if(Captions.present?(caption[field]) and not is_map_key(GalleryObjectOverride.of(caption), field), do: name)
+  end
+
+  defp written(_target, _posted), do: nil
 
   # The names of `pictures`, by what says in a caption which of them it is for
   defp by_key(pictures), do: pictures |> placements() |> Enum.zip(names(pictures)) |> Map.new()
@@ -101,15 +111,18 @@ defmodule BrandoAdmin.Components.Form.Block.GalleryPictures do
   defp media(picture), do: GalleryObjectOverride.param_media_key(picture)
   defp names(pictures), do: Enum.map(pictures, &elem(&1, 0))
 
-  # The input the event names, by the index its caption has now
-  defp put_target(["data", "data", @captions, index | rest], posted, captions, settled) do
+  # The input the event names, by the index its caption has now. There is none when it is
+  # empty and its picture has no caption.
+  defp put_target(["data", "data", @captions, index | rest], posted, {captions, settled}, pictures) do
     {_index, name, _caption} = List.keyfind(posted, index, 0, {index, nil, nil})
     {_name, caption} = List.keyfind(captions, name, 0, {name, nil})
     now = caption && Enum.find_index(settled, &(&1["uid"] == caption["uid"]))
-    ["data", "data", @captions, if(now, do: to_string(now), else: "removed") | rest]
+
+    if now || caption || name not in pictures,
+      do: ["data", "data", @captions, if(now, do: to_string(now), else: "removed") | rest]
   end
 
-  defp put_target(target, _posted, _captions, _settled), do: target
+  defp put_target(target, _posted, _captions, _pictures), do: target
 
   # Each picture with its name. One without a name of its own (`GalleryObject.name/1`) goes
   # by its place.

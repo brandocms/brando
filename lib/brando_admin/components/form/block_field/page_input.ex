@@ -13,6 +13,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
   alias BrandoAdmin.Components.Form.BlockField.Settlement
   alias BrandoAdmin.Components.Form.TypedInput
 
+  @captions "gallery_object_overrides"
+
   # What a page can name, but nobody types: a block's identity, its kind and
   # whose it is
   @not_typed ~w(type module_id module_origin module_version container_id palette_id fragment_id parent_id
@@ -21,19 +23,55 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
   @doc """
   Where the input of a page is in a block: `path` from its name, whose indexes
   are told by `rows`, every name the page has for each row it is in. `params`
-  is the block as it is now. Returns its address and the path of an op.
+  is the block as it is now. Returns its address and the path of an op (`change/4`).
   """
   @spec input_path([String.t()], [map()], Ops.params()) :: {:ok, [Authors.step()], Ops.field_path()} | :error
   def input_path(path, rows, params) do
     with [first | _] = path when first not in @not_typed <- block_path(path),
          false <- first in Ops.not_input(),
-         address when address != :error <- named(path, List.wrap(rows), params, []),
-         {:ok, op_path} <- Settlement.path(address, params) do
+         address when address != :error <- named(path, List.wrap(rows), with_empty_captions(params), []),
+         {:ok, op_path} <- address |> in_caption(params) |> Settlement.path(params) do
       {:ok, address, op_path}
     else
       _ -> :error
     end
   end
+
+  @doc "`value` at the address and path of `input_path/3`, as a change of an op."
+  @spec change([Authors.step()], Ops.field_path(), term(), Ops.params()) :: {Ops.field_path(), term()}
+  def change(address, path, value, params) do
+    if List.last(path) == @captions do
+      {row, [field]} = Enum.split(address, 4)
+      {:ok, empty} = params |> with_empty_captions() |> Ops.fetch_part(row)
+      captions = rows_at(params, in_caption(address, params))
+      {path, {:list, captions, captions ++ [empty |> GalleryObjectOverride.of() |> Map.put(field, value)]}}
+    else
+      {path, value}
+    end
+  end
+
+  # The page has inputs for the caption of a picture without one (`Block.GalleryPictures`)
+  defp with_empty_captions(params) do
+    refs =
+      for ref <- List.wrap(params["refs"]) do
+        with %{"gallery" => %{"gallery_objects" => [_ | _] = pictures}, "data" => %{"data" => %{} = data}} <- ref do
+          places = pictures |> Enum.map(&GalleryObjectOverride.param_media_key/1) |> GalleryObjectOverride.placements()
+          {_stored, made} = GalleryObjectOverride.for_objects(data[@captions], pictures, places)
+          put_in(ref, ["data", "data", @captions], List.wrap(data[@captions]) ++ Enum.map(made, &Ops.row_params/1))
+        end
+      end
+
+    Map.put(params, "refs", refs)
+  end
+
+  # What is typed in one is a new row of the list
+  defp in_caption([ref, "data", "data", {@captions, _name}, _field] = address, params) do
+    if Ops.fetch_part(params, Enum.take(address, 4)) == :error,
+      do: [ref, "data", "data", @captions],
+      else: address
+  end
+
+  defp in_caption(address, _params), do: address
 
   defp named([], [], _params, address), do: Enum.reverse(address)
 
@@ -124,7 +162,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
   defp metas(_address, _path, _taken, _params), do: []
 
   defp captions([{"refs", _name} = ref, "gallery", list], there, rows, params) do
-    address = [ref, "data", "data", "gallery_object_overrides"]
+    address = [ref, "data", "data", @captions]
     named = &Ops.row_key(&1, list)
     media = Map.new(there, &{named.(&1), GalleryObjectOverride.param_media_key(&1)})
     [before, after_it] = for rows <- [there, rows], do: Enum.map(rows, &{named.(&1), media[named.(&1)]})

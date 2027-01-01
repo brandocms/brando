@@ -206,10 +206,14 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
   def uid(%{"uid" => uid}), do: uid
   def uid(_), do: nil
 
+  @doc "What an override, given as params, says of which picture it is for."
+  def of(override), do: Map.take(override, ~w(uid object_id object_type placement))
+
   @doc """
-  One override for each of the gallery's `objects`, out of the `stored` ones, under the
-  object's key in `placements` (`placements/1`). The gallery's form has an input for each,
-  also where none is stored, and what it posts is read by the same.
+  One override for each of the gallery's `objects`, under the object's key in `placements`
+  (`placements/1`): those out of the `stored` ones, and the empty ones of the other
+  objects. The gallery's form has inputs for both, and one is stored once somebody writes
+  something in it.
 
   A media the gallery holds more than once gets an override for each of its
   placements; one stored for every placement (as before placements existed)
@@ -220,7 +224,7 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
   one stored without (or a copy of one shared by the placements) gets its
   picture's name (`GalleryObject.name/1`).
   """
-  @spec for_objects([map()] | nil, [map()], [tuple() | nil]) :: [map()]
+  @spec for_objects([map()] | nil, [map()], [tuple() | nil]) :: {[map()], [map()]}
   def for_objects(stored, objects, placements) do
     stored = stored || []
     existing_overrides = index(stored)
@@ -265,19 +269,15 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
     |> in_stored_order()
   end
 
-  # The overrides in the block's order (each where the one it was made from
-  # is), new ones after. A reorder renumbers placements and leaves the list as
+  # The stored ones in the block's order (each where the one it was made from
+  # is), and the new ones. A reorder renumbers placements and leaves the list as
   # it is; sent in the objects' order, the list would look reordered to the
   # edit session (`Ops.field_op/5`), which then sends whole overrides instead
   # of the fields that changed.
   defp in_stored_order(overrides) do
-    overrides
-    |> Enum.with_index()
-    |> Enum.sort_by(fn
-      {{_override, nil}, index} -> {1, index}
-      {{_override, position}, index} -> {0, position, index}
-    end)
-    |> Enum.map(fn {{override, _position}, _index} -> override end)
+    {stored, made} = Enum.split_with(overrides, &elem(&1, 1))
+    stored = Enum.sort_by(stored, &elem(&1, 1))
+    {Enum.map(stored, &elem(&1, 0)), Enum.map(made, &elem(&1, 0))}
   end
 
   defp put_uid(%Ecto.Changeset{} = override, uid), do: Ecto.Changeset.put_change(override, :uid, uid)

@@ -350,6 +350,76 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
     end
   end
 
+  # The page has an input for each, and posts them all
+  describe "captions that aren't stored" do
+    @describetag album: "ab", stored: []
+
+    test "are not by anything else that is done in the block", c do
+      {a, b} = editors(c)
+      describe(a, c, "Typed")
+      for view <- [a, b], do: await(fn -> description(view, c) == "Typed" end)
+      # As the other page tells when it is drawn there (`Brando.PublishInput`)
+      describe(b, c, "Typed", Map.put(params(b, c), "_publish_input", "nobody"))
+      change(a, c, {:add, :c})
+      await(fn -> length(shown(b, c)) == 3 end)
+      change(a, c, {:drag, 1, 0})
+      change(a, c, {:title, 0, ""})
+      submit(a)
+      assert stored_captions(c) == []
+    end
+
+    for first <- [:mine, :theirs] do
+      @tag first: first
+      test "leave a colleague's first one alone when something else is typed at once (first: #{first})", c do
+        {a, b} = editors(c)
+        changes = [fn -> describe(a, c, "Typed") end, fn -> popover(b, c, 0).("<p>Theirs</p>") end]
+        at_once(c, if(c.first == :mine, do: changes, else: Enum.reverse(changes)))
+
+        for view <- [a, b],
+            do: await(fn -> {description(view, c), shown(view, c)} == {"Typed", [a: "<p>Theirs</p>", b: ""]} end)
+
+        ends_with(c, a, a: "<p>Theirs</p>", b: "")
+      end
+
+      @tag first: first
+      test "are both there when two are the first at once (first: #{first})", c do
+        {a, b} = editors(c)
+        changes = [fn -> change(a, c, {:title, 0, "Mine"}) end, fn -> change(b, c, {:title, 1, "Theirs"}) end]
+        at_once(c, if(c.first == :mine, do: changes, else: Enum.reverse(changes)))
+        for view <- [a, b], do: await(fn -> shown(view, c) == [a: "Mine", b: "Theirs"] end)
+        # And in two inputs for one picture
+        changes = [fn -> change(a, c, {:alt, 0, "Mine too"}) end, fn -> change(b, c, {:title, 0, "Theirs too"}) end]
+        at_once(c, if(c.first == :mine, do: changes, else: Enum.reverse(changes)))
+        for view <- [a, b], do: await(fn -> shown(view, c) == [a: "Theirs too", b: "Theirs"] end)
+        submit(a)
+        assert [%{title: "Theirs too", alt: "Mine too"}, %{title: "Theirs"}] = stored_captions(c)
+      end
+
+      @tag first: first
+      test "are one when two are the first for one picture at once (first: #{first})", c do
+        {a, b} = editors(c)
+        changes = [fn -> change(a, c, {:alt, 0, "Mine"}) end, fn -> change(b, c, {:title, 0, "Theirs"}) end]
+        at_once(c, if(c.first == :mine, do: changes, else: Enum.reverse(changes)))
+        for view <- [a, b], do: await(fn -> shown(view, c) == [a: "Theirs", b: ""] end)
+        submit(b)
+        assert [%{title: "Theirs", alt: "Mine"}] = stored_captions(c)
+      end
+    end
+
+    test "stay a colleague's when a page that still has the empty input is typed in", c do
+      {a, b} = editors(c)
+      drawn = params(a, c)
+      popover(b, c, 0).("<p>Theirs</p>")
+      await(fn -> shown(a, c) == [a: "<p>Theirs</p>", b: ""] end)
+      describe(a, c, "Typed", drawn)
+
+      for view <- [a, b],
+          do: await(fn -> {description(view, c), shown(view, c)} == {"Typed", [a: "<p>Theirs</p>", b: ""]} end)
+
+      ends_with(c, a, a: "<p>Theirs</p>", b: "")
+    end
+  end
+
   # Sent before the browser drew the change
   @tag album: "abaa"
   test "a caption whose picture a colleague took out is refused, says so, and is its author's to copy", c do
@@ -646,14 +716,29 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
     copy_reply(view, image(c, letter)).()
   end
 
-  defp change(view, c, {:title, index, title}) do
+  defp change(view, c, {field, index, title}) when field in [:title, :alt] do
     picture =
       view |> render() |> Floki.parse_document!() |> Floki.find("#block-#{c.uid} .gallery-object") |> Enum.at(index)
 
-    [name] = Floki.attribute(picture, ~s(input[name$="[title]"]), "name")
+    [name] = Floki.attribute(picture, ~s(input[name$="[#{field}]"]), "name")
     path = name |> String.replace("]", "") |> String.split("[")
     view |> element(form(c)) |> render_change(view |> params(c) |> put_in(path, title) |> Map.put("_target", path))
     settle(view)
+  end
+
+  # Another input of the block
+  defp describe(view, c, text, params \\ nil) do
+    path = ~w(entry_block block description)
+    params = (params || params(view, c)) |> put_in(path, text) |> Map.put("_target", path)
+    view |> element(form(c)) |> render_change(params)
+    settle(view)
+  end
+
+  defp description(view, c), do: get_in(params(view, c), ~w(entry_block block description))
+
+  defp stored_captions(c) do
+    [%{block: %{refs: [ref]}}] = saved(c)
+    Enum.sort_by(ref.data.data.gallery_object_overrides, & &1.object_id)
   end
 
   # Applied from outside the editors

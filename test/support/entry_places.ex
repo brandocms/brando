@@ -67,7 +67,8 @@ defmodule Brando.Test.EntryPlaces do
 
   @doc """
   The setup: `ann` and `bob`, their connections, and the `article`, whose things are
-  called one, two and three. With the tag `empty: true` its lists are empty.
+  called one, two and three. With the tag `empty: true` its lists are empty, and with
+  `titles: false` nobody has written a title for a picture in a block.
   """
   def article_with_places(%{current_user: ann} = tags) do
     c = Fixtures.context()
@@ -88,7 +89,7 @@ defmodule Brando.Test.EntryPlaces do
           })
 
     insert_block!(c, 3, table(c, names))
-    insert_block!(c, 4, album(c, names))
+    insert_block!(c, 4, album(c, names, tags[:titles] != false))
     insert_block!(c, 5, picks(c, names))
     if tags[:card], do: insert_block!(c, 6, card(c))
     conns = for {who, user} <- [ann: ann, bob: bob], into: %{}, do: {who, log_in_user(admin_conn(), user)}
@@ -144,11 +145,11 @@ defmodule Brando.Test.EntryPlaces do
     %{"uid" => "table", "module_id" => module.id, "table_rows" => rows}
   end
 
-  defp album(c, names) do
+  defp album(c, names, titles?) do
     pictures = names |> Enum.zip(c.images) |> Enum.with_index()
 
     titles =
-      for {{name, image}, _n} <- pictures do
+      for titles? <- [titles?], titles?, {{name, image}, _n} <- pictures do
         %{"title" => name, "use_default_title" => false, "uid" => "text-#{name}"}
         |> Map.merge(%{"object_id" => to_string(image.id), "object_type" => "image"})
       end

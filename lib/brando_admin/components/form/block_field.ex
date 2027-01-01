@@ -2632,7 +2632,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         Recovery.stream(input.stamp.stream, address) |> taken?(input) ->
           {[], :ok}
 
-        Ops.fetch_part(params, address) == {:ok, input.value} ->
+        Ops.fetch_part(params, address) in [{:ok, input.value}, if(input.value == "", do: :error)] ->
           {[], :ok}
 
         set_in_gone_rows(socket.assigns.block_ops, {:set_field, uid, path, input.value, nil}) != [] ->
@@ -2646,7 +2646,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
           apart.(input)
 
         true ->
-          {[set_input(socket, uid, path, input.value)], :ok}
+          {[set_inputs(socket, uid, [PageInput.change(address, path, input.value, params)])], :ok}
       end
     else
       _ -> {[], :gone}
@@ -2695,8 +2695,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
          do: {:ok, Ops.block_params(block)},
          else: (_ -> :error)
   end
-
-  defp set_input(socket, uid, path, value), do: set_inputs(socket, uid, [{path, value}])
 
   defp set_inputs(socket, uid, changes) do
     root? = uid in socket.assigns.block_ops.order

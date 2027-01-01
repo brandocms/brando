@@ -32,6 +32,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Behind do
 
   @kept 100
   @metas "identifier_metas"
+  @captions "gallery_object_overrides"
   @none {[], %{}}
   @settled ~w(refs vars table_rows block_identifiers gallery_objects gallery_object_overrides)
 
@@ -55,7 +56,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Behind do
 
       {{:rows, had, before}, {:rows, has, now}} ->
         prints = if had == has or at in @settled, do: prints, else: remember(prints, {:order, had})
-        {prints, inside |> Map.take(has) |> note_parts(before, now, had -- (had -- has), :rows)}
+        # So it has for the caption of a picture without one
+        before = if at == @captions, do: Map.merge(Map.new(now, &empty/1), before), else: before
+        {prints, inside |> Map.take(has) |> note_parts(before, now, Enum.filter(has, &is_map_key(before, &1)), :rows)}
 
       _ ->
         {remember(prints, value(before, at)), %{}}
@@ -67,6 +70,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Behind do
       inside -> Map.put(inside, name, inside |> Map.get(name, @none) |> note(was, is, within(at, name)))
     end
   end
+
+  defp empty({name, caption}), do: {name, Ops.empty_caption(caption)}
 
   defp remember(prints, value) do
     print = print(value)
