@@ -251,6 +251,26 @@ defmodule BrandoAdmin.ShownFromStoreTest do
       assert errors(view) == ["one"]
     end
 
+    test "goes on saying why when its editor types in something else in it", c do
+      roots!(c, [sized(c, "root"), container("box", [sized(c, "one")])])
+      view = open(c)
+
+      for {uid, [form | rest] = size} <- [{"one", @size}, {"root", @root_size}] do
+        note = [form | List.replace_at(rest, -2, "1")]
+        set(view, uid, size, "gone")
+        assert errors(view) == [uid]
+        set(view, uid, note, "A")
+        assert errors(view) == [uid]
+        refuse_save(view)
+        set(view, uid, note, "AB")
+        assert errors(view) == [uid]
+        set(view, uid, size, "full")
+        assert errors(view) == []
+      end
+
+      save(view)
+    end
+
     test "says why of a value in its HTML", c do
       roots!(c, [container("box", [html(c, "one")]), html(c, "root")])
       view = open(c)

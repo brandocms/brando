@@ -488,7 +488,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     original_block_identifiers = socket.assigns[:original_block_identifiers] || []
 
     block_for_changeset =
-      applied_block
+      if(changeset.valid?, do: applied_block, else: without_refused(changeset))
       |> Map.put(:table_rows, TableRows.saved(changeset.data))
       |> Map.put(:block_identifiers, original_block_identifiers)
       |> then(fn block ->
@@ -819,6 +819,18 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   end
 
   defp var_struct_to_map(var) when is_map(var), do: var
+
+  # The block with its changes, apart from what is refused: in the params that is a change
+  # again, and is checked again.
+  defp without_refused(changeset), do: changeset |> drop_refused() |> Changeset.apply_changes()
+
+  defp drop_refused(%Changeset{changes: changes, errors: errors} = changeset) do
+    kept = changes |> Map.drop(Keyword.keys(errors)) |> Map.new(fn {field, value} -> {field, drop_refused(value)} end)
+    %{changeset | changes: kept}
+  end
+
+  defp drop_refused(list) when is_list(list), do: Enum.map(list, &drop_refused/1)
+  defp drop_refused(value), do: value
 
   # What a page tells of by itself when a colleague's change reaches one of its hidden
   # inputs (`Brando.PublishInput`) is nobody's edit: such an event names no input. A page
