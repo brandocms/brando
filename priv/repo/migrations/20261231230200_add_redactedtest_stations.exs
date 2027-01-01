@@ -6,7 +6,13 @@ defmodule BrandoIntegration.Repo.Migrations.AddRedactedtestStations do
   (`Brando.Content.TransferRedactedFieldsTest`).
   """
   def change do
+    create table(:redactedtest_vaults) do
+      add :name, :text
+      add :title, :text
+    end
+
     create table(:redactedtest_stations) do
+      add :vault_id, references(:redactedtest_vaults, on_delete: :nilify_all)
       add :title, :text
       add :code, :text
       add :relay_password, :text

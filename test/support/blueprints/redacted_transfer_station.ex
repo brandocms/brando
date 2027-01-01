@@ -41,6 +41,8 @@ defmodule Brando.RedactedTransferTest.Station do
   end
 
   relations do
+    relation :vault, :belongs_to, module: Brando.RedactedTransferTest.Vault
+
     relation :doors, :has_many,
       module: Brando.RedactedTransferTest.Door,
       on_replace: :delete,
@@ -103,6 +105,28 @@ defmodule Brando.RedactedTransferTest.Station do
         end
       end
     end
+  end
+end
+
+# What a station points at, by a name that is redacted
+defmodule Brando.RedactedTransferTest.Vault do
+  @moduledoc false
+  use Brando.Blueprint,
+    application: "Brando",
+    domain: "RedactedTransferTest",
+    schema: "Vault",
+    singular: "vault",
+    plural: "vaults",
+    gettext_module: Brando.Gettext
+
+  table "redactedtest_vaults"
+  authorization(key: "brando.redacted_transfer_test.vault")
+
+  identifier "{{ entry.name }}"
+
+  attributes do
+    attribute :name, :string, redact: true
+    attribute :title, :string, redact: true
   end
 end
 
@@ -231,7 +255,20 @@ defmodule Brando.RedactedTransferTest do
 
   import Ecto.Query
 
-  alias Brando.RedactedTransferTest.Station
+  alias Brando.RedactedTransferTest.{Station, Vault}
+
+  query :single, Vault, do: fn query -> from(q in query) end
+
+  matches Vault do
+    fn
+      {:id, id}, query -> from t in query, where: t.id == ^id
+    end
+  end
+
+  query :list, Vault, do: fn query -> from(q in query) end
+
+  mutation :create, Vault
+  mutation :update, Vault
 
   query :single, Station, do: fn query -> from(q in query) end
 

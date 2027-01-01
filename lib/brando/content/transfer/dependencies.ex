@@ -4,7 +4,7 @@ defmodule Brando.Content.Transfer.Dependencies do
   import Ecto.Query, only: [from: 2, dynamic: 2]
   alias Brando.Authorization.Boundary
   alias Brando.Content.Definition.Value
-  alias Brando.Content.Transfer.{Archive, Catalog, Contracts, Error, Media, Portable}
+  alias Brando.Content.Transfer.{Archive, Catalog, Contracts, Error, Labels, Media, Portable}
   alias Brando.Drafts.Params
   alias Brando.Repo
 
@@ -319,9 +319,12 @@ defmodule Brando.Content.Transfer.Dependencies do
 
   def label(%Brando.MarkdownSources.Version{} = record), do: "#{record.path} · #{String.slice(record.commit || "", 0, 8)}"
 
+  def label(%Brando.Content.Identifier{} = record),
+    do: Catalog.identifier_title(record) || "#{Labels.schema(record.schema)} ##{record.entry_id}"
+
   def label(record) do
     value =
-      Map.get(record, :name) || Map.get(record, :title) || Map.get(record, :path) || Map.get(record, :filename) ||
+      Enum.find_value([:name, :title, :path, :filename], &Catalog.shown(record, &1)) ||
         "#{record.__struct__ |> Module.split() |> List.last() |> Macro.underscore() |> Phoenix.Naming.humanize()} ##{record.id}"
 
     if is_map(value),

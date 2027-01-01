@@ -7,7 +7,7 @@ defmodule Brando.Content.TransferRedactedFieldsTest do
   alias Brando.Content.Transfer
   alias Brando.Content.Transfer.{Archive, EntryCodec, Receipt}
   alias Brando.Factory
-  alias Brando.RedactedTransferTest.{Door, Floor, Hinge, Keeper, Link, Stamp, Station, Tower}
+  alias Brando.RedactedTransferTest.{Door, Floor, Hinge, Keeper, Link, Stamp, Station, Tower, Vault}
   alias Brando.Repo
   alias Brando.Test.Users
   alias Brando.Villain.Blocks.TextBlock
@@ -85,6 +85,21 @@ defmodule Brando.Content.TransferRedactedFieldsTest do
     assert [%{"left_out" => ["pin"], "attributes" => %{"label" => "Top"}}] = front["owned"]["hinges"]
     assert %{"left_out" => ["phone"], "attributes" => %{"name" => "Ann"}} = owned["keeper"]
     assert [%{"left_out" => ["seal", "ink_password"]}] = owned["stamps"]
+  end
+
+  test "a bundle calls an entry by its type and its id when its name is redacted", %{station: station} = context do
+    vault = Repo.insert!(%Vault{name: "vault-name", title: "vault-title"})
+    {:ok, identifier} = Brando.Content.create_identifier(Vault, vault)
+    assert identifier.title == "vault-name"
+    link = ~s(<a data-identifier-id="#{identifier.id}">there</a>)
+    station |> saved() |> Ecto.Changeset.change(vault_id: vault.id, title: link) |> Repo.update!()
+
+    for %{schema: schema, id: id} <- [%{schema: Station, id: station.id}, %{schema: Vault, id: vault.id}] do
+      assert {:ok, %{bundle: bundle}} = Transfer.export([%{schema: schema, id: id}], context.superuser, media: false)
+      refute inspect(bundle, limit: :infinity, printable_limit: :infinity) =~ ~r/vault-(name|title)/
+      called = for({_, dependency} <- bundle["dependencies"], do: dependency["label"]) ++ [hd(bundle["entries"])["title"]]
+      assert "Vault ##{vault.id}" in called
+    end
   end
 
   for role <- [:superuser, :editor] do
