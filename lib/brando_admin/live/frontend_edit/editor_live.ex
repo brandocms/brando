@@ -128,6 +128,7 @@ defmodule BrandoAdmin.FrontendEdit.EditorLive do
       socket
       |> assign_entry_details()
       |> assign(:last_mutation, nil)
+      |> assign(:elsewhere, nil)
       |> attach_hook(:frontend_edit_mutations, :handle_info, &mutation_hook/2)
 
     params = %{"entry_id" => to_string(id)}
@@ -229,9 +230,24 @@ defmodule BrandoAdmin.FrontendEdit.EditorLive do
     |> push_event("b:frontend-edit", %{type: "save_failed"})
   end
 
+  defp frontend_edit({:saved_elsewhere, {action, _at} = mutation}, %{assigns: %{elsewhere: mutation}} = socket) do
+    {schema, id, _} = socket.assigns.owner
+    assign(socket, elsewhere: nil, stale: %{name: saved_by(schema, id), deleted?: action == :deleted})
+  end
+
   defp frontend_edit(_message, socket), do: socket
 
-  # A save of this entry from anywhere else makes this editor's copy stale.
+  # Brando's own tests wait less, compiled in only where
+  # `config :brando, :form_load_gate?, true`.
+  if Application.compile_env(:brando, :form_load_gate?, false) do
+    defp saved_elsewhere_ms, do: Brando.RuntimeConfig.get_or(:saved_elsewhere_ms, 1_000)
+  else
+    defp saved_elsewhere_ms, do: 1_000
+  end
+
+  # A save of this entry that the edit session has no part in (a script, the listing, an
+  # import) makes this editor's copy stale. The context tells of every save, and a form
+  # that saved says so a moment later (`:entry_saved`): this one then has what it saved.
   # Our own save broadcasts too; the form says one is coming first.
   # The form's own listeners can subscribe to the same topic, so one save may
   # arrive more than once; it is told apart by the entry it saved.
@@ -247,11 +263,15 @@ defmodule BrandoAdmin.FrontendEdit.EditorLive do
           assign(socket, expect_own_mutation: false, last_mutation: mutation)
 
         true ->
-          assign(socket, stale: %{name: saved_by(schema, id), deleted?: action == :deleted}, last_mutation: mutation)
+          Process.send_after(self(), {:frontend_edit, {:saved_elsewhere, mutation}}, saved_elsewhere_ms())
+          assign(socket, elsewhere: mutation, last_mutation: mutation)
       end
 
     {:cont, socket}
   end
+
+  defp mutation_hook({:entry_saved, _saved}, %{assigns: %{stale: stale}} = socket),
+    do: {:cont, assign(socket, elsewhere: nil, stale: if(stale[:deleted?], do: stale))}
 
   defp mutation_hook(_message, socket), do: {:cont, socket}
 

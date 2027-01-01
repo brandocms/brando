@@ -74,8 +74,10 @@ The sidebar also says:
 
 - who else has the entry open, in the admin or on the website. The admin form
   shows a website editor among its presences with a small globe;
-- when someone else saved the entry after the sidebar opened it. It will not
-  save over their changes; **Reload** opens the block again with them;
+- when the entry was saved by something other than its editors (the listing, a
+  script) after the sidebar opened it. It will not save over those changes;
+  **Reload** opens the block again with them. What a colleague changes in the
+  admin or on the website comes in as they work, and both can save;
 - that a block belongs to a shared fragment, and how many pages embed it;
 - when a revision of the entry is scheduled to be published, which will
   replace changes made now.
