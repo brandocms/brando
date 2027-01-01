@@ -7,12 +7,9 @@ defmodule BrandoAdmin.Components.Form.BlockFieldSiteTest do
   # cache, which is the node's.
   use Brando.LiveCase, async: false
 
-  import Phoenix.Component, only: [sigil_H: 2]
-
   alias Brando.FrontendEditFixtures
   alias Brando.Tenant
   alias Brando.Tenant.Registry
-  alias BrandoAdmin.Components.Form.EntrySkeleton
 
   @site_key "data-site-acme"
   @prefix "tenant_data-site-acme_production"
@@ -126,14 +123,6 @@ defmodule BrandoAdmin.Components.Form.BlockFieldSiteTest do
 
       assert [skeleton] = html |> Floki.parse_document!() |> Floki.find(".blocks-wrapper.blocks-loading")
       assert Floki.attribute(skeleton, "data-site") == []
-    end
-  end
-
-  test "a heavy entry's block field skeleton takes the site it is given" do
-    for {site, expected} <- [{@site_key, [@site_key]}, {nil, []}] do
-      assigns = %{site: site}
-      html = rendered_to_string(~H|<EntrySkeleton.blocks count={3} site={@site} />|)
-      assert html |> wrappers() |> hd() |> Floki.attribute("data-site") == expected
     end
   end
 

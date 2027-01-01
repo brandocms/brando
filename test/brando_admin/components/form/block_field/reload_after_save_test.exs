@@ -60,6 +60,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.ReloadAfterSaveTest do
       |> Component.assign(:seed_forms, seed_forms)
       |> Component.assign(:block_ops, ops)
       |> Component.assign(:form_numbers, %{})
+      |> Component.assign(:drawn_forms, %{})
 
     {:ok, socket} = BlockField.update(%{event: "reload_all_blocks", scope: :changed}, socket)
     {reseeded(), socket}
@@ -124,7 +125,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.ReloadAfterSaveTest do
       |> Ops.from_entry_blocks()
       |> apply!({:insert, "n", :end, %{"block" => %{"uid" => "n", "type" => "module"}}})
 
-    assert {["n"], _} = reload(seeded, saved, ops)
+    # A new one is drawn from what it was made of
+    new = row("n", 9, 1)
+    made = %{new | id: nil, block_id: nil, block: %{new.block | id: nil}}
+    assert {["n"], _} = reload(seeded ++ [made], saved, ops)
   end
 
   test "a root whose child was edited is re-seeded" do

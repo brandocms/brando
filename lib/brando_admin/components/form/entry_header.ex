@@ -240,7 +240,7 @@ defmodule BrandoAdmin.Components.Form.EntryHeader do
   attr :name, :string, required: true, doc: "The field's input name, e.g. `project[status]`"
   attr :value, :any, required: true
   attr :options, :list, required: true
-  attr :disabled, :boolean, default: false, doc: "while the entry's blocks load"
+  attr :disabled, :boolean, default: false, doc: "in a tab that doesn't edit"
   attr :errors, :list, default: [], doc: "The status's error messages to show"
   attr :error_id, :string, required: true, doc: "The id of the error container, `<field id>-error` as other fields'"
 

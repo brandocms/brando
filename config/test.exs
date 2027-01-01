@@ -51,8 +51,7 @@ config :brando, Brando.EditSession, grace_period: 0, flush_interval: 0
 # test and what it starts, not for the tests running beside it
 # (`Brando.Test.ScopedEnv`). Compiled in: a site never builds the lookup.
 config :brando, scoped_test_env: true
-# Lets tests hold an entry form's load back (`:form_load_gate`), and shorten
-# the form's own waits that are not what a test is about.
+# Lets tests shorten the entry form's own waits that are not what a test is about.
 config :brando, :form_load_gate?, true
 config :brando, remote_refresh_ms: 20
 config :brando, active_field_write_ms: 100

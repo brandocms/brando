@@ -187,9 +187,8 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
   end
 
   # All of a field's at once: a block can be in one that another edit is of
-  defp block_work(%{assigns: %{entry: %schema{} = entry} = assigns}, edits) do
+  defp block_work(%{assigns: %{entry: %schema{} = entry}}, edits) do
     for {field, edits} <- edits |> Enum.filter(&(hd(&1.address) == "blocks")) |> Enum.group_by(&Enum.at(&1.address, 1)),
-        assigns[:blocks_ready?] == true,
         rows = Map.get(entry, block_assoc(schema, field)),
         is_list(rows),
         do: {field, for(%{address: ["blocks", _field, uid], value: value} <- edits, into: %{}, do: {uid, value}), rows}

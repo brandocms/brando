@@ -46,7 +46,7 @@ defmodule BrandoAdmin.Components.Form.OldPages do
   @doc "The script's word that the page has something that wasn't stored, with its inputs as they are now."
   def keep_capture(%{assigns: %{old_page: :kept}} = socket, params), do: stored(socket, params, page_copy())
 
-  def keep_capture(%{assigns: %{draft: %{}, blocks_ready?: true}} = socket, params) do
+  def keep_capture(%{assigns: %{draft: %{}}} = socket, params) do
     before = old_page(socket)
     main = before.main || Plug.Conn.Query.decode(params["main"] || "")
 
