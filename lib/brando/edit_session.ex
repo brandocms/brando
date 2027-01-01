@@ -709,7 +709,7 @@ defmodule Brando.EditSession do
   The pending version of a synchronized translation that the block fields hold in the
   session with `ref`: its id, `nil` for none, and `:unset` when there is no session or
   nobody has brought one. Every form loads this one into its entry fields. A change is
-  broadcast on the session's topic as `{:edit_session_version, %{version, origin, epoch}}`.
+  broadcast on the session's topic as `{:edit_session_version, version}`.
   """
   @spec version(ref() | pid()) :: Ground.version()
   def version(pid) when is_pid(pid) do
@@ -1289,9 +1289,9 @@ defmodule Brando.EditSession do
   # `exclude`: an editor whose replica moves on with the reply of the call
   # that caused this rebase (a join, the replica's own rebase), and never
   # sees the broadcast.
-  defp do_rebase(session, field, base, mode, {origin, _reason, _exclude} = by, left \\ [], over \\ nil) do
+  defp do_rebase(session, field, base, mode, by, left \\ [], over \\ nil) do
     with {:ok, data, conflicts} <- Data.rebase(session.data, field, base, mode, now(), left, over) do
-      %{session | data: data} |> rebased(session, field, by, conflicts) |> tell_version(session, origin)
+      %{session | data: data} |> rebased(session, field, by, conflicts) |> tell_version(session)
     end
   end
 
@@ -2118,12 +2118,12 @@ defmodule Brando.EditSession do
         end
 
       {{:merged, conflicts}, data} ->
-        session = tell_version(%{session | data: data}, session, pid)
+        session = tell_version(%{session | data: data}, session)
         broadcast_state(session, field, pid, :joined, conflicts)
         {{:ok, joined(session, field, pid, held, conflicts, late?, opts)}, session}
 
       {result, data} ->
-        session = tell_version(%{session | data: data}, session, pid)
+        session = tell_version(%{session | data: data}, session)
         {{:ok, %{joined(session, field, pid, held, [], late?, opts) | seeded?: result == :seeded}}, session}
     end
   end
@@ -2246,11 +2246,9 @@ defmodule Brando.EditSession do
 
   # The pending version moved: every form in the entry hears it (routed to
   # the Form by `BrandoAdmin.LiveView.Form.Hooks`).
-  defp tell_version(%{data: %{version: version, epoch: epoch}} = session, %{data: before}, origin) do
-    if version != before.version do
-      message = {:edit_session_version, %{version: version, origin: origin, epoch: epoch}}
-      PubSub.broadcast(Brando.pubsub(), session.topic, message)
-    end
+  defp tell_version(%{data: %{version: version}} = session, %{data: before}) do
+    if version != before.version,
+      do: PubSub.broadcast(Brando.pubsub(), session.topic, {:edit_session_version, version})
 
     session
   end

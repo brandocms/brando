@@ -1586,8 +1586,7 @@ defmodule Brando.EditSessionTest do
         assert EditSession.version(ref) == :unset
         assert {:ok, %{state: state}} = join_over(ref, over(7), opts)
         assert {description(state, "b"), EditSession.version(ref)} == {"Version 7", 7}
-        assert_receive {:edit_session_version, %{version: 7, origin: origin}}
-        assert origin == self()
+        assert_receive {:edit_session_version, 7}
       end
     end
 
@@ -1624,13 +1623,13 @@ defmodule Brando.EditSessionTest do
     test "a save moves every form to the version there is after it, and what was typed since stays" do
       ref = version_ref()
       {:ok, info} = join_over(ref, over(7), user_id: :ann)
-      assert_receive {:edit_session_version, %{version: 7}}
+      assert_receive {:edit_session_version, 7}
       {:ok, _} = EditSession.fetch(info.session, @field, purpose: :save)
       EditSession.submit(info.session, @field, anchor("a", "typed"), 1)
 
       assert {:ok, %{state: state}} = EditSession.rebase(info.session, @field, rows(), :own_save, over: over(9))
       assert {description(state, "b"), get_in(state.diffs, ["a", "block", "anchor"])} == {"Version 9", "typed"}
-      assert_receive {:edit_session_version, %{version: 9}}
+      assert_receive {:edit_session_version, 9}
     end
 
     # The version after the save can be without the block, whatever is stored

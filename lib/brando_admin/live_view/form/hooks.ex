@@ -1469,7 +1469,7 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
 
   # The edit session's pending version moved (`Brando.EditSession.version/1`):
   # the Form decides whether it still holds what the block fields do.
-  defp handle_hooks_block_sync_info({:edit_session_version, %{version: version}}, socket) do
+  defp handle_hooks_block_sync_info({:edit_session_version, version}, socket) do
     if schema = socket.assigns[:schema] do
       send_update(BrandoAdmin.Components.Form,
         id: "#{schema.__naming__().singular}_form",

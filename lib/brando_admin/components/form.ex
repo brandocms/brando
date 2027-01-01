@@ -1489,8 +1489,8 @@ defmodule BrandoAdmin.Components.Form do
   # The form takes the edit session's version in place, as a reload would:
   # the entry's fields as saved, read again, without this editor's unsaved
   # changes to them (`discard_entry_edits/1`), then the version decided
-  # again and loaded (`{:keep, version}`, as a form that joins). The block
-  # fields hold the session's blocks already, this editor's edits with them.
+  # again and loaded, as in a form that opens. The block fields hold the
+  # session's blocks already, this editor's edits with them.
   # Not while the editor is in an entry field: what they type there may not
   # have reached the form yet (a rich text commits after a pause), and the
   # load would replace it. Leaving the field asks again (`"blur"`).
