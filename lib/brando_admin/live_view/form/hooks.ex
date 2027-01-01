@@ -1366,10 +1366,10 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
       )
     end
 
-    if {old_uid, old_field} != {uid, field},
-      do: send_to_block_fields(socket, event: "local_focus", uid: uid, field: field)
-
-    if old_uid != uid, do: send_to_form(socket, event: "block_focused", uid: uid)
+    if {old_uid, old_field} != {uid, field} do
+      send_to_block_fields(socket, event: "local_focus", uid: uid, field: field)
+      send_to_form(socket, event: "block_focused", uid: uid)
+    end
 
     {:halt,
      socket
@@ -1410,6 +1410,7 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
       end
 
       send_to_block_fields(socket, event: "local_focus", uid: nil, field: nil)
+      send_to_form(socket, event: "block_focused", uid: nil)
     end
 
     socket

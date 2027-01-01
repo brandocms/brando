@@ -179,7 +179,7 @@ defmodule BrandoAdmin.Components.Form.Translation do
   The editor has come to `place`, a block by its uid or an input by its name
   (`EntryRows.shared_name/2`): they have seen what is told of it.
   """
-  def seen(%{assigns: %{translation: %{told: [_ | _] = told} = state}} = socket, place),
+  def seen(%{assigns: %{translation: %{told: [_ | _] = told} = state}} = socket, place) when place != nil,
     do: assign(socket, :translation, %{state | told: Enum.reject(told, &String.starts_with?(place, at(&1)))})
 
   def seen(socket, _place), do: socket

@@ -2063,6 +2063,37 @@ defmodule BrandoAdmin.TranslationFormTest do
     defp rename_source(c, title, year),
       do: {:ok, _} = SyncTest.update_article(c.source.id, %{title: title, year: year}, c.current_user)
 
+    # The title is what it was under the cursor, and so is a text in a block
+    test "what is typed in an input that has the source's earlier text is to review", %{conn: conn} = c do
+      c = untranslated(c)
+      view = open_version(conn, c.target.id, Translations.get_pending_version(Article, c.target.id))
+      [%{block: block}] = load(c.source.id).entry_blocks
+      uid = shown_uid(c, %{block: block})
+      path = "entry_blocks/#{block.uid}/refs/body/text"
+      focus_field(view, "title")
+      rename_source(c, "Nyere kilde", 2030)
+      await(fn -> shown_year(view) == "2030" end)
+      type_title(view, "New source")
+      blur_field(view, "title")
+
+      render_hook(view, "block_focused", %{"uid" => uid, "field" => "f", "label" => "L"})
+      set_text(block, "Avsnitt, endret")
+      change_year(c, 2031)
+      await(fn -> shown_year(view) == "2031" end)
+      Brando.EditSessionEditors.type(view, uid, "Paragraph")
+      render_hook(view, "block_blurred", %{"uid" => uid})
+
+      save_and_stay(view)
+      assert load(c.target.id).title == "New source"
+      assert {work(c, "title"), work(c, path)} == {{:review, nil}, {:review, nil}}
+
+      # Out of the input, they have seen what the source has
+      Brando.EditSessionEditors.type(view, uid, "Paragraph, changed")
+      type_title(view, "Newer source")
+      save_and_stay(view)
+      assert {work(c, "title"), work(c, path)} == {nil, nil}
+    end
+
     test "the field an editor is in is the source's once they leave it, and the others at once", %{conn: conn} = c do
       c = untranslated(c)
       view = open_version(conn, c.target.id, Translations.get_pending_version(Article, c.target.id))

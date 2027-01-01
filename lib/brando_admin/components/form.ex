@@ -147,6 +147,7 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:late_text, [])
      |> assign(:take_after_save?, false)
      |> assign(:earlier_versions, [])
+     |> assign(:in_block?, false)
      |> assign(:replaced_values, %{})
      # The working copy the form shows (`WorkingCopy`), and whether anything has been
      # changed in it beside what its revision has
@@ -1203,7 +1204,8 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   # The editor is in a block
-  def update(%{event: "block_focused", uid: uid}, socket), do: {:ok, Translation.seen(socket, uid)}
+  def update(%{event: "block_focused", uid: uid}, socket),
+    do: {:ok, socket |> assign(:in_block?, uid != nil) |> stand_on(:version) |> Translation.seen(uid)}
 
   # The translation has another pending version, or none any more: its source was saved,
   # or the translation was (`Brando.EditSession.version_computed/2`, routed by the
@@ -3055,6 +3057,13 @@ defmodule BrandoAdmin.Components.Form do
     |> stand_on(:version)
   end
 
+  # Another version came. The input that its editor is in goes on showing the one before, and
+  # what they type there is from that, until they leave it.
+  defp stand_on_new(%{assigns: %{in_block?: false} = assigns} = socket),
+    do: if(assigns[:focused_field], do: socket, else: stand_on(socket, :version))
+
+  defp stand_on_new(socket), do: socket
+
   # What is typed here is from a page with this version, or from before (`nil`)
   # (`EditSession.stands_on/2`)
   defp stand_on(socket, version) do
@@ -3948,7 +3957,7 @@ defmodule BrandoAdmin.Components.Form do
     |> Drafts.saved_elsewhere()
     |> broadcast_dirty_fields()
     |> Translation.tell(before)
-    |> stand_on(:version)
+    |> stand_on_new()
   end
 
   # A translation that follows its source no more keeps what the form `before` had from that
@@ -5508,9 +5517,12 @@ defmodule BrandoAdmin.Components.Form do
   # drawer, which are not the entry's (`image[alt]`), neither take nor leave
   # the field.
   def handle_event("focus", %{"field" => field}, socket) do
-    if entry_field?(socket, field),
-      do: {:noreply, socket |> focus_field(field) |> Translation.seen(EntryRows.shared_name(socket, field))},
-      else: {:noreply, socket}
+    if entry_field?(socket, field) do
+      socket = if socket.assigns[:focused_field] == field, do: socket, else: stand_on(socket, :version)
+      {:noreply, socket |> focus_field(field) |> Translation.seen(EntryRows.shared_name(socket, field))}
+    else
+      {:noreply, socket}
+    end
   end
 
   # A name in the line about the source's changes was clicked
@@ -5523,11 +5535,11 @@ defmodule BrandoAdmin.Components.Form do
   def handle_event("blur", params, socket) do
     case params["field"] do
       nil ->
-        {:noreply, socket |> leave_field() |> take_waiting_version()}
+        {:noreply, socket |> leave_field() |> take_waiting_version() |> stand_on_new()}
 
       field ->
         if entry_field?(socket, field),
-          do: {:noreply, socket |> leave_field(field) |> take_waiting_version()},
+          do: {:noreply, socket |> leave_field(field) |> take_waiting_version() |> stand_on_new()},
           else: {:noreply, socket}
     end
   end
@@ -9324,7 +9336,7 @@ defmodule BrandoAdmin.Components.Form do
     |> put_form(to_form(put_row_lists(socket, changeset), []))
     |> rebuild_preview_relations()
     |> Translation.tell(before)
-    |> stand_on(:version)
+    |> stand_on_new()
   end
 
   @doc """
