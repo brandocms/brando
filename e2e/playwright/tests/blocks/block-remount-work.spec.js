@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV, awaitBlockShip } from '../../utils'
+import { awaitBlockShip, entrySaved, syncLV } from '../../utils'
 import { replies } from '../../test-support/latency'
 import { blockLocks } from '../../test-support/blockLocks'
 
@@ -237,6 +237,29 @@ test.describe('Block editor: work in a block that mounts again', () => {
 
     await drawn(second, ['Carol', 'Bob'])
     await drawn(first, ['Alice'])
+  })
+
+  // The answer draws the row it was taken from with it, as the server has it
+  test('an entry held over another row stays there when the answer to a save comes', async ({ page }) => {
+    const server = await replies(page)
+    await createPage(page, 'Remount own save')
+    await saveAndContinue(page)
+    const [first, second] = [rows(page).nth(0), rows(page).nth(1)]
+    await nameField(entries(first).nth(0)).fill('Alicia')
+    await awaitBlockShip(page)
+
+    const answered = entrySaved(page)
+    await page.keyboard.press('ControlOrMeta+s')
+    server.hold()
+    await pickUpAndHold(page, entries(first).nth(1), second)
+    await expect(second.locator('.block-children > .is-sorting')).toHaveCount(1)
+    server.release()
+    await answered
+    await syncLV(page)
+    await expect(second.locator('.block-children > .is-sorting')).toHaveCount(1)
+    await page.mouse.up()
+    await drawn(second, ['Carol', 'Bob'])
+    await drawn(first, ['Alicia'])
   })
 
   test.describe('with shared text', () => {

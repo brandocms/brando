@@ -451,9 +451,24 @@ defmodule Brando.Test.EntryPlaces do
     List.insert_at(rest, to, place)
   end
 
-  defp drag(view, place, order, _drag, html) when place in [:item, :quote] do
+  @doc """
+  Drags the thing that was at `index` of `place` on the page `html` back to there. It had been
+  dragged to the top, and the page hasn't drawn that.
+  """
+  def move_back(view, :block, index, html) do
+    reposition(view, block_uid(html, index), 0, index)
+    settle(view)
+  end
+
+  def move_back(view, place, index, html) do
+    count = length(shown(html, [place])[place])
+    drag(view, place, Enum.to_list(0..(count - 1)), {index, index}, html)
+    settle(view)
+  end
+
+  defp drag(view, place, order, {from, _to}, html) when place in [:item, :quote] do
     {list, _column} = @rows[place]
-    validate(view, html, &FormRows.reorder(&1, ["article", list], order))
+    validate(view, html, &FormRows.reorder(&1, ["article", list], order, [from]))
   end
 
   defp drag(view, :picture, order, _drag, html) do
@@ -466,10 +481,12 @@ defmodule Brando.Test.EntryPlaces do
     post(view, uid, path, Enum.map(order, &to_string/1), html)
   end
 
-  defp drag(view, :block, _order, {from, to}, html) do
+  defp drag(view, :block, _order, {from, to}, html), do: reposition(view, block_uid(html, from), from, to)
+
+  defp reposition(view, uid, from, to) do
     view
     |> with_target(cid_of(view, "##{@blocks}-wrapper"))
-    |> render_hook("reposition", %{"uid" => block_uid(html, from), "old" => from, "new" => to})
+    |> render_hook("reposition", %{"uid" => uid, "old" => from, "new" => to})
   end
 
   @doc "Drags the last thing of each of `places` first, as `elsewhere` writes the entry, which the form hears after."

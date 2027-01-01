@@ -100,7 +100,7 @@ function listChange(input, rows = ROWS) {
   // The order the page had drawn the list in when it was dragged in
   // (`rememberOrder` in hooks/shared/sorted.js)
   const before = row.parentElement.querySelector?.(':scope > [data-drawn-order]')
-  return list && { list, change, drawn, order: [...order], before: before && JSON.parse(before.value), row: keyOf(row) }
+  return list && { list, change, drawn, order: [...order], before: before && JSON.parse(before.value).order, row: keyOf(row) }
 }
 
 const after = (order, row) => order[order.indexOf(row) - 1]
