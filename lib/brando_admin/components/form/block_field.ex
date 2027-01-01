@@ -192,6 +192,21 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   def update(%{event: "close_slot"}, socket), do: {:ok, assign(socket, :open_slot_uid, nil)}
 
+  # The blocks a save refused. A block's own form has the errors of what this editor typed
+  # in it, and a colleague can have made the change: they are shown from the store with
+  # their errors, now and whenever they are again. Then the page goes to the first.
+  def update(%{event: "show_refused", uids: uids}, socket) do
+    fields = MapSet.new(uids, &{:field, &1})
+
+    socket =
+      socket |> assign(:refused, uids) |> update(:remote_refresh, &MapSet.union(&1, fields)) |> flush_remote_refresh()
+
+    send_update(__MODULE__, id: socket.assigns.id, event: "refused_shown")
+    {:ok, socket}
+  end
+
+  def update(%{event: "refused_shown"}, socket), do: {:ok, push_event(socket, "b:scroll_to_first_error", %{})}
+
   # A root block's "Move up" / "Move down" (`Block.Events`, "move_block"):
   # the `reposition` a drag sends, so a locked source refuses it the same way.
   def update(%{event: "move_block", uid: uid, by: by}, socket) do
@@ -889,6 +904,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> assign(:local_focus, nil)
     |> assign(:local_focus_field, nil)
     |> assign(:form_numbers, %{})
+    |> assign(:refused, [])
     |> assign(:deferred_roots, %{})
     |> assign(:remote_refresh, MapSet.new())
     |> assign(:remote_refresh_scheduled?, false)
@@ -2125,14 +2141,26 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     # A moved child mounts with the identity a save would write.
     socket
     |> root_changeset(ops, root_uid, BlockIdentity.index(socket.assigns.entry_blocks))
-    |> as_shown(socket)
+    |> as_shown(socket, Enum.any?(socket.assigns.refused, &(Ops.known?(ops, &1) and Ops.root_of(ops, &1) == root_uid)))
     |> to_form(as: "entry_block", id: "entry_block_form-#{root_uid}")
   end
 
   # What a form is made of. Without params: they say what the changes do, and a
-  # block casts the forms of the blocks in it once more, over them.
-  defp as_shown(changeset, socket),
-    do: changeset |> map_changesets(&%{&1 | params: nil}) |> show_galleries(socket.assigns.current_user.id)
+  # block casts the forms of the blocks in it once more, over them. With `errors?`
+  # the fields that are refused keep theirs: an error shows in a form with an
+  # action, at an input that has been used, one there are params for.
+  defp as_shown(changeset, socket, errors? \\ false) do
+    shown = map_changesets(changeset, &%{&1 | params: if(errors?, do: invalid_params(&1))})
+    show_galleries(if(errors?, do: %{shown | action: :validate}, else: shown), socket.assigns.current_user.id)
+  end
+
+  defp invalid_params(%{errors: [_ | _] = errors, params: %{} = params}) do
+    params
+    |> Map.take(Enum.map(errors, fn {field, _error} -> to_string(field) end))
+    |> Map.reject(fn {_field, value} -> is_map(value) or is_list(value) end)
+  end
+
+  defp invalid_params(_changeset), do: nil
 
   # A ref of a block moved to another parent has only the id of a gallery that
   # was not changed (`Ops.moved_params/2`). In a form it also has what the
@@ -3399,20 +3427,15 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   defp replace_fields(socket, root_uid, form, remount, targets) do
-    root = Changeset.get_assoc(form.source, :block, :struct)
-
     Enum.reduce(targets, socket, fn
       {:field, ^root_uid}, socket ->
         replace_block(socket, root_uid, form, remount, false)
 
       {:field, uid}, socket ->
         # A deferred refresh can outlive a move or removal.
-        case find_block_by_uid([root], uid) do
-          nil ->
-            socket
-
-          child ->
-            replace_block(socket, uid, Block.to_change_form(child, %{}, socket.assigns.current_user.id), remount, false)
+        case block_changeset(form.source, root_uid, uid) do
+          nil -> socket
+          child -> replace_block(socket, uid, Block.child_form(child, socket.assigns.current_user.id), remount, false)
         end
     end)
   end

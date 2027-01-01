@@ -1,11 +1,13 @@
 defmodule BrandoAdmin.ShownFromStoreTest do
   # A block is drawn from what the block field holds as it is now: one that the editor on
-  # the website goes back to, and one that was moved since it was saved.
+  # the website goes back to, one that was moved since it was saved, and one that a save
+  # refuses, which then says why, whoever changed it.
   #
   # Grouped, one at a time: ProposalFixtures' module saves broadcast to every open form.
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1]
+  import Ecto.Query, only: [from: 2]
   import Phoenix.LiveView, only: [send_update: 3]
 
   alias Brando.BlockFixtures
@@ -15,6 +17,7 @@ defmodule BrandoAdmin.ShownFromStoreTest do
   @text ~w(child_block refs 0 data data text)
   @root_text ~w(entry_block block refs 0 data data text)
   @size ~w(child_block vars 0 value)
+  @root_size ~w(entry_block block vars 0 value)
 
   setup %{current_user: user} do
     text =
@@ -134,6 +137,81 @@ defmodule BrandoAdmin.ShownFromStoreTest do
     assert shown(view, "moved", @text) == "<p>Filled</p>"
   end
 
+  describe "a refused save" do
+    test "says why in each block it refused, whoever changed it", c do
+      roots!(c, [
+        sized(c, "root"),
+        container("box", [sized(c, "one"), sized(c, "two")]),
+        container("other", [container("in", [sized(c, "deep")])])
+      ])
+
+      view = open(c)
+      colleague = c |> colleague() |> open()
+
+      # This editor is in the block next to it.
+      focus(view, "one")
+      set(colleague, "two", @size, "gone")
+      set(colleague, "deep", @size, "gone")
+      await(fn -> shown(view, "deep", @size) == "gone" end)
+      assert errors(view) == []
+      refuse_save(view)
+      assert errors(view) == ~w(two deep)
+      assert shown(view, "two", @size) == "gone"
+
+      # The container is shown from the store once more when they leave it.
+      focus(view, "root")
+      settle(view)
+      assert errors(view) == ~w(two deep)
+
+      set(colleague, "two", @size, "full")
+      set(colleague, "deep", @size, "full")
+      set(colleague, "root", @root_size, "gone")
+      await(fn -> shown(view, "root", @root_size) == "gone" end)
+      assert errors(view) == []
+      refuse_save(view)
+      assert errors(view) == ["root"]
+
+      set(colleague, "root", @root_size, "full")
+      await(fn -> shown(view, "root", @root_size) == "full" end)
+      assert errors(view) == []
+
+      save(view)
+
+      sizes =
+        from(v in Brando.Content.Var, join: b in assoc(v, :block), where: not is_nil(b.source), select: {b.uid, v.value})
+
+      assert sizes |> Repo.all() |> Enum.sort() == [{"deep", "full"}, {"one", "half"}, {"root", "full"}, {"two", "full"}]
+    end
+
+    test "goes on saying why while the blocks around it are changed", c do
+      roots!(c, [container("box", [sized(c, "one"), sized(c, "two"), sized(c, "three")])])
+      view = open(c)
+      colleague = c |> colleague() |> open()
+      set(colleague, "two", @size, "gone")
+      await(fn -> shown(view, "two", @size) == "gone" end)
+      refuse_save(view)
+      assert errors(view) == ["two"]
+
+      # Added and moved by a colleague, and put back by this editor
+      click(colleague, "one", "duplicate_block")
+      await(fn -> match?(["box", "one", _copy, "two", "three"], drawn(view)) end)
+      assert errors(view) == ["two"]
+      click(colleague, "three", "move_block", "[phx-value-by='-1']")
+      await(fn -> match?(["box", "one", _copy, "three", "two"], drawn(view)) end)
+      assert errors(view) == ["two"]
+      click(view, "three", "delete_block")
+      view |> element("[data-testid=block-bin] .block-bin-undo") |> render_click()
+      settle(view)
+      assert "three" in drawn(view)
+      assert errors(view) == ["two"]
+
+      # This editor mends it
+      set(view, "two", @size, "full")
+      assert errors(view) == []
+      save(view)
+    end
+  end
+
   ## The page
 
   defp open(c) do
@@ -160,6 +238,8 @@ defmodule BrandoAdmin.ShownFromStoreTest do
     settle(view)
   end
 
+  defp focus(view, uid), do: render_hook(view, "block_focused", %{"uid" => uid, "field" => "f", "label" => "L"})
+
   defp drawn(view), do: attributes(view, ~s|[phx-hook="Brando.Block"]:not(.ref_block)|, "data-block-uid")
   defp in_note(view), do: attributes(view, "#block-slot-drawer-note [data-parent_uid]", "data-uid")
 
@@ -178,6 +258,29 @@ defmodule BrandoAdmin.ShownFromStoreTest do
   defp click(view, uid, event, which \\ "") do
     view |> element("#block-#{uid}-dropdown button[phx-click=#{event}]#{which}") |> render_click()
     settle(view)
+  end
+
+  defp save(view) do
+    submit(view)
+    assert_redirect(view)
+  end
+
+  defp refuse_save(view) do
+    submit(view)
+    assert_push_event(view, "b:scroll_to_first_error", %{}, 5_000)
+    settle(view)
+  end
+
+  defp submit(view) do
+    view |> element("#page_form_form") |> render_submit()
+    assert_push_event(view, "b:submit", %{}, 5_000)
+    view |> element("#page_form_form") |> render_submit()
+  end
+
+  # The blocks that show an error
+  defp errors(view) do
+    page = view |> render() |> Floki.parse_document!()
+    for uid <- drawn(view), Floki.find(page, "form[id$='_form-#{uid}'] .field-error") != [], do: uid
   end
 
   ## Rows
