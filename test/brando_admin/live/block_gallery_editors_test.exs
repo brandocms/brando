@@ -306,6 +306,23 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
     end
   end
 
+  # As in a gallery that an import or a proposal made: the page has inputs for it anyway
+  for stored <- [[], [0]] do
+    @tag album: "aba", stored: stored
+    test "a caption is kept for a picture that has none stored (stored: #{inspect(stored)})", c do
+      {a, b} = editors(c)
+      change(a, c, {:title, 2, "In the dialog"})
+      popover(a, c, 1).("<p>In the popover</p>")
+      expected = [a: if(c.stored == [], do: "", else: "0"), b: "<p>In the popover</p>", a: "In the dialog"]
+      for view <- [a, b], do: await(fn -> shown(view, c) == expected end)
+      # And so as it is dragged, by whoever has it in their page
+      change(b, c, {:drag, 2, 0})
+      for view <- [a, b], do: await(fn -> shown(view, c) == Enum.slide(expected, 2, 0) end)
+      for view <- [a, b], do: refute(has_element?(view, "[data-testid=draft-notice]"))
+      ends_with(c, a, Enum.slide(expected, 2, 0))
+    end
+  end
+
   # Sent before the browser drew the change
   @tag album: "abaa"
   test "a caption whose picture a colleague took out is refused, and says so", c do
@@ -483,7 +500,7 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
     objects = for {letter, n} <- album |> String.graphemes() |> Enum.with_index(), do: {image(c, letter), n}
 
     texts =
-      for {image, n} <- objects do
+      for {image, n} <- objects, n in (c[:stored] || 0..9) do
         placement = Enum.count(objects, fn {other, at} -> other.id == image.id and at < n end)
         text = %{"title" => to_string(n), "use_default_title" => false, "placement" => placement}
         text = if c[:named] == false, do: text, else: Map.put(text, "uid", "text-#{n}")

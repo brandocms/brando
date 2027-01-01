@@ -207,6 +207,97 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
   def uid(_), do: nil
 
   @doc """
+  One override for each of the gallery's `objects`, out of the `stored` ones, under the
+  object's key in `placements` (`placements/1`). The gallery's form has an input for each,
+  also where none is stored, and what it posts is read by the same.
+
+  A media the gallery holds more than once gets an override for each of its
+  placements; one stored for every placement (as before placements existed)
+  is copied into each, so each placement keeps its caption and can change it
+  alone. Saving the block stores them that way.
+
+  Each override has a `uid` of its own, which names it in the edit session:
+  one stored without (or a copy of one shared by the placements) gets its
+  picture's name (`GalleryObject.name/1`).
+  """
+  @spec for_objects([map()] | nil, [map()], [tuple() | nil]) :: [map()]
+  def for_objects(stored, objects, placements) do
+    stored = stored || []
+    existing_overrides = index(stored)
+    # As with a first-match search, identical stored overrides take the first position.
+    positions = stored |> Enum.with_index() |> Enum.reverse() |> Map.new()
+    placed = objects |> Enum.zip(placements) |> Enum.with_index()
+
+    # The object each uid names, when one object gives it (`settle/1` moves
+    # an override to the placement of the object its uid names)
+    object_uids =
+      placed
+      |> Enum.map(fn {{obj, _key}, index} -> {GalleryObject.name(obj), index} end)
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    found =
+      for {{obj, {object_type, object_id_str, placement}}, index} <- placed do
+        found = lookup(existing_overrides, object_type, object_id_str, placement)
+        {obj, index, found, placed_override(found, object_type, object_id_str, placement)}
+      end
+
+    # Uids kept: the override's own, unless an earlier object kept it or it
+    # names another object
+    {kept, _claimed} =
+      Enum.map_reduce(found, MapSet.new(), fn {_obj, index, _found, override}, claimed ->
+        uid = uid(override)
+
+        if uid in [nil, ""] or MapSet.member?(claimed, uid) or Map.get(object_uids, uid, [index]) != [index],
+          do: {nil, claimed},
+          else: {uid, MapSet.put(claimed, uid)}
+      end)
+
+    # Only the kept uids are taken: an override no object kept is dropped
+    taken = kept |> Enum.reject(&is_nil/1) |> MapSet.new()
+
+    found
+    |> Enum.zip(kept)
+    |> Enum.map_reduce(taken, fn {{obj, _index, found, override}, uid}, taken ->
+      uid = uid || unique_uid(obj, taken)
+      {{put_uid(override, uid), Map.get(positions, found)}, MapSet.put(taken, uid)}
+    end)
+    |> elem(0)
+    |> in_stored_order()
+  end
+
+  # The overrides in the block's order (each where the one it was made from
+  # is), new ones after. A reorder renumbers placements and leaves the list as
+  # it is; sent in the objects' order, the list would look reordered to the
+  # edit session (`Ops.field_op/5`), which then sends whole overrides instead
+  # of the fields that changed.
+  defp in_stored_order(overrides) do
+    overrides
+    |> Enum.with_index()
+    |> Enum.sort_by(fn
+      {{_override, nil}, index} -> {1, index}
+      {{_override, position}, index} -> {0, position, index}
+    end)
+    |> Enum.map(fn {{override, _position}, _index} -> override end)
+  end
+
+  defp put_uid(%Ecto.Changeset{} = override, uid), do: Ecto.Changeset.put_change(override, :uid, uid)
+  defp put_uid(override, uid), do: Map.put(override, :uid, uid)
+
+  # An override stored without a type takes the type of the media it is found
+  # for, so image N and video N never end up sharing one override entry.
+  defp placed_override(nil, object_type, object_id_str, placement),
+    do: struct(__MODULE__, object_id: object_id_str, object_type: object_type, placement: placement)
+
+  defp placed_override(%Ecto.Changeset{} = override, object_type, _object_id_str, placement) do
+    override
+    |> Ecto.Changeset.put_change(:object_type, object_type)
+    |> Ecto.Changeset.put_change(:placement, placement)
+  end
+
+  defp placed_override(override, object_type, _object_id_str, placement),
+    do: Map.merge(override, %{object_type: object_type, placement: placement})
+
+  @doc """
   The params of a gallery ref, with a uid for each of its overrides. One that was
   stored before they had any has its picture's name, as the gallery's
   form gives it, and one stored for every placement of a media is there for each.
