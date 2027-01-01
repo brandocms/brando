@@ -600,16 +600,8 @@ defmodule Brando.EditSession.Recovery do
   end
 
   # Text in a row its author has removed went with it
-  defp went_along?(rows, {:leaf, list, row, _}, author), do: removed_by?(rows, list, row, author)
+  defp went_along?(rows, {:leaf, list, row, _}, author), do: Rows.removed_by?(rows, list, row, author)
   defp went_along?(_rows, _key, _author), do: false
-
-  defp removed_by?(rows, list, row, author) do
-    case {rows[Rows.member(list, row)], Enum.split(list, -2)} do
-      {%{value: :absent, operation: %{author_id: ^author}}, _} -> true
-      {_, {[], _}} -> false
-      {_, {outer, [owner, _]}} -> removed_by?(rows, outer, owner, author)
-    end
-  end
 
   defp edit(rows, key, field, author) do
     streams = for {{^author, stream}, sequence} <- field[:sequences] || %{}, into: %{}, do: {stream, sequence}

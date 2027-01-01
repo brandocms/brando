@@ -6,7 +6,7 @@ defmodule BrandoAdmin.BlocksInTurnTest do
   # Grouped, one at a time: ProposalFixtures' module saves broadcast to every open form.
   use Brando.LiveCase, async: true, group: :shared_locks
 
-  import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.EditSessionEditors, only: [await: 1, count_drawn: 1]
 
   alias Brando.BlockFixtures
   alias Brando.EditSession
@@ -199,6 +199,30 @@ defmodule BrandoAdmin.BlocksInTurnTest do
       assert {sent, typed(view, "b10")} == {[], "Mine"}
     end
 
+    test "has the first thing typed in a block that a colleague typed in and moved into it taken as it is", c do
+      put_test_env(:remote_refresh_ms, 60_000)
+      roots!(c, [container(c, "top", 101..102)] ++ named(c, 1..6) ++ [container(c, "box", 41..42)])
+      {view, colleague} = {open(c), c |> colleague() |> open()}
+      type(colleague, "b101", "Theirs")
+      await(fn -> is_map_key(field(view).block_ops.diffs, "b101") end)
+      refresh(view)
+      more(colleague, "box")
+      move(colleague, "b101", {"top", 0}, {"box", 1})
+      await(fn -> field(view).block_ops.parents["b101"] == "box" end)
+      refresh(view)
+
+      more(view, "box")
+      assert {waiting(view), typed(view, "b101")} == {[], "Theirs"}
+
+      sent =
+        forms_sent(view, fn ->
+          type(view, "b101", "Mine")
+          refresh(view)
+        end)
+
+      assert {sent, typed(view, "b101")} == {[], "Mine"}
+    end
+
     test "goes on waiting after a save that stays, which sends nothing for it", c do
       put_test_env(:remote_refresh_ms, 60_000)
       roots!(c, [container(c, "top", 101..102)] ++ named(c, 1..6) ++ [container(c, "box", 41..42)])
@@ -366,24 +390,9 @@ defmodule BrandoAdmin.BlocksInTurnTest do
 
   # The blocks that are given their form again while `fun` runs
   defp forms_sent(view, fun) do
-    {id, test, pid} = {make_ref(), self(), view.pid}
-
-    sent = fn _event, _measurements, %{assigns_sockets: updates}, _config ->
-      for {%{event: "replace_form"}, socket} <- updates, self() == pid, do: send(test, {id, socket.assigns.uid})
-    end
-
-    :telemetry.attach(id, [:phoenix, :live_component, :update, :start], sent, nil)
+    drawn = count_drawn(view)
     fun.()
-    :telemetry.detach(id)
-    received(id)
-  end
-
-  defp received(id) do
-    receive do
-      {^id, uid} -> [uid | received(id)]
-    after
-      0 -> []
-    end
+    for {uid, times} <- drawn.(), _time <- 1..times, do: uid
   end
 
   defp diffs(c) do

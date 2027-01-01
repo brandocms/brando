@@ -91,9 +91,6 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
   neither stays out: what is left of a partly saved copy holds only what is still
   unsaved. `cast` gives the params a cast leaves.
   """
-  def put_params(socket, main, work, cast, opts \\ [])
-  def put_params(_, main, nil, _, _), do: main
-
   def put_params(socket, main, work, cast, opts) do
     names =
       for field <- EntryRows.fields(socket),

@@ -83,10 +83,6 @@ defmodule Brando.EditSession.Data do
   @spec new(integer()) :: t()
   def new(epoch), do: %__MODULE__{epoch: epoch}
 
-  @doc "The pending version the session's unsaved state is built on."
-  @spec version(t()) :: version()
-  def version(%__MODULE__{version: version}), do: version
-
   @doc """
   Add an editor's view of `field`.
 
@@ -425,13 +421,11 @@ defmodule Brando.EditSession.Data do
   @doc """
   Move `field` onto `new_base`, rows that were just written.
 
-  * `{:after, rev, client}` — `client` saved the state it read at `rev`. The
-    ops after `rev` are replayed onto the saved rows. What was there before is
-    in them now, but for `left`: what the save did not store
-    (`BlockField.Settlement`). Of that, what is still pending is made again on
-    the rows first.
-  * `{:client, client}` — the same, at the revision `client` marked when it
-    fetched the state to save (`mark_save/4`).
+  * `{:client, client}` — `client` saved the state it read at the revision it
+    marked then (`mark_save/4`). The ops after that are replayed onto the saved
+    rows. What was there before is in them now, but for `left`: what the save did
+    not store (`BlockField.Settlement`). Of that, what is still pending is made
+    again on the rows first.
   * `:carry` — someone wrote the rows outside the session. All unsaved work
     is carried over with `Ops.carry/3`.
 
@@ -448,7 +442,7 @@ defmodule Brando.EditSession.Data do
           t(),
           field(),
           Ops.t(),
-          {:after, non_neg_integer(), term()} | {:client, term()} | :carry,
+          {:client, term()} | :carry,
           integer(),
           Settlement.left(),
           over()
@@ -480,19 +474,11 @@ defmodule Brando.EditSession.Data do
   end
 
   defp marked?(entry, {:client, client}), do: is_map_key(entry.marks, client)
-  defp marked?(entry, {:after, rev, client}), do: match?(%{^client => {^rev, _at}}, entry.marks)
   defp marked?(_entry, :carry), do: false
 
   defp rebased_state(entry, rows, {:client, client}, now, left) do
     case Map.get(entry.marks, client) do
-      {rev, _at} -> rebased_state(entry, rows, {:after, rev, client}, now, left)
-      nil -> rebased_state(entry, rows, {:after, nil, client}, now, left)
-    end
-  end
-
-  defp rebased_state(entry, rows, {:after, rev, client}, now, left) do
-    case Map.get(entry.marks, client) do
-      {^rev, _at} ->
+      {rev, _at} ->
         # Work in a block the save removed has nowhere to go: it is a conflict, as
         # when another writer removed it
         left = Enum.filter(left, fn {_op, authors} -> Ops.pending?(entry.state, authors) end)
@@ -506,7 +492,7 @@ defmodule Brando.EditSession.Data do
 
         {state, Enum.uniq(conflicts), entry.marks |> Map.delete(client) |> expire_marks(now)}
 
-      _ ->
+      nil ->
         # No record of what the save read (it took longer than the mark
         # lives): treat the rows as written by someone else.
         {state, conflicts, marks} = rebased_state(entry, rows, :carry, now, left)

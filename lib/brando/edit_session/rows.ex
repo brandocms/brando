@@ -194,6 +194,15 @@ defmodule Brando.EditSession.Rows do
   def canonical_row(_, nil, _), do: nil
   def canonical_row(list, row, names), do: Map.get(names.aliases, {list, row}, row)
 
+  @doc "Whether `author` has removed `row` of `list`, or a row around it, as `registers` have it."
+  def removed_by?(registers, list, row, author) do
+    case {registers[member(list, row)], Enum.split(list, -2)} do
+      {%{value: :absent, operation: %{author_id: ^author}}, _} -> true
+      {_, {[], _}} -> false
+      {_, {outer, [owner, _]}} -> removed_by?(registers, outer, owner, author)
+    end
+  end
+
   @doc """
   `registers` under the names they know. Two editors can have seen one row
   under its two names while no session told them so: `merge` joins what each

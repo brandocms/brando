@@ -256,8 +256,8 @@ defmodule Brando.EditSession do
   replica re-seeds after the session died.
 
   Returns `{:ok, info}` with `:session`, its `:id`, `:epoch`, `:rev`, `:state`,
-  `:seq` (the last of the caller's ops the session handled), `:by` (what
-  `operation/2` names the caller's ops with) and `:seeded?`.
+  `:seq` (the last of the caller's ops the session handled) and `:by` (what
+  `operation/2` names the caller's ops with).
   Work the caller holds beyond its rows is carried onto the session's state
   (a replica coming back after a crash). When the caller's rows are not the
   ones the session is built on, `{:error, :base_mismatch}`, unless
@@ -573,9 +573,8 @@ defmodule Brando.EditSession do
   of the reloaded entry) and broadcast the result to every replica.
 
   `mode` is `:own_save` when the caller saved the state it fetched with
-  `purpose: :save` (only the ops after that are replayed), `{:after, rev}`
-  for a given revision, and `:carry` when the rows were written outside the
-  session.
+  `purpose: :save` (only the ops after that are replayed), and `:carry` when
+  the rows were written outside the session.
 
   `left` is what an own save read and did not store
   (`BlockField.Settlement.after_save/3`): it stays pending.
@@ -589,7 +588,7 @@ defmodule Brando.EditSession do
           pid(),
           term(),
           Ground.t() | Ops.t(),
-          :own_save | {:after, non_neg_integer()} | :carry,
+          :own_save | :carry,
           keyword()
         ) :: {:ok, map()} | {:error, term()}
   def rebase(session, field, rows, mode, opts \\ [])
@@ -953,7 +952,7 @@ defmodule Brando.EditSession do
             else: session.data
 
         session = %{session | data: data}
-        info = info(session, field, pid, false)
+        info = info(session, field, pid)
         info = if purpose == :settle, do: Map.put(info, :base, Data.base(data, field)), else: info
         {:reply, {:ok, info}, session}
     end
@@ -977,22 +976,16 @@ defmodule Brando.EditSession do
   end
 
   def handle_call({:rebase, pid, field, base, mode, opts}, _from, session) do
-    mode =
-      case mode do
-        :own_save -> {:client, pid}
-        {:after, rev} -> {:after, rev, pid}
-        :carry -> :carry
-      end
-
+    mode = if mode == :own_save, do: {:client, pid}, else: mode
     exclude = if opts[:replica], do: pid
 
     case do_rebase(session, field, base, mode, {pid, written(mode, opts), exclude}, opts[:left] || [], opts[:over]) do
       {:error, _reason} = error -> {:reply, error, session}
-      session -> {:reply, {:ok, info(session, field, pid, false)}, session}
+      session -> {:reply, {:ok, info(session, field, pid)}, session}
     end
   end
 
-  def handle_call(:version, _from, session), do: {:reply, Data.version(session.data), session}
+  def handle_call(:version, _from, session), do: {:reply, session.data.version, session}
   def handle_call(:worked_on?, _from, session), do: {:reply, session.recovery.worked_on?, session}
 
   def handle_call({:draft, pid}, _from, session) do
@@ -1268,7 +1261,7 @@ defmodule Brando.EditSession do
         # Work only the joiner held: only it can bring it back, from the
         # join's reply (`joiner_info/5`).
         session = %{session | data: data}
-        broadcast_state(session, field, pid, :joined, conflicts)
+        broadcast_state(session, field, pid, :joined)
         session = reconcile_text(session, field)
         {session, conflicts}
     end
@@ -1293,7 +1286,7 @@ defmodule Brando.EditSession do
         }
       end)
 
-    Map.put(info(session, field, pid, false), :rescues, rescues)
+    Map.put(info(session, field, pid), :rescues, rescues)
   end
 
   defp written(:carry, _opts), do: :external
@@ -1318,10 +1311,10 @@ defmodule Brando.EditSession do
 
     {session, rescues} = assign_rescues(session, field, old, Data.state(data, field), conflicts, exclude)
     worked = if rescues != [], do: Ops.worked(old)
-    broadcast_state(session, field, origin, reason, conflicts, rescues, worked)
+    broadcast_state(session, field, origin, reason, rescues, worked)
 
     # A pending version can have put another text beneath what somebody is in
-    session = if Data.version(data) == :unset, do: session, else: reconcile_text(session, field)
+    session = if data.version == :unset, do: session, else: reconcile_text(session, field)
 
     # A normal save replays all later ops onto the same rows. Keep those
     # bindings (including undo history) across the new database ids.
@@ -1335,9 +1328,9 @@ defmodule Brando.EditSession do
   # joiner carried work onto it. `seqs` tells each replica which of its
   # pending ops the state already holds. `worked` are the blocks somebody had
   # unsaved work in, for the ones asked to bring theirs back.
-  defp broadcast_state(session, field, origin, reason, conflicts, rescues \\ [], worked \\ MapSet.new()) do
+  defp broadcast_state(session, field, origin, reason, rescues \\ [], worked \\ MapSet.new()) do
     message = state_message(session, field, origin, reason)
-    broadcast(session, field, %{message | conflicts: conflicts, rescues: rescues, worked: worked || MapSet.new()})
+    broadcast(session, field, %{message | rescues: rescues, worked: worked || MapSet.new()})
   end
 
   defp state_message(%{data: data}, field, origin, reason) do
@@ -1355,7 +1348,6 @@ defmodule Brando.EditSession do
       seqs: entry.seqs,
       origin: origin,
       reason: reason,
-      conflicts: [],
       rescues: [],
       worked: MapSet.new()
     }
@@ -1386,7 +1378,7 @@ defmodule Brando.EditSession do
   defp assign_rescues(session, field, old, new, conflicts, exclude) do
     here = session.clients |> Map.keys() |> Enum.filter(&Process.alive?/1) |> Enum.sort()
     # A translation has the blocks its source has, so nobody brings one back there
-    able? = Data.version(session.data) == :unset
+    able? = session.data.version == :unset
     able = if able?, do: Enum.reject(here, &(&1 == exclude or session.clients[&1].read_only)), else: []
     authors = Map.new(conflicts, &{&1, old |> Ops.marks(&1) |> Authors.accounts()})
     theirs? = fn pid, uid -> session.clients[pid].user_id in authors[uid] end
@@ -1530,7 +1522,7 @@ defmodule Brando.EditSession do
     |> Enum.reduce(session, fn {{field, group}, _}, session -> reassign_rescue(session, field, group) end)
   end
 
-  defp info(session, field, pid, seeded?) do
+  defp info(session, field, pid) do
     %{
       session: self(),
       epoch: session.data.epoch,
@@ -1538,8 +1530,7 @@ defmodule Brando.EditSession do
       state: Data.state(session.data, field),
       seq: Data.seq(session.data, field, pid),
       by: by(session, field, pid),
-      began: Data.began(session.data, field).seen,
-      seeded?: seeded?
+      began: Data.began(session.data, field).seen
     }
   end
 
@@ -1820,17 +1811,6 @@ defmodule Brando.EditSession do
     session = session |> name_rows(pid, named) |> put_write(pid, versions, written)
     session = put_in(session.clients[pid][:text_written][:committed?], true)
     {:reply, :ok, end_turn(%{session | text_save: make_ref()}, pid)}
-  end
-
-  defp write_text(session, _pid, {:replace, replacements}) do
-    changes =
-      for {key, value} <- replacements,
-          safe_seed?(session, {:entry, key}, nil, value),
-          into: %{},
-          do: {{:entry, key}, value}
-
-    {names, text} = Text.replace(session.text, changes)
-    {:reply, :ok, replace_text(session, names, text)}
   end
 
   defp write_text(session, pid, {:bind, key, kind, value}) do
@@ -2120,7 +2100,7 @@ defmodule Brando.EditSession do
     case Data.join(session.data, field, base, brought, held_base, data_opts) do
       {:mismatch, data} ->
         # A pending version's changes aren't carried: the joiner puts the field on them
-        if opts[:rebase] == true and is_nil(opts[:over]) and Data.version(data) == :unset do
+        if opts[:rebase] == true and is_nil(opts[:over]) and data.version == :unset do
           # the joiner read the rows again and they are not the ones the
           # session was built on: every editor reads them (`:rows_read`)
           session = do_rebase(%{session | data: data}, field, base, :carry, {pid, :rows_read, pid})
@@ -2132,12 +2112,12 @@ defmodule Brando.EditSession do
 
       {{:merged, conflicts}, data} ->
         session = tell_version(%{session | data: data}, session)
-        broadcast_state(session, field, pid, :joined, conflicts)
+        broadcast_state(session, field, pid, :joined)
         {{:ok, joined(session, field, pid, held, conflicts, late?, opts)}, session}
 
-      {result, data} ->
+      {_seeded_or_joined, data} ->
         session = tell_version(%{session | data: data}, session)
-        {{:ok, %{joined(session, field, pid, held, [], late?, opts) | seeded?: result == :seeded}}, session}
+        {{:ok, joined(session, field, pid, held, [], late?, opts)}, session}
     end
   end
 

@@ -394,7 +394,7 @@ defmodule Brando.EditSessionTextTest do
     write = %{title: {older.title, :pending}}
     {[], pending, []} = Text.saved(saved, %{title: first.value}, {:outside, [{make_ref(), write}]})
     assert Text.dirty(pending) == %{title: newer.value}
-    {[], still_pending, []} = Text.saved(pending, %{title: first.value}, :outside)
+    {[], still_pending, []} = Text.saved(pending, %{title: first.value}, {:outside, []})
     assert Text.dirty(still_pending) == %{title: newer.value}
   end
 

@@ -4,9 +4,9 @@ defmodule BrandoAdmin.RedrawnBlockTest do
   # field has the text, and the block would show what was there before.
   use Brando.LiveCase, async: true, group: :shared_locks
 
-  import Brando.EditSessionEditors, only: [await: 1, shown_text: 2, text_path: 0, type: 3]
+  import Brando.EditSessionEditors, only: [await: 1, count_drawn: 1, shown_text: 2, text_path: 0, type: 3]
   import Brando.TwoArticleEditors
-  import Phoenix.LiveViewTest, only: [has_element?: 2, render: 1]
+  import Phoenix.LiveViewTest, only: [has_element?: 2, render: 1, render_hook: 3, with_target: 2]
 
   alias BrandoAdmin.Components.Form
   alias BrandoAdmin.Components.Form.BlockField
@@ -22,13 +22,15 @@ defmodule BrandoAdmin.RedrawnBlockTest do
   @item_text ["child_block", "refs", "0", "data", "data", "text"]
 
   # The text typed in the form, and then ⌘Z
-  defp typed_before_undo(view, form, text) do
-    value = typed(view, form, @item_text, text)
+  defp typed_before_undo(view, form, text), do: typed_before(view, form, @item_text, text, "undo_structure", %{})
+
+  defp typed_before(view, form, path, text, event, params) do
+    value = typed(view, form, path, text)
     [cid, field] = for selector <- [form, "#block-field-blocks"], do: cid_of(view, selector)
 
     queue_events(view, fn push ->
       push.(cid, "form", "validate_block", value)
-      push.(field, "click", "undo_structure", %{})
+      push.(field, "hook", event, params)
     end)
   end
 
@@ -52,6 +54,58 @@ defmodule BrandoAdmin.RedrawnBlockTest do
 
     typed_before_undo(c.a, "#child_block_form-y", "<p>Typed</p>")
     for view <- [c.b, c.a], do: await(fn -> shown_row(view, "left") == [{"x", "<p>x</p>"}, {"y", "<p>Typed</p>"}] end)
+  end
+
+  @to_right %{"from" => %{"parentUid" => "left"}, "to" => %{"parentUid" => "right"}, "old" => 0, "new" => 0}
+
+  for {what, path} <- [text: @item_text, description: ~w(child_block description)] do
+    test "the #{what} typed right before its block is moved in the Outline stays on the screen", c do
+      c = two_rows(c)
+      form = "#child_block_form-x"
+      typed_before(c.a, form, unquote(path), "<p>Typed</p>", "outline_reposition", Map.put(@to_right, "uid", "x"))
+
+      for view <- [c.b, c.a] do
+        await(fn -> match?([{"x", _}, {"z", _}], shown_row(view, "right")) end)
+        await(fn -> view |> render() |> form_params(form) |> get_in(unquote(path)) == "<p>Typed</p>" end)
+      end
+    end
+  end
+
+  # A colleague has worked in it before, so it has been given a form since it opened. What is
+  # typed in the one it has now is not from before that.
+  describe "the first keystroke doesn't draw the block again" do
+    test "when it is back after its deletion", c do
+      type(c.b, "one", "<p>Bob</p>")
+      await(fn -> shown_text(c.a, "one") == "<p>Bob</p>" end)
+      blocks(c.a, event: "delete_block", uid: "one")
+      await(fn -> not has_element?(c.a, "#entry_block_form-one") end)
+      c.a |> with_target(cid_of(c.a, "#block-field-blocks")) |> render_hook("restore_block", %{})
+      await(fn -> shown_text(c.a, "one") == "<p>Bob</p>" end)
+
+      assert drawn_by(c.a, fn -> type(c.a, "one", "<p>Ann</p>") end) == %{}
+      for view <- [c.b, c.a], do: await(fn -> shown_text(view, "one") == "<p>Ann</p>" end)
+    end
+
+    test "when its editor has moved it to another row", c do
+      c = two_rows(c)
+      type_item(c.b, "x", "<p>Bob</p>")
+      await(fn -> {"x", "<p>Bob</p>"} in shown_row(c.a, "left") end)
+      drag(c.a, "x", {"left", 0}, {"right", 0})
+      await(fn -> {"x", "<p>Bob</p>"} in shown_row(c.a, "right") end)
+
+      assert drawn_by(c.a, fn -> type_item(c.a, "x", "<p>Ann</p>") end) == %{}
+      for view <- [c.b, c.a], do: await(fn -> {"x", "<p>Ann</p>"} in shown_row(view, "right") end)
+    end
+  end
+
+  # The blocks that are given their form again for what `fun` does
+  defp drawn_by(view, fun) do
+    settle(view)
+    drawn = count_drawn(view)
+    fun.()
+    blocks(view, event: "flush_remote_refresh")
+    settle(view)
+    drawn.()
   end
 
   # Each row takes its form in an update of its own. Drawn in both, the block is left as an

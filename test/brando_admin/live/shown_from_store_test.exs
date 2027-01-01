@@ -6,7 +6,7 @@ defmodule BrandoAdmin.ShownFromStoreTest do
   # Grouped, one at a time: ProposalFixtures' module saves broadcast to every open form.
   use Brando.LiveCase, async: true, group: :shared_locks
 
-  import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.EditSessionEditors, only: [await: 1, count_drawn: 1]
   import Ecto.Query, only: [from: 2]
   import Phoenix.LiveView, only: [send_update: 3]
 
@@ -93,6 +93,23 @@ defmodule BrandoAdmin.ShownFromStoreTest do
       select(view, "box")
       assert drawn(view) == ["box", "one", copy, "two"]
       assert shown(view, copy, @text) == "<p>Theirs</p>"
+    end
+
+    test "has the first thing typed in it taken as it is, also where a colleague has typed", c do
+      put_test_env(:remote_refresh_ms, 60_000)
+      roots!(c, [container("box", [text(c, "one", "One"), text(c, "two", "Two")])])
+      view = focused(c, "one")
+      colleague = c |> colleague() |> open()
+      set(colleague, "two", @text, "<p>Theirs</p>")
+      await(fn -> is_map_key(blocks(view).diffs, "two") end)
+      refresh(view)
+
+      select(view, "two")
+      assert shown(view, "two", @text) == "<p>Theirs</p>"
+      drawn_again = count_drawn(view)
+      set(view, "two", @text, "<p>Mine</p>")
+      refresh(view)
+      assert {drawn_again.(), shown(view, "two", @text)} == {%{}, "<p>Mine</p>"}
     end
 
     test "is as it was left when a colleague took it out and put it back", c do
@@ -296,6 +313,16 @@ defmodule BrandoAdmin.ShownFromStoreTest do
   defp colleague(c) do
     user = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
     %{c | conn: log_in_user(Phoenix.ConnTest.build_conn(), user)}
+  end
+
+  defp blocks(view) do
+    {components, _, _} = :sys.get_state(view.pid).components
+    Enum.find_value(components, fn {_cid, {module, _id, assigns, _, _}} -> module == BlockField && assigns.block_ops end)
+  end
+
+  defp refresh(view) do
+    send_update(view.pid, BlockField, id: "page_form-blocks-blocks", event: "flush_remote_refresh")
+    settle(view)
   end
 
   # The editor on the website, at a block
