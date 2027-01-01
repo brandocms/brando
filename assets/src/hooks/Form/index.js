@@ -10,6 +10,7 @@ import locateBlock from './locateBlock'
 import visitBlock, { expectVisit, visitField } from './visitBlock'
 import dirtyFields from '../../Presence/dirtyFields'
 import pending from '../../Presence/pending'
+import { TEXTS } from '../../Presence/plainText'
 import follow from '../../Presence/follow'
 import { holdPlace } from '../../keepPlaces'
 import notes from '../../Notes'
@@ -284,7 +285,7 @@ export default (app) => ({
         // validate and a plain classList.add would be wiped by the patch
         const fieldWrapper = fieldPresence.closest('.field-wrapper')
         const shared = this.textEpoch && !fieldWrapper?.querySelector('.code-editor') &&
-          fieldWrapper?.querySelector('textarea, input[type=text], input[type=email], input[type=url], input[type=tel], input[type=phone], .tiptap-text')
+          fieldWrapper?.querySelector(`${TEXTS}, .tiptap-text`)
         if (fieldWrapper && !shared) {
           this.js().addClass(fieldWrapper, 'field-locked')
         }

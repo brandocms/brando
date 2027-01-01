@@ -204,12 +204,10 @@ defmodule BrandoAdmin.EntryPlacesTest do
     test "drags one and then back before the page has drawn the first drag, and it is back", c do
       {a, b} = editors(c)
 
-      # Known: an entry's rows stay where the first drag put them. What the page says it was
-      # drawn with is the order that it has again.
-      for place <- lists() -- [:item, :quote, :block] do
+      for place <- lists() do
         html = render(a)
         move(a, place, 2, 0, html)
-        move(a, place, 0, 0, html)
+        move_back(a, place, 2, html)
         agree([a, b], %{place => ~w(one two three)})
       end
     end

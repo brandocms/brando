@@ -1,8 +1,10 @@
 import { LiveSocket } from 'phoenix_live_view'
 import AdminSocket from './adminSocket'
 import { keepDropped } from './hooks/SortableBlocks'
+import { afterPatch, beforePatch, rowDropped, rowHeld } from './hooks/shared/heldRow'
 import { holdPlace, keepPlaces, placeAdded } from './keepPlaces'
 import pending from './Presence/pending'
+import { drawing, forget } from './Presence/theirs'
 
 // Classes SortableJS owns at runtime, on elements that live inside the
 // LiveView-rendered tree.
@@ -26,6 +28,10 @@ const SORTABLE_RUNTIME_CLASSES = [
   'sortable-fallback', // fallbackClass
   'sortable-drag',
 ]
+
+// Every list sends these from its own element (Sortable), before its hook has them
+document.addEventListener('start', rowHeld, true)
+document.addEventListener('end', rowDropped, true)
 
 // Block inputs while another editor's changes arrive (field presence,
 // #2992): see `Presence/pendingInputs.js`.
@@ -174,6 +180,7 @@ function ofAnotherEntry(from, to) {
   }
   if (!switched?.contains(from) || !['INPUT', 'TEXTAREA'].includes(from.tagName)) return false
   if (from === document.activeElement && !['checkbox', 'radio', 'file'].includes(from.type)) from.value = to.value
+  forget(from)
   return true
 }
 
@@ -197,9 +204,15 @@ export default (hooks) => {
     }),
     timeout: 70000,
     dom: {
-      onPatchStart: holdPlace,
+      onPatchStart(container) {
+        holdPlace()
+        beforePatch(container)
+      },
       onNodeAdded: placeAdded,
-      onPatchEnd: placeAdded,
+      onPatchEnd() {
+        placeAdded()
+        afterPatch()
+      },
       onBeforeElUpdated(from, to) {
         keepDropped(from, to)
         keepPlaces(from, to)
@@ -213,7 +226,10 @@ export default (hooks) => {
           to.value = from.value
           if (from.tagName === 'TEXTAREA') to.textContent = from.value
           else to.setAttribute('value', from.value)
-        } else if (from.tagName === 'INPUT' || from.tagName === 'TEXTAREA') pending.patching(from, to)
+        } else if (from.tagName === 'INPUT' || from.tagName === 'TEXTAREA') {
+          drawing(from, to)
+          pending.patching(from, to)
+        }
         // morphdom draws the value of one that was empty, and not its default (`Presence/drawn.js`)
         if (from.tagName === 'TEXTAREA' && from !== document.activeElement) from.defaultValue = to.defaultValue
         if (from.tagName === 'FORM' && from.id.startsWith('global-set-form-')) patchGlobalSet(from, to)

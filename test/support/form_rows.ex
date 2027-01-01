@@ -7,6 +7,7 @@ defmodule Brando.Test.FormRows do
   subform's rows go by their number, which they keep when they are moved.
   """
 
+  alias Brando.EditSession.Rows
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
 
   @doc "The rows of the list `field` of `owner`, the entry's params or a row's, as the page shows them."
@@ -36,18 +37,21 @@ defmodule Brando.Test.FormRows do
   end
 
   @doc """
-  The event of a drag in the list at `path`. `order` has the places the rows had.
-  The page says which order that was (`assets/src/hooks/shared/sorted.js`).
+  The event of a drag in the list at `path`. `order` has the places the rows had, and
+  `dragged` the place of each that was dragged, which that says unless one was dragged
+  back. The page says both, by the rows' keys (`assets/src/hooks/shared/sorted.js`).
   """
-  def reorder(params, [root, field], order) do
+  def reorder(params, [root, field], order, dragged \\ nil) do
     indexes = indexes(params[root], field)
     sort = control(params[root], "sort", field)
     target = [root, sort]
     drawn = for index <- indexes, do: SubformHelpers.param_key(params[root][field][index])
+    dragged = dragged || for {place, _after} <- Rows.moves(Enum.sort(order), order), do: place
+    said = %{order: drawn, moved: for(place <- dragged, do: Enum.at(drawn, place))}
 
     params
     |> put_in(target, Enum.map(order, &Enum.at(indexes, &1)))
-    |> put_in([root, "_drawn_#{sort}"], Jason.encode!(drawn))
+    |> put_in([root, "_drawn_#{sort}"], Jason.encode!(said))
     |> Map.update!(root, &without_values/1)
     |> Map.put("_target", target)
   end

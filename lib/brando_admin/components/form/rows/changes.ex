@@ -224,28 +224,33 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
         do: remove(ctx, list, row, [])
   end
 
-  # From the order the browser drew to the one its sort param has now
+  # Each row that the page says was dragged goes after the one above it now. A list that says
+  # nothing of that is compared with how it was drawn.
   defp sorted(ctx, list, spec, params, opts) do
     keys = for {index, row, _} when is_binary(row) <- keyed(ctx, list, spec, params, opts), do: {index, row}
-    from = page_order(ctx, list, spec, params) || drawn_order(list, spec, keys, opts[:shown])
     to = for index <- List.wrap(params[spec.sort]), {^index, row} <- keys, do: row
-    for {row, anchor} <- Registers.moves(from, to), do: move(ctx, list, row, anchor, opts)
+
+    moves =
+      if dragged = dragged(ctx, list, spec, params),
+        do: for([anchor, row] <- Enum.chunk_every([nil | to], 2, 1, :discard), row in dragged, do: {row, anchor}),
+        else: list |> drawn_order(spec, keys, opts[:shown]) |> Registers.moves(to)
+
+    for {row, anchor} <- moves, do: move(ctx, list, row, anchor, opts)
   end
 
-  # The page says which order it drew a list in that has been dragged in, by the
-  # rows' keys (`rememberOrder` in assets/src/hooks/shared/sorted.js). The
+  # The rows that were dragged since the page drew the list, by their keys
+  # (`assets/src/hooks/shared/sorted.js`). Another can have moved some meanwhile, and the
   # change can come after a reconnect, when nobody else knows.
-  defp page_order(ctx, list, spec, params) do
-    with order when is_binary(order) <- params[order_param(spec)],
-         {:ok, [_ | _] = keys} <- Jason.decode(order),
-         true <- Enum.all?(keys, &is_binary/1) do
-      Enum.map(keys, &Registers.canonical_row(list, &1, ctx.names))
+  defp dragged(ctx, list, spec, params) do
+    with said when is_binary(said) <- params[order_param(spec)],
+         {:ok, %{"moved" => keys}} when is_list(keys) <- Jason.decode(said) do
+      for key <- keys, is_binary(key), do: Registers.canonical_row(list, key, ctx.names)
     else
       _ -> nil
     end
   end
 
-  @doc "The name of what a page says of the order it drew a list in."
+  @doc "The name of what a page says of a list that has been dragged in since it drew it."
   def order_param(%{sort: sort}), do: "_drawn_#{sort}"
 
   # The rows of a component of the site's own are posted by the places they were
