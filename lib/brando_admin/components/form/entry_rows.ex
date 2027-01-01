@@ -704,18 +704,13 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   def value(socket, address), do: with({_key, _spec, _leaf, held} <- held(socket, address), do: held[:value])
 
   @doc """
-  The operation that an unsaved value in a row is from. The row goes by what
-  `Brando.Translations.Sync` names it: its uid, or a variable's key.
+  The register of a value in a row, by what `Brando.Translations.Sync` names the row: its uid,
+  or a variable's key. Nil when the form has no such row, and for a variable's media.
   """
-  def operation(socket, list, name, column) do
-    ctx = context(socket)
-
-    with {list, row, column} when column != nil <- named(ctx, list, name, column),
-         %{pending?: true, operation: operation} <- ctx.registers[Registers.leaf(list, row, column)] do
-      operation
-    else
-      _ -> nil
-    end
+  def leaf(socket, list, name, column) do
+    with {list, row, column} when column != nil <- named(socket, list, name, column),
+         do: Registers.leaf(list, row, column),
+         else: (_ -> nil)
   end
 
   @doc """
@@ -723,11 +718,12 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   variable's media. Nil when the form has no such row.
   """
   def input(%{assigns: %{singular: singular}} = socket, list, name, column) do
-    with {[list], row, column} <- socket |> context() |> named(list, name, column),
+    with {[list], row, column} <- named(socket, list, name, column),
          do: %{name: "#{singular}[#{list}][]" <> if(column, do: "[#{column}]", else: ""), row: row}
   end
 
-  defp named(ctx, list, name, column) do
+  defp named(socket, list, name, column) do
+    ctx = context(socket)
     list = [String.to_existing_atom(list)]
     var? = Rows.spec(ctx, list).schema == Var
     column = if var?, do: Map.get(%{"url" => "value", "media" => nil}, column, column), else: column

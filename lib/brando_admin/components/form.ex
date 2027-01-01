@@ -6712,7 +6712,7 @@ defmodule BrandoAdmin.Components.Form do
 
     send(self(), {:progress_popup, "Saving entry..."})
 
-    socket = Translation.put_review(socket, params)
+    socket = Translation.put_review(socket, params, snapshot[:operations])
     if FrontendEditor.frontend?(socket), do: FrontendEditor.saving(socket)
 
     save = %{
@@ -6754,7 +6754,7 @@ defmodule BrandoAdmin.Components.Form do
 
     mutation_type = (get_field(changeset, :id) && :update) || :create
 
-    socket = Translation.put_review(socket, params)
+    socket = Translation.put_review(socket, params, snapshot[:operations])
 
     save = %{
       text_snapshot: snapshot,

@@ -1608,7 +1608,8 @@ defmodule Brando.EditSession do
           Entry.fresh?(previous, op),
           do: key
 
-    {:reply, {Map.drop(values, ordinary), Map.drop(versions, ordinary), seen}, session}
+    versions = Map.drop(versions, ordinary)
+    {:reply, {Map.drop(values, ordinary), versions, seen, Entry.project(session.text, Map.keys(versions))}, session}
   end
 
   # A writer can verify the save after this replacement session has

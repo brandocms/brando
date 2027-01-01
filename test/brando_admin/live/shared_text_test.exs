@@ -344,6 +344,25 @@ defmodule BrandoAdmin.SharedTextTest do
     assert Repo.reload!(page).title == page.title
   end
 
+  # B has read the entry again since A's title was saved, and hasn't heard of what A types on
+  test "a save has what a colleague types over a saved title before it is delivered", %{a: a, b: b, page: page} do
+    assert %{ok: true} = text(a, insert(text(a, %{bind: true}), "New "))
+    save(a, "page", form_params(render(a), "#page_form_form"))
+    await(fn -> source(b).data.title == "New Om oss" end)
+    stale = form_params(render(b), "#page_form_form")
+    newer = insert(text(a, %{bind: true}), "Brand ")
+    pid = EditSession.whereis(EditSession.ref_for(page))
+
+    :sys.replace_state(b.pid, fn state ->
+      :ok = EditSession.text(pid, {:update, {:entry, :title}, newer.name, newer.update, nil})
+      assert_receive {:edit_text, ^pid, {:change, {:entry, :title}, _, _}}, 5_000
+      state
+    end)
+
+    save(b, "page", stale)
+    assert Repo.reload!(page).title == "Brand New Om oss"
+  end
+
   test "a collision on save replaces the shared URI with the stored one", %{a: a, b: b, page: page, me: me} do
     uri = "collision-#{page.id}"
     Factory.insert(:page, creator: me, title: "Taken", language: page.language, uri: uri)

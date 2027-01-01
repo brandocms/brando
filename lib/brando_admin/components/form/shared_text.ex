@@ -371,7 +371,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     values = Map.merge(values, replica_values(member, member.operations))
     socket = socket |> assign(:text_session, if(member.bound?, do: epoch)) |> EntryRows.joined()
     socket = if member.bound?, do: read_only_inputs(socket, member), else: socket
-    values = said(values, socket)
+    values = said(values, member.operations, socket)
     {socket, Enum.reject(changes(socket, member, values), &unchanged?(socket.assigns.form.source, &1))}
   end
 
@@ -1088,11 +1088,10 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   defp path({field, language}), do: [to_string(field), language]
   defp path(field), do: [to_string(field)]
 
-  # What the session has in the fields. One that was settled before the form read the entry
-  # says nothing (`EntryRows.newer?/2`): there it is what the form has.
-  defp said(values, socket) do
-    %{operations: operations} = membership(socket)
-
+  # What the session has in the fields, with what is known of them in the same answer. One that
+  # was settled before the form read the entry says nothing (`EntryRows.newer?/2`): there it is
+  # what the form has.
+  defp said(values, operations, socket) do
     Map.new(values, fn {key, value} ->
       if EntryRows.newer?(socket, operations[key] || %{}),
         do: {key, value},
@@ -1133,7 +1132,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   # The browser may have submitted the form before the merged value reached
   # its DOM (or while the other editor's validate is still debounced).
-  def overlay(params, socket, purpose \\ :collect, target \\ nil)
+  def overlay(params, socket, purpose \\ :collect_for_save, target \\ nil)
 
   def overlay(params, _, {:collect_for_save, :forbidden}, _), do: {params, [], %{refusal: :forbidden}}
 
@@ -1153,7 +1152,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       # :saved. Only pristine retained HTML belongs on the cast's base.
       # Pending replacements go through normal validation with other edits.
       {stored, edits} = Enum.split_with(values, fn {key, _} -> versions[key] == :stored end)
-      edits = edits |> Map.new() |> said(socket)
+      edits = edits |> Map.new() |> said(observations, socket)
 
       collected = Map.reject(versions, fn {_, version} -> version in [:stored, :retired] end)
       local = protected_literals(member, source, purpose, targets, params) -- Map.keys(collected)
@@ -1192,7 +1191,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     {{:validate, Map.keys(targets), identity}, targets}
   end
 
-  defp request(_, _, _, purpose), do: {purpose, []}
+  defp request(_, _, _, :collect_for_save), do: {{:collect_for_save, %{}, {:projection, []}}, []}
 
   def accept(%{member: member} = snapshot, changeset, edit) do
     if can_edit?(member) and is_map(edit.entry_params) do
@@ -1247,13 +1246,6 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       _ ->
         member
     end
-  end
-
-  @doc "The operation that an unsaved value of the entry's `field`, by name, is from."
-  def operation(socket, field) do
-    Enum.find_value((membership(socket) || %{operations: %{}}).operations, fn {key, held} ->
-      (not is_row_key(key) and to_string(Entry.parent(key)) == field and held[:pending?] == true) && held.operation
-    end)
   end
 
   @doc """
@@ -1441,12 +1433,9 @@ defmodule BrandoAdmin.Components.Form.SharedText do
         keys = writable_keys(socket, member, Map.new(fields)) ++ EntryRows.collectable(socket, rows)
         collect(socket, member, {:collect_for_save, versions, {:projection, keys}})
 
-      {values, versions, seen} when request == :collect or elem(request, 0) == :validate ->
+      {values, versions, seen, operations} when elem(request, 0) == :validate ->
         allowed = permitted(socket, member, values, versions)
-        {allowed, Map.take(versions, Enum.map(allowed, &elem(&1, 0))), seen, %{}}
-
-      {values, versions, seen} ->
-        {values, versions, seen, %{}}
+        {allowed, Map.take(versions, Enum.map(allowed, &elem(&1, 0))), seen, operations}
 
       result ->
         result
@@ -1493,7 +1482,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       member = %{member | operations: visible(member, operations)}
       remember(member)
       source = socket.assigns.form.source
-      values = said(values, socket)
+      values = said(values, member.operations, socket)
       values = if fields == :all, do: values, else: Map.filter(values, &(Entry.parent(elem(&1, 0)) in fields))
       Enum.reject(changes(socket, member, values, fields), &unchanged?(source, &1))
     else
@@ -1601,7 +1590,8 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   end
 
   defp deliver(socket, member, {:fields, keys}) when is_list(keys) do
-    values = member |> receive_fields(keys) |> said(socket)
+    values = receive_fields(member, keys)
+    values = said(values, membership(socket).operations, socket)
     rows = for key when is_row_key(key) <- keys, uniq: true, do: Registers.field(key)
 
     {socket,

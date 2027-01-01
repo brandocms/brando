@@ -385,9 +385,10 @@ defmodule BrandoAdmin.Components.Form.Translation do
   Keeps what the save reports to `Brando.Translations.target_saved/3`, from the `params`
   that the page sent: the version it was drawn with, and the paths ticked there. The save
   can have content of the version the form has too, of an earlier one in the field its
-  editor is in, and of the ones its blocks were on. And on which version each text was typed.
+  editor is in, and of the ones its blocks were on. And on which version each text was typed,
+  as the `operations` say that the save has collected.
   """
-  def put_review(%{assigns: assigns} = socket, params) do
+  def put_review(%{assigns: assigns} = socket, params, operations) do
     review = params["translation_review"] || %{}
     of_blocks = for {_field, %{version: id}} <- assigns[:collected_blocks] || %{}, do: id
 
@@ -395,7 +396,7 @@ defmodule BrandoAdmin.Components.Form.Translation do
       version_id: sent_version(review["version_id"]),
       acknowledged: for(path when is_binary(path) <- List.wrap(review["acknowledged"]), do: path),
       held: Enum.filter([version_id(assigns) | (assigns[:earlier_versions] || []) ++ of_blocks], &is_integer/1),
-      typed: TypedOn.versions(socket, (assigns[:translation] || %{items: []}).items)
+      typed: TypedOn.versions(socket, (assigns[:translation] || %{items: []}).items, operations || %{})
     }
 
     socket |> put_acknowledged(params) |> assign(:translation_review, review)
