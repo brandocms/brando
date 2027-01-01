@@ -81,6 +81,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   alias Brando.Content.Ref
   alias Brando.Content.TableRow
   alias Brando.Content.Var
+  alias Brando.Content.VarGuard
   alias Brando.Drafts.Params
   alias Brando.Galleries.GalleryObject
   alias Brando.Villain.Blocks.GalleryObjectOverride
@@ -998,7 +999,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   # One that says nothing but which it is, and isn't there, is gone
   defp saved_under({row, nil}, key), do: if(Map.keys(row) -- Map.keys(identity_only(row, key)) == [], do: [], else: [row])
-  defp saved_under({row, saved}, _key), do: [row |> Map.put("id", saved.id) |> with_saved_ids(saved)]
+
+  defp saved_under({row, saved}, key) do
+    row = row |> Map.put("id", saved.id) |> with_saved_ids(saved)
+    [if(key == "vars" and VarGuard.redefined?(row, saved), do: Map.put(row, "reset", true), else: row)]
+  end
 
   # ALWAYS emit "children" — the tree is authoritative, including emptiness
   # (`from_entry_blocks`/insert registration know every child). Dropping the
@@ -2126,11 +2131,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp data_without_children(data), do: data
 
   # {path as the form names it (keys and indexes), field path, value} for
-  # every leaf that differs.
+  # every leaf that differs. A row is the one of its name, whichever ID it has.
   defp leaf_changes(%{} = before, %{} = now, raw, acc, level) do
     (Map.keys(now) ++ Map.keys(before))
     |> Enum.uniq()
-    |> Enum.reject(&((&1 in @render_artifacts and level in @own_levels) or &1 == "children"))
+    |> Enum.reject(
+      &((&1 in @render_artifacts and level in @own_levels) or &1 == "children" or {&1, level} == {"id", :item})
+    )
     |> Enum.flat_map(&key_changes(&1, Map.get(before, &1), Map.get(now, &1), raw, acc, level))
   end
 

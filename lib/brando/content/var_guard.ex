@@ -46,7 +46,7 @@ defmodule Brando.Content.VarGuard do
     restore? = Keyword.get(opts, :restore, false)
     copy? = Keyword.get(opts, :copy, false)
     saved = loaded(block, :vars)
-    new_vars? = defined_anew?(params["vars"], saved)
+    new_vars? = new_var?(params["vars"], saved)
     saved_cells = block |> loaded(:table_rows) |> Enum.flat_map(&loaded(&1, :vars))
     new_cells? = params["table_rows"] |> rows() |> Enum.any?(&new_var?(param(&1, "vars"), saved_cells))
     module = if new_vars? or new_cells?, do: module(changeset)
@@ -96,11 +96,11 @@ defmodule Brando.Content.VarGuard do
   @doc """
   `var` as it may be cast from `attrs`, and the fields to leave out of the cast.
 
-  A saved var keeps its type, key and options, or takes the ones its definition has
-  when `attrs` have others than it. A new var starts from the
-  definition of its key in `definitions` (type, options and default value, so
-  a default is not taken for a value an editor sent), or is `:refused` without
-  one. Restoring a revision (`restore?`) brings a var the module no longer
+  A saved var keeps its type, key and options. One that is reset (`"reset"` in `attrs`,
+  which no form sends) takes the ones of its definition, and its default when the value
+  it has or gets doesn't fit them. A new var starts from the definition of its key in
+  `definitions` (type, options and default value, so a default is not taken for a value
+  an editor sent), or is `:refused` without one. Restoring a revision (`restore?`) brings a var the module no longer
   defines back as it was: History is how a leftover dropped by
   `Brando.Content.StaleBlocks` returns, it renders nowhere, and revisions only
   hold what a guarded save or the server wrote. With `definitions` `nil`, for a
@@ -110,7 +110,7 @@ defmodule Brando.Content.VarGuard do
   def hold(var, attrs, definitions) do
     cond do
       saved?(var) ->
-        {reset(var, attrs, definitions), [:type, :key, :options]}
+        hold_saved(var, attrs, definitions)
 
       is_nil(definitions) ->
         {var, []}
@@ -126,17 +126,35 @@ defmodule Brando.Content.VarGuard do
     end
   end
 
-  defp reset(var, attrs, definitions) do
-    data = with(%Changeset{data: data} <- var, do: data)
-    definition = definitions && definitions.by_key[data.key]
-    if definition && other_type?(attrs, data), do: var |> Changeset.change() |> hold_to(definition), else: var
+  defp hold_saved(var, attrs, definitions) do
+    held = [:type, :key, :options]
+    var = Changeset.change(var)
+
+    case reset?(attrs) && definitions && definitions.by_key[var.data.key] do
+      %{type: type, options: options, value: value} ->
+        values = [Map.get(attrs, "value", var.data.value), value]
+        value = Enum.find(values, &fits?(%{type: type, options: options || [], value: &1}))
+
+        var =
+          var |> Changeset.put_change(:type, type) |> put_options(options || []) |> Changeset.put_change(:value, value)
+
+        {var, [:value | held]}
+
+      _ ->
+        {var, held}
+    end
   end
 
-  defp other_type?(attrs, var) do
-    {type, options} = {param(attrs, "type"), param(attrs, "options")}
+  defp reset?(attrs), do: match?(%{"reset" => true}, attrs)
 
-    (type not in [nil, ""] and to_string(type) != to_string(var.type)) or
-      (options != nil and Enum.map(rows(options), &option/1) != Enum.map(var.options || [], &option/1))
+  @doc """
+  Whether `params`, what the edit session has of the saved var `var`, are of one that was
+  reset: it has the type and options of its definition then. Nothing else changes those.
+  """
+  @spec redefined?(map(), struct()) :: boolean()
+  def redefined?(params, var) do
+    to_string(params["type"] || var.type) != to_string(var.type) or
+      (is_list(params["options"]) and Enum.map(params["options"], &option/1) != Enum.map(var.options || [], &option/1))
   end
 
   defp option(option), do: {param(option, "value"), with(%{} = label <- param(option, "label"), do: stringed(label))}
@@ -161,14 +179,14 @@ defmodule Brando.Content.VarGuard do
   def clear_copied_value(var, _definitions), do: var
 
   defp value_fits?(%Changeset{} = var) do
-    stored = %{
+    fits?(%{
       type: Changeset.get_field(var, :type),
       value: Changeset.get_field(var, :value),
       options: Changeset.get_embed(var, :options, :struct)
-    }
-
-    stored |> Brando.Color.clear_invalid_var() |> ValidateValue.clear_invalid() == stored
+    })
   end
+
+  defp fits?(var), do: var |> Brando.Color.clear_invalid_var() |> ValidateValue.clear_invalid() == var
 
   @doc """
   `changeset` without the params of its `held` fields: a form reads a field's
@@ -342,19 +360,12 @@ defmodule Brando.Content.VarGuard do
   defp saved?(%{id: id}), do: not is_nil(id)
   defp saved?(_var), do: false
 
-  # A new var, or one that is reset
-  defp defined_anew?(vars, saved) do
-    by_id = Map.new(saved, &{to_string(&1.id), &1})
-    reset? = &(by_id[&1] != nil and other_type?(&2, by_id[&1]))
-    new_var?(vars, saved) or Enum.any?(rows(vars), &reset?.(to_string(param(&1, "id")), &1))
-  end
-
   # An id the owner does not have (a restored revision's row, since deleted)
   # is a new row as well. An unsaved var the owner already holds (a child block
-  # casts over its applied state) has no id to compare with.
+  # casts over its applied state) has no id to compare with. One that is reset is as new.
   defp new_var?(vars, saved) do
     ids = for %{id: id} when not is_nil(id) <- saved, into: MapSet.new(), do: to_string(id)
-    vars |> rows() |> Enum.any?(&(not MapSet.member?(ids, to_string(param(&1, "id")))))
+    vars |> rows() |> Enum.any?(&(reset?(&1) or to_string(param(&1, "id")) not in ids))
   end
 
   defp loaded(owner, relation) do

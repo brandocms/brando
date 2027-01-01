@@ -1112,33 +1112,76 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
 
   # A module save that didn't reach the block (`Brando.Content.StaleBlocks`), whose variable
   # is still what it was
-  for {events, typed?} <- [
-        {[{"reset_var", %{"id" => "size"}}], false},
-        {[{"reset_vars", %{}}], true},
-        {[{"delete_var", %{"id" => "size"}}, {"fetch_missing_vars", %{}}], false}
-      ] do
-    @tag events: events, typed: typed?
-    test "#{Enum.map_join(events, " and ", &elem(&1, 0))} makes a saved variable what its definition is", c do
-      options =
-        for {label, value} <- [{"Small", "s"}, {"Large", "l"}], do: %{"label" => %{"en" => label}, "value" => value}
-
+  describe "a saved variable that is not what its definition is" do
+    setup c do
+      options = for {label, value} <- [{"Small", "s"}, {"Large", "l"}], do: option(label, value)
       size = %{type: "select", key: "size", label: "How big", value: "l", options: options}
-      module = Fixtures.module!(c.current_user, "Sized", "{{ size }}", vars: [size])
-      {_box, uid} = in_container!(c, %{"module_id" => module.id, "vars" => [string_var("size", "s")]})
-      vars = fn -> Repo.get_by!(Block, uid: uid) |> Ecto.assoc(:vars) |> Repo.all() end
-      [var] = vars.()
-      var |> Ecto.Changeset.change(type: :string, value: "Typed", label: %{"en" => "Size"}, options: []) |> Repo.update!()
-
-      view = open(c)
-      for {event, params} <- c.events, do: view |> with_target(block_cid(view, uid)) |> render_click(event, params)
-      settle(view)
-      if c.typed, do: set(view, uid, @name, "s")
-      save(view)
-
-      [var] = vars.()
-      assert {var.type, var.value, var.label["en"]} == {:select, if(c.typed, do: "s", else: "l"), "How big"}
-      assert Enum.map(var.options, & &1.value) == ["s", "l"]
+      note = %{type: "string", key: "note", label: "Note"}
+      module = Fixtures.module!(c.current_user, "Sized", "{{ size }}", vars: [size, note])
+      %{uid: uid} = insert_root!(c.current_user, c.page, 2, sized(module, uid()))
+      {_box, child} = in_container!(c, sized(module, nil))
+      Map.merge(c, %{uid: uid, child: child})
     end
+
+    for {name, events, was, typed, now} <- [
+          {"reset", [{"reset_var", %{"id" => "size"}}], "Typed", nil, "l"},
+          {"reset, from the default it has", [{"reset_var", %{"id" => "size"}}], "l", nil, "l"},
+          {"reset with the others, and chosen anew", [{"reset_vars", %{}}], "Typed", "s", "s"},
+          {"deleted and fetched", [{"delete_var", %{"id" => "size"}}, {"fetch_missing_vars", %{}}], "Typed", nil, "l"}
+        ],
+        level <- [:uid, :child] do
+      @tag events: events, was: was, typed: typed, now: now, level: level
+      test "is that once it is #{name} (#{level}), also when a colleague goes on with what they had", c do
+        uid = c[c.level]
+        put_size!(uid, type: :string, value: c.was, label: %{"en" => "Size"}, options: [])
+        [view, other] = for c <- [c, colleague(c)], do: open(c)
+        target = fn -> with_target(view, block_cid(view, uid)) end
+        reset = for {event, params} <- c.events, do: fn -> render_click(target.(), event, params) end
+        late = if c.was == "l", do: [], else: [fn -> put_var(other, c, "size", "Late") end]
+        in_order(c.page, reset ++ late)
+        for view <- [view, other], do: in_session(view, c) && settle(view)
+        if c.typed, do: put_var(view, c, "size", c.typed)
+        put_var(other, c, "note", "Noted")
+        settle(view)
+        save(view)
+
+        size = var(uid, "size")
+        assert {size.type, size.value, size.label["en"]} == {:select, c.now, "How big"}
+        assert Enum.map(size.options, & &1.value) == ["s", "l"]
+      end
+    end
+
+    # A page posts the options of a select by their index, and "10" comes before "2"
+    for level <- [:uid, :child] do
+      @tag level: level
+      test "stays as it is when somebody types in another (#{level})", c do
+        uid = c[c.level]
+        options = for n <- 1..11, do: %{label: %{"en" => "Number #{n}"}, value: "v#{n}"}
+        put_size!(uid, type: :select, value: "v3", options: options)
+        view = open(c)
+        put_var(view, c, "note", "Noted")
+        save(view)
+        size = var(uid, "size")
+        assert {size.value, length(size.options)} == {"v3", 11}
+      end
+    end
+
+    defp put_var(view, c, key, value) do
+      form = if c.level == :child, do: ["child_block"], else: ["entry_block", "block"]
+      vars = view |> render() |> form_params("##{hd(form)}_form-#{c[c.level]}") |> get_in(form ++ ["vars"])
+      # A saved one has its ID alone
+      id = to_string(var(c[c.level], key).id)
+      {index, _var} = Enum.find(vars, fn {_index, var} -> key == var["key"] or id == var["id"] end)
+      set(view, c[c.level], form ++ ["vars", index, "value"], value)
+    end
+
+    defp option(label, value), do: %{"label" => %{"en" => label}, "value" => value}
+
+    defp sized(module, uid),
+      do: %{"uid" => uid, "module_id" => module.id, "vars" => [string_var("size", "s"), string_var("note", "")]}
+
+    defp put_size!(uid, changes), do: uid |> var("size") |> Ecto.Changeset.change(changes) |> Repo.update!()
+    defp var(uid, key), do: Repo.get_by!(Block, uid: uid) |> Ecto.assoc(:vars) |> Repo.get_by!(key: key)
   end
 
   describe "a copy's gallery" do

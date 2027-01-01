@@ -309,7 +309,7 @@ defmodule Brando.Content.VarGuardTest do
 
     # Its module's options were changed, and no save of the module has reached it. The default
     # can be one it doesn't have.
-    test "a select that is reset has the options of its definition, and nothing else can be asked for", c do
+    test "a select that is reset has the options of its definition, and no form can ask for that", c do
       block = insert_block!(c)
       old = [%{label: %{"en" => "Old"}, value: "old"}]
       block |> var("size") |> Changeset.change(value: "old") |> Changeset.put_embed(:options, old) |> Repo.update!()
@@ -317,13 +317,18 @@ defmodule Brando.Content.VarGuardTest do
       definition = Enum.find(c.module.vars, &(&1.key == "size"))
       options = for option <- definition.options, do: %{"label" => option.label, "value" => option.value}
 
-      reset = edit(block, "size", %{"value" => "small", "options" => options}, c.editor)
+      reset = edit(block, "size", %{"value" => "small", "reset" => true}, c.editor)
       assert reset.valid?
       [size] = for var <- Changeset.apply_changes(reset).vars, var.key == "size", do: var
       assert {size.value, Enum.map(size.options, & &1.value)} == {"small", Enum.map(definition.options, & &1.value)}
-      # Typing in it asks for nothing
+
+      # A value it can't have gives way to the default
+      late = edit(block, "size", %{"value" => "old", "reset" => true}, c.editor)
+      assert late.valid?
+      assert [definition.value] == for(var <- Changeset.apply_changes(late).vars, var.key == "size", do: var.value)
+
       assert edit(block, "size", %{"value" => "old"}, c.editor).valid?
-      refute edit(block, "size", %{"value" => "small"}, c.editor).valid?
+      refute edit(block, "size", %{"value" => "small", "options" => options, "reset" => "true"}, c.editor).valid?
     end
 
     test "Var.changeset checks dates, datetimes and select options", c do

@@ -878,10 +878,23 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
           into: %{},
           do: {"unseen-#{index}", Ops.row_params(var)}
 
+    reset = reset_vars(changeset)
+    posted = Map.new(posted, fn {index, var} -> {index, tell_reset(var, reset)} end)
     %{params | "vars" => Map.merge(posted, added)}
   end
 
   defp keep_unseen(params, _socket), do: params
+
+  # A saved variable has another type, or other options, in the form once it is reset. The
+  # form is made from what is stored each time, so it is told again.
+  defp reset_vars(changeset) do
+    for %{data: %{id: id}, changes: changes} when id != nil <- Changeset.get_change(changeset, :vars, []),
+        is_map_key(changes, :type) or is_map_key(changes, :options),
+        do: to_string(id)
+  end
+
+  defp tell_reset(%{} = var, reset), do: Map.put(var, "reset", var["id"] in reset)
+  defp tell_reset(var, _reset), do: var
 
   defp loaded(rows), do: if(is_list(rows), do: rows, else: [])
 
