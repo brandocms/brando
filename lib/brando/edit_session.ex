@@ -1060,9 +1060,14 @@ defmodule Brando.EditSession do
 
   def handle_call({:collected, pid, keys, fields}, _from, session) do
     addresses = MapSet.new(keys, &Recovery.address/1)
-    fields = Enum.map(fields, &to_string/1)
+    # The save hasn't got what came in a block once it had read that
+    blocks = Map.new(fields, &{to_string(&1), Data.since_mark(session.data, &1, pid)})
 
-    written? = &(MapSet.member?(addresses, &1) or (hd(&1) == "blocks" and Enum.at(&1, 1) in fields))
+    written? = fn
+      ["blocks", field, uid | _] -> is_map_key(blocks, field) and uid not in blocks[field]
+      address -> MapSet.member?(addresses, address)
+    end
+
     client = session.clients[pid] || %{user_id: nil}
     {flushes, session} = Flush.collected(session, client.user_id, client[:form], written?)
     {:reply, flushes, session}
