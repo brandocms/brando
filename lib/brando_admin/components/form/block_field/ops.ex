@@ -2131,15 +2131,17 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp data_without_children(data), do: data
 
   # {path as the form names it (keys and indexes), field path, value} for
-  # every leaf that differs. A row is the one of its name, whichever ID it has.
+  # every leaf that differs.
   defp leaf_changes(%{} = before, %{} = now, raw, acc, level) do
     (Map.keys(now) ++ Map.keys(before))
     |> Enum.uniq()
-    |> Enum.reject(
-      &((&1 in @render_artifacts and level in @own_levels) or &1 == "children" or {&1, level} == {"id", :item})
-    )
+    |> Enum.reject(&((&1 in @render_artifacts and level in @own_levels) or &1 == "children" or not_of_var?(&1, acc)))
     |> Enum.flat_map(&key_changes(&1, Map.get(before, &1), Map.get(now, &1), raw, acc, level))
   end
+
+  # One that is reset is a new one in the form
+  defp not_of_var?(key, [{:at, "vars", _identity, _skeleton} | _]), do: key in ~w(id inserted_at updated_at)
+  defp not_of_var?(_key, _acc), do: false
 
   defp key_changes(_key, same, same, _raw, _acc, _level), do: []
 
