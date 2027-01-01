@@ -3994,12 +3994,12 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp clear_undo(socket), do: socket |> assign(:block_bin, []) |> drop_history() |> let_deleted_go()
 
   # Saved away, it can't be put back (`tell_deleted/3`)
-  defp let_deleted_go(%{assigns: %{deleted_here: []}} = socket), do: socket
-
-  defp let_deleted_go(socket) do
-    say_deleted(socket, {:saved, socket.assigns.block_field})
+  defp let_deleted_go(%{assigns: %{deleted_here: [_ | _], block_field: field}} = socket) do
+    say_deleted(socket, {:saved, field})
     assign(socket, :deleted_here, [])
   end
+
+  defp let_deleted_go(socket), do: socket
 
   defp drop_history(socket), do: assign(socket, undo_stack: [], redo_stack: [], move_notice: nil)
 
