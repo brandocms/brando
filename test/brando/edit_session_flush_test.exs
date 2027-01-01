@@ -400,6 +400,7 @@ defmodule Brando.EditSession.FlushTest do
 
     assert_receive {:told, ^ann, %{status: :refused, reason: :entry_deleted}}
     refute_receive {:told, ^ann, %{status: :stored}}
+    assert EditSession.flush(session) == :error
     assert drafts(alice) == []
     send(ann, :leave)
     assert_receive {:DOWN, ^monitor, _, _, :normal}

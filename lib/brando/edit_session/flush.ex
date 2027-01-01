@@ -585,9 +585,11 @@ defmodule Brando.EditSession.Flush do
       session.recovery.delays != %{} ->
         session |> answer(:error) |> wake()
 
+      # With nothing left to write, though some of it can never be
       true ->
+        %{unread: unread, refused: refused} = session.recovery
         send(self(), :flushed)
-        answer(session, if(session.recovery.unread == %{}, do: :ok, else: :error))
+        answer(session, if(unread == %{} and MapSet.size(refused) == 0, do: :ok, else: :error))
     end
   end
 

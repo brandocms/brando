@@ -17,6 +17,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
   alias Brando.StoredVersions
   alias Brando.SyncTest.Article
   alias Brando.Test.EditorTab
+  alias Brando.Test.QueryPause
   alias Brando.Test.Users
   alias Brando.Villain.Blocks
   alias BrandoAdmin.Components.Form.SharedText
@@ -770,6 +771,62 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     in_drawer(c.a, "select_revision", %{"revision" => number})
     led_on(c.a, [typed_input("article[title]", "Last words", was: "Blocks")])
     assert_receive {:stored, [%{"title" => "Last words"}]}
+  end
+
+  # A page lets go of nothing that isn't stored. It takes it along, and sends it again as
+  # typing in the entry.
+  for why <- [:refused, :away] do
+    test "what can't be stored in the entry goes along to a revision, and is stored from there, #{why}", c do
+      number = revision!(c.article, c.ann)
+      kill_live(c.a)
+      tab = EditorTab.open(c.conn, "ann", "article_form", "/admin/articles/update/#{c.article.id}")
+      session = EditSession.whereis(EditSession.ref_for(c.article))
+
+      # Of content that an environment copy has replaced since, or the database takes nothing
+      if unquote(why) == :refused,
+        do: :sys.replace_state(session, &put_in(&1.recovery.header.content_id, Ecto.UUID.generate())),
+        else: Repo.query!("SET ROLE pg_read_all_data")
+
+      tab = EditorTab.type(tab, "article_form_form", ["article", "title"], "Last words")
+      EditorTab.push(tab, "select_revision", %{"revision" => number}, "#article_form-revisions-drawer-tab-activity")
+      settle(tab.view)
+      {true, tab} = EditorTab.hear(tab)
+      Repo.query!("RESET ROLE")
+
+      tab = heard_until(tab, &(&1.path =~ "?revision=#{number}&copy="))
+      assert tab.waiting?
+      heard_until(tab, &(not &1.waiting?))
+      # Its session can store it too, once the database is back
+      drafts = Brando.Drafts.RecoveryDraft |> Repo.all() |> Repo.preload(:edits)
+      titles = for %{status: :open, edits: edits} <- drafts, %{value: %{"title" => title}} <- edits, do: title
+      assert Enum.uniq(titles) == ["Last words"]
+    end
+  end
+
+  # As long as a page waits for it
+  @tag :every_combination
+  test "what takes too long to store stays with the page when a revision is opened", c do
+    number = revision!(c.article, c.ann)
+    pause = QueryPause.pause(Repo, "entry_recovery_edits")
+    in_drawer(c.a, "select_revision", %{"revision" => number})
+    assert_push_event(c.a, "b:recovery", %{release: true}, 5_000)
+    typed = [typed_input("article[title]", "Last words", was: "Blocks")]
+    page = Task.async(fn -> hand_typing(c.a, "article_form", typed) end)
+    writer = QueryPause.await(pause)
+    assert_push_event(c.a, "b:recovery", %{leads_to: "/admin/articles/update/" <> _} = told, 10_000)
+    QueryPause.resume(pause, writer)
+    Task.await(page)
+    refute is_map_key(told, :stored)
+  end
+
+  defp heard_until(tab, there?, tries \\ 500) do
+    {said?, tab} = EditorTab.hear(tab)
+
+    cond do
+      there?.(tab) -> tab
+      tries == 0 -> flunk("the page is at #{tab.path}, and #{if tab.waiting?, do: "holds", else: "doesn't hold"} typing")
+      true -> if(said?, do: :ok, else: Process.sleep(10)) && heard_until(tab, there?, tries - 1)
+    end
   end
 
   defp quiet(tab) do
