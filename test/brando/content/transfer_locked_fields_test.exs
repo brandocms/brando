@@ -130,6 +130,15 @@ defmodule Brando.Content.TransferLockedFieldsTest do
     Repo.insert!(%Gallery{config_target: "default", gallery_objects: objects})
   end
 
+  # The galleries that `fun` has made, and those that the rows have then
+  defp made(sheet, fun) do
+    before = Repo.all(from g in Gallery, select: g.id)
+    assert {:ok, receipt} = fun.()
+    made = Repo.all(from g in Gallery, where: g.id not in ^before, select: g.id)
+    shown = for item <- items(sheet), id <- [item.photos_id, item.plans_id], id, id not in before, do: id
+    {receipt, Enum.sort(made), Enum.sort(shown)}
+  end
+
   defp pictures(gallery_id), do: Repo.all(from o in GalleryObject, where: o.gallery_id == ^gallery_id, select: o.image_id)
 
   defp quotes(%{id: id}), do: for(quote <- Repo.get!(Note, id).quotes, do: {quote.text, quote.credit, quote.anchor})
@@ -264,6 +273,31 @@ defmodule Brando.Content.TransferLockedFieldsTest do
 
         assert for(row <- Repo.get!(Note, note.id).quotes, do: {row.id, row.credit, row.source}) ==
                  [{one.id, "Ann", "Archive"}, {two.id, "Bob", "Desk"}]
+      end
+
+      test "nothing is made for a locked input, nor made twice when the import is undone" do
+        user = user(:editor, unquote(mode))
+
+        items =
+          for n <- 0..1, do: %Item{label: "#{n}", photos: gallery(), plans: gallery(), cover_id: image().id, sequence: n}
+
+        sheet = sheet(items)
+        {archive, key} = rows_bundle(sheet, user, "items", [{0, %{}}, {1, %{"label" => "Another"}}])
+
+        before =
+          for item <- items(sheet), do: {item.label, pictures(item.photos_id), pictures(item.plans_id), item.cover_id}
+
+        plan = plan(archive, %{key => %{"mode" => "update", "id" => sheet.id}}, user)
+        needed = for %{dependency: %{"kind" => kind}} <- plan.dependencies, do: kind
+        # The two open galleries and their pictures
+        assert Enum.sort(needed) == ~w(gallery gallery image image)
+        assert {receipt, [_, _] = made, made} = made(sheet, fn -> Transfer.apply(plan, user) end)
+        assert {_, [_, _, _, _] = made, made} = made(sheet, fn -> Transfer.restore(receipt.id, user) end)
+
+        assert for(
+                 item <- items(sheet),
+                 do: {item.label, pictures(item.photos_id), pictures(item.plans_id), item.cover_id}
+               ) == before
       end
 
       # A bundle writes such a text anew, with the address the entry has here now

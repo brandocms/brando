@@ -110,11 +110,12 @@ defmodule Brando.Content.Transfer.Entries do
       Enum.with_index(bundle["entries"], 1)
       |> Enum.map(fn {source, n} -> preview_entry(source, n, targets, actor) end)
       |> Enum.map(&Map.put(&1, :recovery?, opts[:recovery] == true))
+      |> Enum.map(&Map.put(&1, :taken, Map.update!(&1.source, "data", fn data -> taken(data, &1, actor) end)))
 
     bundled = bundled_bindings(bundle, entries, supplied, :preview)
     # Reused entries only provide an identity. Their incoming fields and media
     # must not require mappings or create unused assets on the destination.
-    incoming = for item <- entries, item.mode != "reuse", do: item.source
+    incoming = for item <- entries, item.mode != "reuse", do: item.taken
     content_bundle = Map.merge(bundle, %{"entries" => incoming, "fields" => fields(incoming)})
     {dependencies, bindings} = Transfer.resolve_dependencies(content_bundle, supplied, archive.files, actor, bundled)
     preview_bindings = Transfer.preview_bindings(bundle, bindings)
@@ -303,7 +304,7 @@ defmodule Brando.Content.Transfer.Entries do
   defp check_preview_entry(%{issue: nil} = item, bundle, bindings, preview_bindings, actor) do
     case Error.protect(fn ->
            validate_contracts!(item.data, bundle, bindings)
-           params = EntryCodec.decode(item.data, item.entry.__struct__, preview_bindings, actor)
+           params = item.data |> taken(item, actor) |> EntryCodec.decode(item.entry.__struct__, preview_bindings, actor)
            cs = changeset!(item, params, actor)
 
            %{
@@ -440,22 +441,30 @@ defmodule Brando.Content.Transfer.Entries do
     end
   end
 
-  # What `held_changeset/3` holds, on the relations claimed after the cast
-  defp held_references(node, schema, actor) do
+  # What an import takes of an entry's `data`: without what `held_changeset/3` holds, which
+  # is no dependency then, and claims no gallery
+  defp taken(data, %{entry: %schema{}} = item, actor) do
     if Boundary.superuser?(actor) do
-      node
+      data
     else
       held = schema |> LockedFields.held_keys(nil) |> Enum.map(&to_string/1)
+      in_rows = if item.recovery?, do: [], else: LockedFields.held_in_rows(schema)
 
-      for {relation, input} <- LockedFields.held_in_rows(schema), reduce: without_references(node, held) do
-        node -> update_in(node, ["owned", relation], &without_references(&1, [input]))
+      for {relation, input} <- in_rows, reduce: without(data, held) do
+        data -> update_in(data, ["owned", relation], &without(&1, [input]))
       end
     end
   end
 
-  defp without_references(rows, names) when is_list(rows), do: Enum.map(rows, &without_references(&1, names))
-  defp without_references(%{} = node, names), do: Map.update(node, "references", %{}, &Map.drop(&1, names))
-  defp without_references(nil, _names), do: nil
+  # One that couldn't be matched
+  defp taken(data, _item, _actor), do: data
+
+  defp without(rows, names) when is_list(rows), do: Enum.map(rows, &without(&1, names))
+
+  defp without(%{} = node, names),
+    do: Enum.reduce(~w(attributes references owned), node, &Map.update!(&2, &1, fn said -> Map.drop(said, names) end))
+
+  defp without(nil, _names), do: nil
 
   @doc """
   Raise if a unique attribute of `cs` is already taken.
@@ -598,7 +607,7 @@ defmodule Brando.Content.Transfer.Entries do
 
     pending =
       Enum.map(entries, fn item ->
-        refs = if item.mode == "reuse", do: [], else: Requirements.references(item.source["data"], bundle["dependencies"])
+        refs = if item.mode == "reuse", do: [], else: Requirements.references(item.taken["data"], bundle["dependencies"])
 
         required =
           for token <- refs,
@@ -823,11 +832,11 @@ defmodule Brando.Content.Transfer.Entries do
 
   defp persist_entry!(item, {bindings, available}, plan, reserved_ids, actor) do
     validate_contracts!(item.data, plan.archive.bundle, bindings)
-    params = EntryCodec.decode(item.data, item.entry.__struct__, bindings, actor)
+    data = taken(item.data, item, actor)
+    params = EntryCodec.decode(data, item.entry.__struct__, bindings, actor)
     {params, available} = Ownership.galleries(params, actor, available)
     cs = changeset!(item, params, actor) |> Transfer.stamp_versions(bindings)
-    node = held_references(item.data, item.entry.__struct__, actor)
-    {cs, available} = claim_galleries(cs, node, bindings, actor, available)
+    {cs, available} = claim_galleries(cs, data, bindings, actor, available)
     cs = if item.mode == "create", do: Changeset.put_change(cs, :id, reserved_ids[item.source["key"]]), else: cs
     entry = if item.mode == "create", do: Repo.insert!(cs), else: Transfer.update_entry!(cs)
 
