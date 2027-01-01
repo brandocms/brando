@@ -125,4 +125,15 @@ defmodule BrandoAdmin.Components.Form.Rows.ProjectionTest do
       assert Registers.stored_rows(page, [:rows], context(page).names) != []
     end
   end
+
+  # As a save does that writes a list. Another field's stored value, which a save can have
+  # made another than it was asked for, isn't read then.
+  test "the rows being read again says nothing of the entry's other fields" do
+    socket = EntryRows.read_at(%Phoenix.LiveView.Socket{})
+    settled = %{pending?: false, value: "Title", initial: "Title", observed: Rows.now()}
+    socket = EntryRows.rows_read_at(socket)
+    assert EntryRows.newer?(socket, settled)
+    refute Rows.newer?(EntryRows.state(socket), settled)
+    refute socket |> EntryRows.read_at() |> EntryRows.newer?(settled)
+  end
 end

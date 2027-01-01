@@ -6664,7 +6664,7 @@ defmodule BrandoAdmin.Components.Form do
     if on_version?(assigns) do
       take_ground(socket)
     else
-      socket = EntryRows.read_at(socket)
+      socket = EntryRows.rows_read_at(socket)
 
       case fetch_entry(entry_source(socket), skip_blocks: true) do
         {:ok, stored} -> assign(socket, :entry, Map.merge(entry, Map.take(stored, EntryRows.fields(socket))))

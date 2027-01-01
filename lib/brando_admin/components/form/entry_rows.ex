@@ -53,10 +53,16 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   The entry is about to be read. What a save had settled by then is in the
   entry, or something else has been written over it (`Rows.context/4`).
   """
-  def read_at(socket), do: put_state(socket, %{state(socket) | read_at: Rows.now()})
+  def read_at(socket) do
+    now = Rows.now()
+    put_state(socket, %{state(socket) | read_at: now, fields_read_at: now})
+  end
 
-  @doc "Whether the session's register `held` says something since the entry was read (`Rows.newer?/2`)."
-  def newer?(socket, held), do: Rows.newer?(state(socket), held)
+  @doc "The same, for its rows alone. What its other fields have is as old as it was."
+  def rows_read_at(socket), do: put_state(socket, %{state(socket) | read_at: Rows.now()})
+
+  @doc "Whether `held`, the session's register of an ordinary field, says something since that was read (`Rows.newer?/2`)."
+  def newer?(socket, held), do: Rows.newer?(%Rows{read_at: state(socket).fields_read_at}, held)
 
   @doc "The rows as the form has them now. `registers` narrows the session's (a save's)."
   def context(socket, opts \\ []) do

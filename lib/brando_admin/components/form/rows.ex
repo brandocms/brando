@@ -50,6 +50,7 @@ defmodule BrandoAdmin.Components.Form.Rows do
             shown: %{},
             rev: 0,
             read_at: 0,
+            fields_read_at: 0,
             history: [],
             gone: %{},
             dismissed: MapSet.new()
