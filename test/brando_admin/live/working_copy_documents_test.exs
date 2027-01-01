@@ -11,6 +11,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   #   * nothing typed in a copy is in the entry or in somebody else's copy, and nothing
   #     typed in the entry in a copy;
   #   * a save has stored what the page showed;
+  #   * what is stored in a block of the source's is its translation, also in what the
+  #     source has changed since;
   #   * every typed text is shown, or stored, or in a draft of whoever typed it. When
   #     all have left, it is offered to them in words.
   #
@@ -35,9 +37,9 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   #     revision only has in another place can be there again when the copy is opened anew;
   #   * after a write, an order somebody had not saved can be any. So can a copy's, once
   #     a colleague has saved another;
-  #   * a translation has or hasn't taken what its source has got since. It refuses a
-  #     save with other blocks than its source's, and one by a form that hasn't got the
-  #     version its blocks have.
+  #   * the year of a translation is its source's or its own: after an activation a page
+  #     has the source's with the next save. One that hasn't got the version its blocks
+  #     have refuses to save.
   #
   # The steps are drawn by a fixed seed. `SWEEP=1..50 mix test --include every_combination`
   # with this file draws more sequences, and `SWEEP=17..17` one of them; once a week others
@@ -62,6 +64,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   alias Brando.Test.EditorSequences, as: Sequences
   alias Brando.Test.EditorTab
   alias Brando.Test.EditSessionFlushes
+  alias Brando.Translations
   alias BrandoAdmin.Components.Form
   alias BrandoAdmin.Components.Form.BlockField
 
@@ -70,13 +73,14 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   @site [grace_period: 30_000, flush_interval: 1_000]
 
   # How many of each kind a run plays when it isn't asked for more
-  @played %{article: 3, long: 1, note: 3}
+  @played %{article: 3, long: 1, note: 3, translation: 3}
   @runs Sequences.runs(1..3)
   @steps 25
   @claim ~s([data-testid="tab-notice"] button[phx-click="brando_tab_claim"])
   @offers "button[phx-click=draft_open]"
   @panel ~s([data-testid="draft-panel"])
   @typed_over ~s([data-testid="typed-over"])
+  @cells ~w(cell1 cell2)
 
   # The page's own script runs in it (`EditorTab`)
   if !System.find_executable("node") and System.get_env("CI") == nil do
@@ -93,11 +97,6 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     conns = %{ann: conn, ann2: conn, bob: log_in_user(build_conn(), bob)}
     {:ok, ann: ann, bob: bob, conns: conns, fixtures: ProposalFixtures.context()}
   end
-
-  # A translation's pending version is loaded again after a save or an activation, over
-  # what is unsaved, and can show its new block twice. So it does without a working copy
-  # too. Until that is mended only the sequences below are played over one.
-  @reloaded "a pending version that is loaded again goes over what is unsaved"
 
   for run <- @runs, {kind, played} <- @played do
     @tag kind: kind, site?: rem(run, 2) == 0, timeout: 200_000, every_combination: run > played
@@ -335,13 +334,67 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
      [{:ann, :revision, 1}, {:ann, :type, "title", :unheard}, {:ann, :save}]}
   ]
 
-  @left_out [
-    "what a colleague types while a copy is open is there when that is saved",
-    "an activated revision shows its own text when the source has something new"
+  # What the source has got goes in the blocks beneath what somebody has typed
+  @translated [
+    {"what a colleague types in the source's new block is there when a copy from before it is saved",
+     [{:ann, :revision, 1}, {:bob, :type, 3, :heard}, {:ann, :save}, {:bob, :save}]},
+    {"what an editor types in the source's new block is there when that is stored from elsewhere",
+     [{:bob, :type, 3, :heard}, {:server, :answers}, {:bob, :save}]},
+    {"what a colleague types over a text that the source has changed is there when a copy is saved",
+     [{:source, :changes}, {:bob, :type, 2, :heard}, {:ann, :revision, 1}, {:ann, :save}, {:bob, :save}]},
+    {"what an editor types in a text that the source changes meanwhile is there after a colleague's save",
+     [{:bob, :type, 2, :heard}, {:source, :changes}, {:ann, :activate, 1}, {:bob, :save}]},
+    {"an activated revision has its own text where the source had something new",
+     [{:source, :changes}, {:ann, :save}, {:bob, :save}, {:ann, :activate, 3}, {:bob, :save}]},
+    {"a revision from before a stored block of the source's is activated, and the translation can be saved",
+     [{:ann, :save}, {:source, :adds}, {:bob, :save}, {:ann, :activate, 1}, {:bob, :save}, {:ann, :save}]},
+    {"a revision from before a block that a colleague types in is activated, and the translation can be saved",
+     [{:ann, :save}, {:bob, :type, 3, :heard}, {:ann, :activate, 1}, {:bob, :save}, {:ann, :save}]},
+    {"a block the source takes back goes, and what was typed in it is in the draft",
+     [{:bob, :type, 3, :heard}, {:source, :takes}, {:ann, :activate, 1}, {:bob, :save}]},
+    {"a block that was stored, and is in the revision that is activated, is there once",
+     [{:ann, :save}, {:ann, :activate, 1}, {:ann, :save}, {:ann, :activate, 3}, {:ann, :save}]},
+    {"a copy brings back a block of the source's",
+     [{:ann, :save}, {:ann, :activate, 1}, {:ann, :save}, {:ann, :revision, 3}, {:ann, :save}]},
+    {"a translated block that a copy brings back is a translation still",
+     [
+       {:bob, :type, 3, :heard},
+       {:bob, :save},
+       {:ann, :activate, 1},
+       {:ann, :revision, 3},
+       {:ann, :save},
+       {:bob, :save}
+     ]},
+    {"a translated block that a copy brings back is a translation still, in the place of the source's own",
+     [
+       {:bob, :type, 3, :heard},
+       {:bob, :save},
+       {:ann, :activate, 1},
+       {:ann, :save},
+       {:ann, :revision, 3},
+       {:ann, :save},
+       {:bob, :save}
+     ]},
+    {"a copy from before a stored block of the source's can be saved",
+     [{:ann, :save}, {:ann, :revision, 1}, {:ann, :save}, {:bob, :save}]},
+    {"what somebody types in a block during the save that takes it out is in their draft",
+     [{:source, :takes}, {:ann, :save, {:bob, 3}}]},
+    {"what somebody types in a row during the save that takes it out is in their draft",
+     [{:source, :cuts}, {:ann, :save, {:bob, "cell2"}}]},
+    {"what somebody has typed in a row that the source takes out is in their draft",
+     [{:bob, :type, "cell2", :heard}, {:source, :cuts}, {:server, :answers}]},
+    {"what was typed in a block the source takes out before the session began again is in the draft",
+     [{:source, :takes}, {:bob, :type, 3, :unheard}, {:crash, :entry}]},
+    {"what was typed in a row the source takes out before the session began again is in the draft",
+     [{:source, :cuts}, {:bob, :type, "cell2", :unheard}, {:crash, :entry}]}
   ]
 
+  for {name, steps} <- @translated do
+    @tag kind: :translation, timeout: 200_000
+    test("translation: #{name}", c, do: sound(c, unquote(Macro.escape(steps))))
+  end
+
   for {kind, name, steps} <- @found do
-    if name in @left_out, do: @tag(skip: @reloaded)
     @tag kind: kind, timeout: 200_000
     test("#{kind}: #{name}", c, do: sound(c, unquote(Macro.escape(steps))))
   end
@@ -369,6 +422,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   catch
     {:problem, problem} -> problem
     :exit, reason -> "a page crashed: " <> String.slice(Exception.format_exit(reason), 0, 1500)
+    :error, %RuntimeError{message: message} -> "a page crashed: " <> String.slice(message, 0, 400)
   after
     for view <- Process.get(:tabs), Process.alive?(view.pid), do: kill_live(view)
     EditSessionFlushes.stop(self())
@@ -423,15 +477,22 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     do: [{3, {:bob, :open}}, {1, {:bob, :follow}}, {1, {:server, :notices}}, {1, {:server, :waits}}]
 
   defp others(w, n) do
-    [
-      {3, {:bob, :type, part(w), :heard}},
-      {1, {:bob, :save}},
-      {1, {:bob, :close}},
-      {2, {:ann2, :open}},
-      {2, {:ann2, :beside}},
-      {1, {:server, :notices}},
-      {1, {:server, :waits}}
-    ] ++
+    source =
+      if w.c.kind == :translation,
+        do: [{1, {:server, :answers}} | for(what <- [:adds, :changes, :takes, :cuts], do: {1, {:source, what}})],
+        else: []
+
+    source ++
+      [
+        {3, {:bob, :type, part(w), :heard}},
+        {1, {:bob, :save}},
+        {1, {Enum.random([:ann, :ann2]), :save, {:bob, part(w)}}},
+        {1, {:bob, :close}},
+        {2, {:ann2, :open}},
+        {2, {:ann2, :beside}},
+        {1, {:server, :notices}},
+        {1, {:server, :waits}}
+      ] ++
       if w.shows.bob == :entry,
         do: [
           {1, {:bob, :insert, n}},
@@ -444,6 +505,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
   # A field, or a block by its place on the page
   defp part(%{c: %{kind: :note}}), do: Enum.random(["title", "subtitle"])
+  defp part(%{c: %{kind: :translation}}), do: Enum.random(["title", "subtitle", 1, 2, 3, 3 | @cells])
   defp part(_w), do: Enum.random(["title", "subtitle", 1, 2, 3, 3])
 
   ## The entries, each with two revisions that aren't what it is now
@@ -474,14 +536,22 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     with_revisions(c, article.id, ~w(title subtitle), names)
   end
 
-  # The source has got a block and another year since
+  # The source has got a block and another year since. Its first block has a table.
   defp entry(c, :translation) do
+    c = put_in(c.fixtures[:table_module], table_module(c))
     source = article!(c, "Tittel", :no, ~w(en to))
-    {:ok, target} = Brando.Translations.create_target(Article, source.id, :en, c.ann, mark_translate: false)
+    {:ok, target} = Translations.create_target(Article, source.id, :en, c.ann)
     c = with_revisions(c, target.id, ~w(title subtitle year), ~w(one two new))
+    [one | _] = EditSession.saved_rows(Article, target.id).blocks
+    set_text(one, "<p>one</p>")
     block!(c, source, "new", 2)
     {:ok, _} = SyncTest.update_article(source.id, %{year: 2024}, c.ann)
-    c
+    Map.put(c, :source, source.id)
+  end
+
+  defp set_text(%{block: %{refs: [ref]}} = join, text) do
+    %{block: %{refs: [changed]}} = texted(join, text)
+    ref |> Ecto.Changeset.change(data: changed.data) |> Repo.update!()
   end
 
   defp article!(c, title, language, blocks) do
@@ -491,15 +561,37 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     article
   end
 
+  defp table_module(c) do
+    template =
+      Repo.insert!(%Brando.Content.TableTemplate{uid: "cells-#{System.unique_integer([:positive])}", name: "Cells"})
+
+    name = %{type: :string, key: "name", label: %{"en" => "Name"}, table_template_id: template.id, sequence: 0}
+    Repo.insert!(struct!(Brando.Content.Var, name))
+    refs = [ProposalFixtures.ref("body", %{type: "text", data: %{text: "Default body"}})]
+    loop = "{% ref refs.body %}{% for row in table_rows %}{{ row.name }}{% endfor %}"
+    ProposalFixtures.module!(c.ann, "Cells", loop, refs: refs, table_template_id: template.id)
+  end
+
+  defp rows("en") do
+    for {value, n} <- Enum.with_index(["first cell", "second cell"]) do
+      var = %{"type" => "string", "key" => "name", "label" => "Name", "value" => value}
+      %{"sync_uid" => "row#{n}", "sequence" => n, "vars" => [var]}
+    end
+  end
+
+  defp rows(_uid), do: []
+
   defp block!(c, article, uid, sequence) do
     data = %{"type" => "text", "data" => %{"text" => "<p>#{uid}</p>"}}
+    rows = rows(uid)
 
     params = %{
       "uid" => "#{uid}-#{article.id}",
       "type" => "module",
-      "module_id" => c.fixtures.text_module.id,
+      "module_id" => if(rows == [], do: c.fixtures.text_module.id, else: c.fixtures.table_module.id),
       "source" => to_string(Article.Blocks),
-      "refs" => [%{"uid" => "#{uid}-ref-#{article.id}", "name" => "body", "data" => data}]
+      "refs" => [%{"uid" => "#{uid}-ref-#{article.id}", "name" => "body", "data" => data}],
+      "table_rows" => rows
     }
 
     block = %Block{} |> Block.recursive_block_changeset(params, c.ann) |> Repo.insert!()
@@ -536,6 +628,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   #   * `ghosts`: processes the server hasn't noticed are without a page;
   #   * `saved`: the document that is stored, with the uids its blocks have, and `ever`
   #     the texts that were at some time;
+  #   * `version`: a translation with what its source has got, as its session has it: the
+  #     one there was when that began, or at the last write;
   #   * `ops`: what is unsaved in the entry, by part;
   #   * `copies`: what each has of its `own`, what was saved (`before`) and unsaved
   #     (`seen`) in the entry when it was opened, and whether it is `over`. One in which
@@ -557,6 +651,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
       ghosts: [],
       saved: stored(c),
       saved_uids: saved_uids(c),
+      version: version(c),
       ever: MapSet.new(),
       ops: %{},
       copies: %{},
@@ -590,14 +685,44 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     as_document(c, entry)
   end
 
+  defp version(%{kind: :translation} = c) do
+    if pending = Translations.editor_state(Article, c.id).pending do
+      entry = Article |> Repo.get!(c.id) |> Repo.preload(Brando.Blueprint.preloads_for(Article))
+      version = Translations.pending_content(pending, entry)
+
+      # A block of the source's is called what it is there
+      for %{block: %{uid: uid, sync_uid: source}} <- version.entry_blocks, is_nil(name(uid)) do
+        [name | _] = String.split(source, "-")
+        Process.put(:blocks, Map.put(Process.get(:blocks), uid, name))
+      end
+
+      as_document(c, version)
+    end
+  end
+
+  defp version(_c), do: nil
+
   defp saved_uids(%{kind: :note}), do: MapSet.new()
   defp saved_uids(c), do: MapSet.new(EditSession.saved_rows(Article, c.id).blocks, & &1.block.uid)
 
   defp as_document(c, entry) do
     fields = Map.new(c.fields, &{&1, to_string(Map.get(entry, String.to_existing_atom(&1)))})
     blocks = for %{block: block} <- Map.get(entry, :entry_blocks) || [], do: {block.uid, hd(block.refs).data.data.text}
-    named_document(fields, blocks)
+
+    cells =
+      for %{block: %{table_rows: [_ | _] = rows}} <- Map.get(entry, :entry_blocks) || [],
+          %{vars: [cell]} <- Enum.sort_by(rows, & &1.sequence),
+          do: cell.value
+
+    fields |> with_cells(c, cells) |> named_document(blocks)
   end
+
+  # Those of the table in a translation's first block are as its fields: nil for a row
+  # that is gone
+  defp with_cells(fields, %{kind: :translation}, cells),
+    do: @cells |> Enum.with_index() |> Enum.into(fields, fn {name, n} -> {name, Enum.at(cells, n)} end)
+
+  defp with_cells(fields, _c, _cells), do: fields
 
   defp named_document(fields, blocks) do
     texts = for {_uid, text} <- blocks, do: text
@@ -610,8 +735,16 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     html = EditorTab.document(w.tabs[who])
     fields = html |> form_params("##{w.c.form}_form") |> Map.fetch!(w.c.singular) |> Map.take(w.c.fields)
     uids = uids || uids(w, who)
-    blocks = for uid <- uids, do: {uid, html |> form_params("#entry_block_form-#{uid}") |> get_in(text_path())}
-    named_document(fields, blocks)
+    blocks = for uid <- uids, do: {uid, form_params(html, "#entry_block_form-#{uid}")}
+
+    cells =
+      for {_uid, params} <- blocks,
+          {_n, row} <- Enum.sort(get_in(params, ["entry_block", "block", "table_rows"]) || %{}),
+          do: row["vars"]["0"]["value"]
+
+    fields
+    |> with_cells(w.c, cells)
+    |> named_document(for({uid, params} <- blocks, do: {uid, get_in(params, text_path())}))
   end
 
   # Somebody took a block out, two copies of revisions that have it were opened, and one of
@@ -645,7 +778,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     names
   end
 
-  defp document(w, :entry), do: put_parts(w.saved, Map.new(w.ops, fn {part, op} -> {part, op.value} end))
+  defp document(w, :entry), do: put_parts(w.version || w.saved, Map.new(w.ops, fn {part, op} -> {part, op.value} end))
 
   defp document(w, copy) do
     %{own: own, before: before, moved?: moved?} = w.copies[copy]
@@ -692,6 +825,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
       w ->
         w = if match?({_, :type, _, :unheard}, step), do: quiet(w, false), else: w |> quiet() |> left()
+        # Whoever comes to a copy that is over settles it in the entry once more
+        w = if Enum.any?(told(), &(&1 =~ "This working copy has been saved")), do: versioned(w), else: w
         w |> looked_at() |> tap(&accounted/1)
     end
   end
@@ -703,6 +838,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     if session = EditSession.whereis(EditSession.ref(w.c.schema, w.c.id)) do
       kill_session(session)
       w = %{w | copies: Map.new(w.copies, fn {id, copy} -> {id, %{copy | sure?: false}} end)}
+      w = versioned(w)
       unsure = for {part, op} <- w.ops, part != :order, do: {part, op.value}
       if edited?(w), do: w, else: %{w | ops: w.ops |> Map.take([:order]) |> any_order(), unsure: w.unsure ++ unsure}
     end
@@ -729,6 +865,34 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   # The time that the sessions wait for their editors is over
   defp step(w, {:server, :waits}), do: if(out_of_time(), do: left(w))
 
+  # An answer to what there is to translate, given elsewhere, is saved with what the source
+  # has got
+  defp step(%{c: %{kind: :translation}} = w, {:server, :answers}) do
+    {:ok, %{entry: entry}} = Translations.save_work(Article, w.c.id, %{texts: %{}}, w.c.ann)
+    EditSession.sync_saved(entry)
+    %{stored_now(w, stored(w.c)) | unsure: w.unsure}
+  end
+
+  # The source gets a block, loses its last, or the last row of its table, or has another
+  # text in a block that isn't translated. The translation has it with the next write.
+  defp step(%{c: %{kind: :translation}} = w, {:source, what}) do
+    blocks = EditSession.saved_rows(Article, w.c.source).blocks
+
+    if what != :takes or length(blocks) > 2 do
+      case what do
+        :adds -> block!(w.c, %{id: w.c.source}, "more#{w.n}", length(blocks))
+        :takes -> blocks |> List.last() |> Repo.delete!()
+        :changes -> blocks |> Enum.at(1) |> set_text("<p>source #{w.n}</p>")
+        :cuts -> hd(blocks).block.table_rows |> Enum.drop(1) |> Enum.each(&Repo.delete!/1)
+      end
+
+      Translations.source_saved(%Article{id: w.c.source})
+      # What the blocks are called that it has now
+      version(w.c)
+      w
+    end
+  end
+
   defp step(w, {who, :open}), do: if(is_nil(w.tabs[who]), do: open(w, who))
 
   # The address of the copy in her other tab
@@ -751,7 +915,9 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     end
   end
 
-  defp step(w, {who, action}) when who != :server, do: with(%{} = tab <- w.tabs[who], do: act(w, who, tab, action))
+  defp step(w, {who, action}) when who not in [:server, :source],
+    do: with(%{} = tab <- w.tabs[who], do: act(w, who, tab, action))
+
   defp step(w, {who, action, how}), do: with(%{} = tab <- w.tabs[who], do: act(w, who, tab, action, how))
   defp step(w, {who, action, a, b}), do: with(%{} = tab <- w.tabs[who], do: act(w, who, tab, action, {a, b}))
 
@@ -770,6 +936,12 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   end
 
   defp act(_w, _who, %{online?: false}, _action, _how), do: nil
+
+  # Somebody types, once the save has collected what there is
+  defp act(w, who, tab, :save, {other, part}) do
+    if w.tabs[other] && w.tabs[other].online? && {w.shows[who], w.shows[other]} == {:entry, :entry},
+      do: saved(w, who, tab, &(act(&1, other, &1.tabs[other], :type, {part, :heard}) || &1))
+  end
 
   defp act(w, who, tab, :offline, server) do
     ghosts = if server == :unnoticed, do: [tab.view | w.ghosts], else: w.ghosts
@@ -811,7 +983,12 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   defp act(_w, _who, _tab, _action, _how), do: nil
 
   defp act(w, who, %{online?: false} = tab, :online) do
-    typed = for {{:field, field}, value} <- w.offline[who].typed, into: %{}, do: {[w.c.singular, field], value}
+    typed =
+      for {{:field, field}, value} <- w.offline[who].typed,
+          field not in @cells,
+          into: %{},
+          do: {[w.c.singular, field], value}
+
     drafts = kept(w, owner(who))
 
     offered =
@@ -866,13 +1043,16 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     end
   end
 
-  defp act(w, who, tab, :save) do
+  defp act(w, who, tab, :save), do: saved(w, who, tab, & &1)
+
+  # `meanwhile` is what happens before the page answers with what it has
+  defp saved(w, who, tab, meanwhile) do
     if edits?(tab, "#{w.c.form}_form") do
       settle(tab.view)
       shown = shown(w, who)
-      save(w.c, tab)
-      w = heard(w)
+      w = w |> save(tab, meanwhile) |> heard()
       stored = stored(w.c)
+      shown = update_in(shown.fields, &Map.merge(&1, typed_meanwhile(w)))
       w = if stored == shown, do: quiet(w), else: w
 
       cond do
@@ -883,7 +1063,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
           # The page stays, and its editor where they are
           %{written(w, w.shows[who], stored) | focus: w.focus}
 
-        stored == w.saved and refusable?(w, who, shown) ->
+        stored == w.saved and refusable?(w, who) ->
           w
 
         true ->
@@ -892,17 +1072,19 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     end
   end
 
+  # The fields are read as the page answers, so what came in one is in the save
+  defp typed_meanwhile(w),
+    do: for({{:field, name}, op} <- w.ops, op.id == w.n, name not in @cells, into: %{}, do: {name, op.value})
+
   # A session that ended before it had stored a push doesn't say of that. The next one says
   # it of the pushes it gets.
   defp holds?(w, who),
     do: w.tabs[who].waiting? and not Enum.any?(Process.get(:steps), &match?({:crash, _who}, &1))
 
-  defp refusable?(%{c: %{kind: :translation}} = w, who, shown) do
-    shown.order not in [w.saved.order, ~w(one two new)] or Enum.any?(uids(w, who), &(&1 =~ "-kept")) or
-      (w.shows[who] == :entry and Enum.any?(told(), &(&1 =~ "Another editor saved this translation")))
+  defp refusable?(w, who) do
+    w.c.kind == :translation and w.shows[who] == :entry and
+      Enum.any?(told(), &(&1 =~ "Another editor saved this translation"))
   end
-
-  defp refusable?(_w, _who, _shown), do: false
 
   defp change_blocks(w, :insert, n, order, _name) do
     known = uids(w, :bob)
@@ -972,6 +1154,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
   defp stored_now(w, document) do
     ever = document.fields |> Map.values() |> Enum.concat(document.all) |> Enum.into(w.ever)
+    uids = saved_uids(w.c)
+    gone = if w.c.kind == :translation, do: for(uid <- w.saved_uids, uid not in uids, do: {:text, name(uid)}), else: []
 
     copies =
       Map.new(w.copies, fn {of, copy} ->
@@ -980,13 +1164,39 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
           | typed?: copy.typed? or back?(w, copy, document),
             # Though it is what it was by now
             moved?: copy.moved? or copy.before.order != document.order,
-            perhaps: copy.perhaps ++ perhaps(w, of, document)
+            perhaps: copy.perhaps ++ perhaps(w, of, document, gone)
         }
 
         {of, %{copy | same: copy.same ++ same(copy.own, document)}}
       end)
 
-    know_revisions(%{w | saved: document, saved_uids: saved_uids(w.c), ever: ever, unsure: [], copies: copies})
+    w = %{w | saved: document, saved_uids: uids, ever: ever, unsure: [], copies: copies, ops: Map.drop(w.ops, gone)}
+    w |> versioned() |> know_revisions()
+  end
+
+  # A translation has what its source has got by now. What somebody has in a block that is
+  # neither stored nor the source's is in their draft. So it is when the source's block was
+  # stored and isn't any more: it is there again as another.
+  defp versioned(%{c: %{kind: :translation}} = w) do
+    w = %{w | version: version(w.c)}
+    now = w.version || w.saved
+    translations_stay(w, now)
+    %{w | ops: Map.reject(w.ops, fn {part, _op} -> part != :order and is_nil(value(now, part)) end)}
+  end
+
+  defp versioned(w), do: w
+
+  # What somebody has typed and saved. Another text there is the source's own, put in as
+  # if nobody had translated it.
+  defp translations_stay(w, now) do
+    source =
+      for %{block: %{uid: uid}} <- EditSession.saved_rows(Article, w.c.source).blocks, do: hd(String.split(uid, "-"))
+
+    for {name, text} <- w.saved.texts,
+        name in source,
+        is_map_key(w.texts, text),
+        now.texts[name] != text,
+        do: problem("#{text} is no translation any more: #{inspect(now.texts)}")
   end
 
   # A block it had something in, and that was taken out now, is back in it as its editor's work
@@ -995,7 +1205,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   end
 
   # What a copy can have or not, now that `document` is stored
-  defp perhaps(w, of, document) do
+  defp perhaps(w, of, document, others) do
     %{own: own, closed?: closed?} = w.copies[of]
     gone = gone(w, document)
     lost = for {:text, name} = part <- gone, left_alone?(w, of), is_map_key(own, part), do: {{:gone, name}, true}
@@ -1011,7 +1221,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     back =
       for {{:gone, name}, _} <- own,
           text = document.texts[name],
-          not is_map_key(w.saved.texts, name),
+          not is_map_key(w.saved.texts, name) or {:text, name} in others,
           do: {{:text, name}, text}
 
     lost ++ kept ++ back ++ if(own[:order] == document.order, do: [{:order, nil}], else: [])
@@ -1028,12 +1238,20 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     do: for({{kind, _} = part, value} <- own, kind != :gone, value(document, part) == value, do: part)
 
   # From the entry it leaves what is unsaved there. What was typed in a copy is discarded.
-  defp activated(w, :entry, revision), do: %{stored_now(w, revision) | ops: any_order(w.ops), unsure: w.unsure}
+  defp activated(%{unsure: unsure} = w, :entry, revision) do
+    w = stored_now(w, revision)
+    %{w | ops: any_order(w.ops), unsure: unsure}
+  end
+
   defp activated(w, copy, revision), do: w |> let_go(fn _value, typed -> typed.of == copy end) |> written(copy, revision)
 
   # `document` is stored by a page that shows the entry, or a copy. That is over then,
   # wherever it is open.
-  defp written(w, :entry, document), do: %{stored_now(w, document) | ops: %{}}
+  defp written(w, :entry, document) do
+    w = stored_now(w, document)
+    # What came while the save ran is as unsaved as before it
+    %{w | ops: Map.filter(w.ops, fn {part, op} -> op.id == w.n and value(document, part) != op.value end)}
+  end
 
   defp written(w, copy, document) do
     %{unsure: still} = w
@@ -1047,7 +1265,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     shows = Map.new(shown, fn {who, shows} -> {who, if(shows == copy, do: :entry, else: shows)} end)
     ops = Map.new(ops)
     ops = if List.keymember?(unsure, :order, 0), do: Map.put(ops, :order, op(w, nil)), else: ops
-    w = %{stored_now(w, document) | ops: any_order(ops), shows: shows}
+    w = stored_now(%{w | ops: any_order(ops), shows: shows}, document)
     w = %{w | focus: Map.reject(w.focus, fn {who, _in} -> shown[who] == copy end)}
     over = fn {who, left} -> {who, if(shown[who] == copy, do: Map.put(left, :over?, true), else: left)} end
     w = %{w | offline: Map.new(w.offline, over)}
@@ -1162,13 +1380,12 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     expected = put_parts(expected, there)
     # A block of its own beside the saved one goes by the same name
     twice? = of != :entry and shown.twice != []
-    if twice? or {{:text, "new"}, "<p>new</p>"} in there, do: %{expected | order: nil}, else: expected
+    if twice?, do: %{expected | order: nil}, else: expected
   end
 
   # What the entry has or hasn't, and a copy never has. A copy can have what is saved where
   # that was once what the copy has.
-  defp maybe(%{c: %{kind: :translation}} = w, :entry),
-    do: [{{:field, "year"}, "2024"}, {{:text, "new"}, "<p>new</p>"} | w.unsure]
+  defp maybe(%{c: %{kind: :translation}} = w, :entry), do: [{{:field, "year"}, w.saved.fields["year"]} | w.unsure]
 
   defp maybe(w, :entry), do: w.unsure
 
@@ -1198,7 +1415,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     crashed? = Enum.any?(Process.get(:steps), &match?({:crash, :entry}, &1))
 
     cond do
-      taken_out?(w, part) -> :perhaps
+      # A copy that is its revision again can be without the block it was typed in
+      is_nil(now) or taken_out?(w, part) -> :perhaps
       of != :entry or now == value(was, part) -> :now
       w.texts[now][:by] in [nil, owner(who)] or crashed? -> :perhaps
       true -> false
@@ -1352,7 +1570,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
     for {session, %{grace_ms: 0}} <- empty(), do: await_end(session)
 
-    w = if EditSession.whereis(EditSession.ref(w.c.schema, w.c.id)), do: w, else: %{w | ops: %{}, unsure: []}
+    w = if EditSession.whereis(EditSession.ref(w.c.schema, w.c.id)), do: w, else: versioned(%{w | ops: %{}, unsure: []})
     %{w | copies: Map.new(w.copies, fn {of, copy} -> {of, reopened(w, copy)} end)}
   end
 
@@ -1441,6 +1659,17 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   end
 
   # What a part is called, the form its input is in and where
+  defp input(w, who, cell) when cell in @cells do
+    path = ["table_rows", to_string(Enum.find_index(@cells, &(&1 == cell))), "vars", "0", "value"]
+    html = EditorTab.document(w.tabs[who])
+
+    Enum.find_value(own_uids(w, who), fn uid ->
+      form = "entry_block_form-#{uid}"
+      path = ["entry_block", "block" | path]
+      if html |> form_params("##{form}") |> get_in(path), do: {{:field, cell}, form, path}
+    end)
+  end
+
   defp input(w, _who, field) when is_binary(field), do: {{:field, field}, "#{w.c.form}_form", [w.c.singular, field]}
 
   defp input(w, who, n) do
@@ -1489,16 +1718,21 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   defp drawer(tab, event, params), do: EditorTab.push(tab, event, params, "##{tab.form}-revisions-drawer-tab-activity")
 
   # The form without blocks writes at once, and the other when it has collected them
-  defp save(c, %{view: %{proxy: {ref, _, _}} = view}) do
+  defp save(%{c: c} = w, %{view: %{proxy: {ref, _, _}} = view}, meanwhile) do
     push_save(view, c.form, %{"stay" => true})
 
-    receive do
-      {^ref, {:push_event, "b:submit", %{token: token}}} -> push_save(view, c.form, %{"token" => token})
-    after
-      if(c.kind == :note, do: 0, else: 5_000) -> :ok
-    end
+    w =
+      receive do
+        {^ref, {:push_event, "b:submit", %{token: token}}} ->
+          w = meanwhile.(w)
+          push_save(view, c.form, %{"token" => token})
+          w
+      after
+        if(c.kind == :note, do: 0, else: 5_000) -> w
+      end
 
     settle(view)
+    w
   end
 
   defp in_blocks(w, message) do

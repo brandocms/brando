@@ -13,15 +13,20 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     * gone again: a callback, or another write, has replaced it since.
 
   Everything else is still somebody's unsaved work. `after_save/3` gives the
-  ops that make it again on the rows there are now, each with the operations
-  it is of (`Authors`). `Brando.EditSession.rebase/5` applies the ones that are
-  still pending by then, under what was typed while the save ran.
+  ops that make it again on what there is now, each with the operations it is of
+  (`Authors`). `Brando.EditSession.rebase/5` applies the ones that are still
+  pending by then, under what was typed while the save ran.
 
-  `after_copy/4` is the same for what a revision's working copy left behind in
-  the entry's session: the copy replaced the operations there were when it was
-  opened, and its save settles those alone.
+  `unsaved/4` is the same for any other write, which settles nothing by itself. A
+  revision's working copy replaced the operations there were when it was opened, and
+  its save settles those.
 
-  The callers read the rows. A saved block that has to be made whole again is
+  What there is now is the `Ground`: the rows that are stored, with what a
+  translation's pending version changes in them. That is made from the version each
+  time, so an operation by nobody is never left. What somebody has done in a block
+  that the version brought stays, as long as the version has the block.
+
+  The callers read the ground. A saved block that has to be made whole again is
   cast, which reads its module.
   """
 
@@ -29,6 +34,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   alias Brando.Content.BlockIdentity
   alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.BlockField.Authors
+  alias BrandoAdmin.Components.Form.BlockField.Ground
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias Ecto.Changeset
 
@@ -37,7 +43,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   # In the process: whether a copy that is being made has all of the work
   @complete {__MODULE__, :complete}
 
-  @type left :: [{Ops.op(), Ops.authors()}]
+  @type left :: [{Ops.op() | {:rows_out, Ops.uid(), [[Authors.step()]]}, Ops.authors()}]
   @type save :: %{
           required(:before) => [struct()] | term(),
           required(:changesets) => [Changeset.t()],
@@ -47,7 +53,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
   @doc """
   What `save` left of the changes in `collected`, the state it wrote, given
-  the entry blocks as they are stored now (`rows`).
+  what there is now (`ground`).
 
     * `:before` — the entry blocks the save was made on;
     * `:changesets` — the ones that went to the context;
@@ -58,10 +64,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     * `:unguarded` — the changesets as they are for an account no guard holds
       back, when the one that saved is not one.
   """
-  @spec after_save(Ops.t(), save(), [struct()]) :: left()
-  def after_save(%Ops{authors: authors}, _save, _rows) when authors == %{}, do: []
+  @spec after_save(Ops.t(), save(), Ground.t()) :: left()
+  def after_save(%Ops{authors: authors}, _save, _ground) when authors == %{}, do: []
 
-  def after_save(%Ops{} = collected, save, rows) do
+  def after_save(%Ops{} = collected, save, %Ground{rows: rows, base: now} = ground) do
     saved = if loaded?(save.before), do: save.before, else: []
     written = Enum.reject(save.changesets, &(&1.action in [:replace, :delete]))
     returned = if whole?(save.returned), do: in_sequence(save.returned)
@@ -77,10 +83,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     }
 
     before = Ops.from_entry_blocks(saved)
-    now = Ops.from_entry_blocks(rows)
     places = {before, collected, if(returned, do: Ops.from_entry_blocks(returned), else: collected), now}
 
-    left(collected, {before, saved}, rows, trees, fn
+    left(collected, {before, saved}, ground, trees, fn
       uid, :inserted, _operations -> Ops.known?(now, uid)
       uid, :removed, _operations -> not Ops.known?(now, uid)
       uid, :place, _operations -> place_stored?(places, uid)
@@ -89,59 +94,21 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   end
 
   @doc """
-  What the save of a working copy leaves of `state`, the entry's session built
-  on `base`: everything but the `replaced` operations, by id. `rows` are the
-  entry blocks the copy wrote.
+  What is left of `state`, built on `base`, when the entry has been written by somebody
+  else, or gets another pending version: everything that has an author, but for the
+  operations that are `settled`, by id.
   """
-  @spec after_copy(Ops.t(), Enumerable.t(), Ops.t(), [struct()]) :: left()
-  def after_copy(%Ops{authors: authors}, _replaced, _base, _rows) when authors == %{}, do: []
+  @spec unsaved(Ops.t(), Enumerable.t(), Ops.t(), Ground.t()) :: left()
+  def unsaved(%Ops{authors: authors}, _settled, _base, _ground) when authors == %{}, do: []
 
-  def after_copy(%Ops{} = state, replaced, %Ops{} = base, rows) do
-    replaced = MapSet.new(replaced)
-    trees = %{stored: blocks(rows, MapSet.new(Map.keys(state.authors)))}
-
-    left(state, {base, []}, rows, trees, fn _uid, _part, [operation | _] -> operation.id in replaced end)
+  def unsaved(%Ops{} = state, settled, %Ops{} = base, %Ground{} = ground) do
+    settled = MapSet.new(settled)
+    left(state, {base, []}, ground, %{}, fn _uid, _part, [operation | _] -> operation.id in settled end)
   end
 
-  @doc """
-  What nobody has changed in `state`, built on the entry blocks `loaded`, for a
-  session that went on without it: a pending version did. `rows` are the entry
-  blocks as they are stored now.
-
-  The editors' work is left out: they bring their own (`LateWork`). So is what
-  somebody has saved over since. A new block, or an added row, that has something of
-  a version's is there whole: the session would take a hollow one for the block.
-  """
-  @spec of_version(Ops.t(), [struct()], [struct()]) :: Ops.t()
-  def of_version(%Ops{} = state, loaded, rows) do
-    uids = MapSet.new(Map.keys(state.authors))
-    before = Ops.from_entry_blocks(loaded)
-    {then, now} = {blocks(loaded, uids), blocks(rows, uids)}
-    marks = &(state |> Ops.marks(&1) |> Authors.from_block())
-    settled? = &(not nobodys?(marks.(&1), &2, &3) or saved_since?(then[&1], now[&1], &2))
-    state(loaded, left(state, {before, loaded}, loaded, %{stored: then}, settled?))
-  end
-
-  defp nobodys?(marks, part, operations) do
-    nobody? = fn operations -> Enum.any?(operations, &is_nil(&1.author_id)) end
-    in_part? = &(part == :inserted or Authors.under?(&1, part))
-
-    nobody?.(operations) or
-      ((part == :inserted or added_row?(part)) and
-         Enum.any?(marks, fn {below, by} -> nobody?.(by) and in_part?.(below) end))
-  end
-
-  # A block that is gone has not been: its work comes back
-  defp saved_since?(_then, nil, _part), do: false
-  defp saved_since?(_then, _now, part) when is_atom(part), do: false
-
-  defp saved_since?(then, now, part) do
-    if added_row?(part),
-      do: Ops.fetch_part(now, part) != :error,
-      else: Ops.fetch_part(then || %{}, part) != Ops.fetch_part(now, part)
-  end
-
-  defp added_row?(part), do: is_list(part) and is_tuple(List.last(part))
+  # No editor's: a pending version's
+  defp nobodys?(operations), do: Enum.all?(operations, &is_nil(&1.author_id))
+  defp or_nobodys(settled?), do: &(nobodys?(&3) or settled?.(&1, &2, &3))
 
   defp loaded?(entry_blocks), do: is_list(entry_blocks) and Enum.all?(entry_blocks, &Ecto.assoc_loaded?(&1.block))
 
@@ -166,8 +133,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   # Each op is made on what the ones before it leave: new blocks and moved ones
   # come first, so that one moved out of a removed block does not go with it.
   # `saved` are the rows `before` was made of, where they are at hand.
-  defp left(state, {before, saved}, rows, trees, settled?) do
-    stored = Ops.from_entry_blocks(rows)
+  defp left(state, {before, saved}, %Ground{ops: stored, rows: rows} = ground, trees, settled?) do
+    settled? = or_nobodys(settled?)
+    trees = Map.put(trees, :there, blocks(Ground.blocks(ground), MapSet.new(Map.keys(state.authors))))
 
     pending? = fn uid, part ->
       operations = Ops.marks(state, uid)[part]
@@ -203,27 +171,64 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
   defp marked(state, uid, part), do: %{uid => Map.take(Ops.marks(state, uid), [part])}
 
-  @doc "`rows`, saved entry blocks, with what is left unsaved made again on them."
-  @spec state([struct()], left()) :: Ops.t()
-  def state(rows, left) do
-    Enum.reduce(left, Ops.from_entry_blocks(rows), fn {op, authors}, state ->
-      case apply_op(state, op) do
-        {:ok, state} -> Ops.put_authors(state, authors)
-        {:error, _} -> state
-      end
-    end)
+  @doc """
+  Makes `work` that was done in `was` again in `state`, all of it by one operation when
+  `by` says which.
+
+  What has no place there is no less its authors'. A row that is gone is kept with what
+  they had in it, as one that a colleague has taken out (`Ops.rows_out/1`). Blocks that
+  are gone are given back, for whoever calls to tell of them as of blocks that a colleague
+  has deleted.
+  """
+  @spec make_again(Ops.t(), left(), Ops.t(), Authors.by()) :: {Ops.t(), [Ops.uid()]}
+  def make_again(state, work, was, by \\ nil), do: Enum.reduce(work, {state, []}, &make(&1, &2, was, by))
+
+  defp make({{:rows_out, uid, rows}, authors}, {state, gone}, was, _by),
+    do: {Ops.put_rows_out(state, was, uid, rows, authors[uid]), gone}
+
+  defp make({op, authors}, {state, gone}, was, by) do
+    case apply_op(state, op, by) do
+      {:ok, state} when by == nil -> {Ops.put_authors(state, authors), gone}
+      {:ok, state} -> {Ops.keep_gone_rows(state, was, authors), lost(op, authors, state) ++ gone}
+      {:error, reason} -> {state, if(as_meant?(op, reason), do: [], else: Map.keys(authors)) ++ gone}
+    end
   end
+
+  # A recovery copy goes in without what it has no block for
+  defp lost({:carry, _copy, _base}, authors, state), do: authors |> Map.keys() |> Enum.reject(&Ops.known?(state, &1))
+  defp lost(_op, _authors, _state), do: []
+
+  # A block they deleted is gone, and one they added is there. Without the place it was
+  # given, a block stays where it is.
+  defp as_meant?({:delete, _uid}, {:unknown_uid, _gone}), do: true
+  defp as_meant?(_op, {reason, _what}) when reason in [:duplicate_uid, :bad_position, :cyclic_move], do: true
+  defp as_meant?(_op, reason), do: reason == :conflict
+
+  @doc """
+  `state`, built on `base`, made again on `ground`: what editors have unsaved in it. With
+  the blocks that are gone (`make_again/4`).
+  """
+  @spec again(Ops.t(), Ops.t(), Ground.t()) :: {Ops.t(), [Ops.uid()]}
+  def again(%Ops{authors: authors}, _base, %Ground{ops: ops}) when authors == %{}, do: {ops, []}
+
+  def again(%Ops{} = state, %Ops{} = base, %Ground{} = ground),
+    do: ground.ops |> written(state, base) |> make_again(unsaved(state, [], base, ground), state)
+
+  @doc "`ops`, of rows that were just written, with what `state`, built on `base`, knows and they do not say."
+  @spec written(Ops.t(), Ops.t(), Ops.t()) :: Ops.t()
+  def written(%Ops{} = ops, %Ops{} = state, %Ops{} = base),
+    do: ops |> Ops.adopt_keys(state) |> Ops.keep_removed_rows(state, base) |> Ops.rows_written(state)
 
   # `state` with `op`, or as it is when `op` has no place in it
   defp put(op, state) do
-    case apply_op(state, op) do
+    case apply_op(state, op, nil) do
       {:ok, state} -> state
       {:error, _} -> state
     end
   end
 
-  defp apply_op(state, op),
-    do: attempt("an op, #{elem(op, 0)},", {:error, :invalid_op}, fn -> Ops.apply_op(state, op) end)
+  defp apply_op(state, op, by),
+    do: attempt("an op, #{elem(op, 0)},", {:error, :invalid_op}, fn -> Ops.apply_op(state, op, by) end)
 
   @doc """
   What `fun` gives, or `otherwise` when it raises. Work that can't be copied must
@@ -246,9 +251,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   """
   @spec complete((-> value)) :: {value, boolean()} when value: term()
   def complete(fun) do
-    Process.put(@complete, true)
+    around = Process.put(@complete, true)
     value = fun.()
-    {value, Process.delete(@complete)}
+    complete? = Process.delete(@complete)
+    if around != nil, do: Process.put(@complete, around and complete?)
+    {value, complete?}
   end
 
   @doc """
@@ -443,23 +450,35 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     marks |> Map.filter(fn {part, _operations} -> pending?.(part) end) |> Map.merge(dropped(state, uid, marks, trees))
   end
 
-  # A block that is gone has no field to put anything in. Naming it without a
-  # change is refused, and its work is brought back as any is that another
-  # write removed the block of.
+  # A block or a row that is gone has no field to put anything in. They are named, and the
+  # work in them is brought back as any is that another write removed the block or the
+  # row of (`make_again/4`).
   defp field_ops(_state, _before, _uid, _trees, left) when left == %{}, do: []
 
   defp field_ops(state, before, uid, trees, left) do
     root? = uid in state.order
     diff = Map.get(state.diffs, uid, %{})
 
-    if stored = trees.stored[uid] do
+    if stored = trees.there[uid] do
       diff = if root?, do: diff["block"] || %{}, else: diff
       marks = state |> Ops.marks(uid) |> Authors.from_block()
       diff = without_settled_rows(diff, marks, left, stored)
-      left |> changes(diff, known_rows(before, trees, uid), stored) |> set_fields(uid, root?)
+      changes = left |> changes(diff, known_rows(before, trees, uid), stored) |> set_fields(uid, root?)
+      gone = for {part, _by} <- left, row = gone_row(part, stored), not is_map_key(left, row), uniq: true, do: row
+      if gone == [], do: changes, else: changes ++ [named({:rows_out, uid, gone}, uid, left, root?)]
     else
-      [{{:set_fields, uid, [], nil}, %{uid => if(root?, do: Authors.from_entry_block(left), else: left)}}]
+      [named({:set_fields, uid, [], nil}, uid, left, root?)]
     end
+  end
+
+  defp named(op, uid, left, root?), do: {op, %{uid => if(root?, do: Authors.from_entry_block(left), else: left)}}
+
+  # The first row on the way to a part that `stored` hasn't
+  defp gone_row(part, stored) do
+    Enum.find_value(1..length(part), fn n ->
+      row = Enum.take(part, n)
+      if is_tuple(List.last(row)) and Ops.fetch_part(stored, row) == :error, do: row
+    end)
   end
 
   defp set_fields(changes, uid, root?) do
@@ -479,7 +498,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
       case {trees[:before], before.row_order[uid], list} do
         {%{^uid => block}, _, _} -> rows_at(block, list)
         {_, %{} = known, [key]} when is_map_key(known, key) -> known[key]
-        _ -> rows_at(trees.stored[uid], list)
+        _ -> rows_at(trees.there[uid], list)
       end
     end
   end
@@ -489,10 +508,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     new? = state.statuses[uid] == :inserted
 
     for address <- if(new?, do: leaves(asked[uid] || %{}), else: added_leaves(marks, asked[uid] || %{})),
+        operations = Authors.operations(marks, address),
+        not nobodys?(operations),
         not covered?(marks, address),
         not stored?(trees, uid, address),
         into: %{},
-        do: {address, Authors.operations(marks, address)}
+        do: {address, operations}
   end
 
   defp dropped(_state, _uid, _marks, _trees), do: %{}

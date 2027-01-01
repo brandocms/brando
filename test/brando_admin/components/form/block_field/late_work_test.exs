@@ -15,7 +15,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
   alias BrandoAdmin.Components.Form.BlockField.LateWork
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.Recovery
-  alias BrandoAdmin.Components.Form.BlockField.Settlement
 
   @seen [{1, 9}]
 
@@ -520,8 +519,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
       held = rows |> state(version) |> state([{described("a", "Ann"), by(:ann, 1)}])
       {after_it, %{}} = late(held, state(rows, version), rows, began: [])
       assert shown(after_it, "a")["description"] == "Ann"
-      assert shown(Settlement.of_version(state(rows, version), rows, rows), "a")["description"] == "Loaded"
-      assert Settlement.of_version(held, rows, rows).authors == %{}
     end
   end
 end

@@ -27,6 +27,7 @@ defmodule Brando.Translations do
   require Logger
 
   alias Brando.Blueprint.Unique
+  alias Brando.Content.Block
   alias Brando.Content.Blocks
   alias Brando.Content.Identifier
   alias Brando.Content.Transfer.EntryCodec
@@ -1298,7 +1299,7 @@ defmodule Brando.Translations do
     case Repo.get(PendingVersion, id) do
       %PendingVersion{member_id: ^member_id} = version ->
         case read_payload(version, schema, member) do
-          :ok -> Repo.preload(version, :work_items)
+          {:ok, _payload} -> Repo.preload(version, :work_items)
           {:error, {:newer_format, _}} = error -> error
           _damaged -> computed_again(schema, member, version)
         end
@@ -1523,6 +1524,7 @@ defmodule Brando.Translations do
             fragments: fragment_map(source, schema, member.language)
           )
 
+        result = %{result | payload: keep_new_uids(result.payload, previous, member)}
         record_pending(member, result, previous, generation, schema)
 
         member
@@ -1537,6 +1539,14 @@ defmodule Brando.Translations do
 
       _ ->
         {member.id, :target_not_found}
+    end
+  end
+
+  # A damaged version gives none
+  defp keep_new_uids(%schema{} = payload, previous, member) do
+    case previous && read_payload(previous, schema, member) do
+      {:ok, before} -> Sync.keep_new_uids(payload, before, &exists?(from(b in Block, where: b.uid == ^&1)))
+      _ -> payload
     end
   end
 
@@ -2492,7 +2502,10 @@ defmodule Brando.Translations do
     version = current_pending(member.id)
 
     case version && read_payload(version, schema, member) do
-      ok when ok in [nil, :ok] ->
+      nil ->
+        nil
+
+      {:ok, _payload} ->
         version
 
       {:error, {:newer_format, _}} = error ->
@@ -2508,7 +2521,7 @@ defmodule Brando.Translations do
 
   defp read_payload(version, schema, member) do
     with {:ok, payload} <- EntryDocument.decode(version.payload, schema, member.entry_id),
-         do: if(complete?(payload), do: :ok, else: {:error, :invalid_snapshot})
+         do: if(complete?(payload), do: {:ok, payload}, else: {:error, :invalid_snapshot})
   end
 
   # Whether a payload says something (`EntryDocument.held?/2`) of every relation a
@@ -2545,27 +2558,6 @@ defmodule Brando.Translations do
         else: []
 
     Enum.all?(relations, &said?.(record, &1))
-  end
-
-  @doc """
-  Whether pending version `version_id` of the translation `entry_id` was
-  computed from the translation as it is saved now. False once the
-  translation was saved since (from the listing, by a proposal): the
-  version's copy of the translation's own values is then older than what is
-  saved.
-  """
-  def pending_base_current?(schema, entry_id, version_id) do
-    with %Member{} = member <- get_member(schema, entry_id),
-         base when is_binary(base) <-
-           Repo.one(
-             from v in PendingVersion,
-               where: v.id == ^version_id and v.member_id == ^member.id,
-               select: v.base_fingerprint
-           ) do
-      not stale_base?(schema, member, base)
-    else
-      _ -> false
-    end
   end
 
   defp stale_base?(schema, member, base) do

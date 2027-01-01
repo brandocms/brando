@@ -68,7 +68,6 @@ defmodule Brando.StoredVersionsTest do
     assert takes == c.digests["pending_takes"]
 
     # It is what the translation needs: nothing is computed again
-    assert Translations.pending_base_current?(Article, Stored.translation_id(), version.id)
     assert %{pending: %{id: id}} = Translations.editor_state(Article, Stored.translation_id())
     assert id == version.id
     assert Repo.all(from(v in PendingVersion, where: v.member_id == ^Stored.member_id(), select: v.id)) == [id]

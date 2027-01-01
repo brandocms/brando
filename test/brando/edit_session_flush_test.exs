@@ -200,6 +200,31 @@ defmodule Brando.EditSession.FlushTest do
     assert closed.next_id == open.id
   end
 
+  # Whoever has clicked in the block goes on in what it has now. In the text from before,
+  # one keystroke of theirs would put that back.
+  for {entry, over?} <- [{"an entry", false}, {"a translation", true}],
+      {write, copy?} <- [{"a write", false}, {"a copy", true}] do
+    @tag over?: over?, copy?: copy?
+    test "#{write} over #{entry} replaces the text that is shared in a block", ctx do
+      %{page: page, ref: ref, alice: alice} = ctx
+      {ann, session} = editor(page, alice)
+      block = Repo.insert!(%Block{uid: "b", type: :module, description: "Before"})
+      Repo.insert!(struct!(Page.Blocks, entry_id: page.id, block_id: block.id, sequence: 0))
+      base = Ops.from_entry_blocks(EditSession.saved_rows(Page, page.id).blocks)
+      over = if ctx.over?, do: {nil, base}
+      run(ann, fn -> EditSession.join(ref, :blocks, {base, base}, user_id: alice.id, form: :default, over: over) end)
+      key = {:block, :blocks, "b", ["description"]}
+      bind = fn value -> run(ann, fn -> EditSession.text(session, {:bind, key, :plain, value}) end) end
+      assert {:ok, %{value: "Before", name: name}} = bind.("Before")
+
+      Repo.update!(Ecto.Changeset.change(block, description: "After"))
+      copy = if ctx.copy?, do: {EditSession.copy_ref(page, alice.id, Ecto.UUID.generate()), &Function.identity/1}
+      run(ann, fn -> EditSession.sync_saved(page, copy) end)
+      assert {:ok, %{value: "After", name: other}} = bind.("After")
+      refute other == name
+    end
+  end
+
   test "typing goes on into another draft when somebody closed or took the one it went to", ctx do
     %{page: page, alice: alice} = ctx
 

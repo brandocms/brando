@@ -18,6 +18,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
   alias Brando.Villain.Blocks.GalleryObjectOverride
   alias Brando.Villain.Blocks.TextBlock
   alias BrandoAdmin.Components.Form.BlockField.Authors
+  alias BrandoAdmin.Components.Form.BlockField.Ground
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.Settlement
   alias Ecto.Changeset
@@ -53,8 +54,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
   defp after_save(ops, before, asked, returned, stored) do
     collected = before |> Ops.from_entry_blocks() |> apply_all(ops)
     save = %{before: before, changesets: Enum.map(asked, &%Changeset{data: &1, action: :update}), returned: returned}
-    left = Settlement.after_save(collected, save, stored)
-    {left, Settlement.state(stored, left)}
+    ground = Ground.stored(stored)
+    left = Settlement.after_save(collected, save, ground)
+    {left, ground.ops |> Settlement.make_again(left, collected) |> elem(0)}
   end
 
   defp who(state, uid), do: state |> Ops.marks(uid) |> Authors.accounts() |> Enum.sort()
@@ -391,7 +393,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
           data
         end)
 
-      left = data |> Data.state(:blocks) |> Settlement.after_copy(replaced, base, rows)
+      left = data |> Data.state(:blocks) |> Settlement.unsaved(replaced, base, Ground.stored(rows))
       data = Data.mark_save(data, :blocks, :saver, 0)
       {:ok, data, conflicts} = Data.rebase(data, :blocks, Ops.from_entry_blocks(rows), {:client, :saver}, 0, left)
       {Data.state(data, :blocks), Enum.sort(conflicts)}
@@ -707,11 +709,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
     end
   end
 
-  describe "after_copy/4" do
+  describe "after the save of a working copy" do
     defp after_copy(ops, replaced, base, rows) do
-      base = Ops.from_entry_blocks(base)
-      left = base |> apply_all(ops) |> Settlement.after_copy(replaced, base, rows)
-      Settlement.state(rows, left)
+      [base, ground] = [Ops.from_entry_blocks(base), Ground.stored(rows)]
+      state = apply_all(base, ops)
+      ground.ops |> Settlement.make_again(Settlement.unsaved(state, replaced, base, ground), state) |> elem(0)
     end
 
     defp anchor(uid, value), do: {:set_field, uid, ["block", "anchor"], value, nil}
@@ -744,40 +746,221 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
     end
   end
 
-  describe "of_version/3" do
-    defp of_version(ops, loaded, rows \\ nil),
-      do: loaded |> Ops.from_entry_blocks() |> apply_all(ops) |> Settlement.of_version(loaded, rows || loaded)
-
-    defp described(uid, value), do: {:set_field, uid, ["block", "description"], value, nil}
-
-    test "is what nobody has changed, and that nobody has saved over since" do
-      loaded = [entry_block("a", 1), entry_block("b", 2), entry_block("c", 3)]
-
-      ops = [
-        {described("a", "Loaded"), by(nil)},
-        {described("a", "Ann"), by(:ann)},
-        {described("b", "Loaded"), by(nil)},
-        {described("c", "Loaded"), by(nil)}
-      ]
-
-      saved = [entry_block("a", 1), entry_block("b", 2), entry_block("c", 3, description: "Saved")]
-
-      for {rows, expected} <- [{nil, ["b", "c"]}, {saved, ["b"]}] do
-        state = of_version(ops, loaded, rows)
-        assert for({uid, %{"block" => %{"description" => "Loaded"}}} <- state.diffs, do: uid) == expected
-        assert Map.keys(state.authors) == expected
-      end
+  # What nobody has done is a pending version's. It is made from the version that is
+  # current, and whatever an earlier one had is gone.
+  describe "on a pending version" do
+    # The stored `rows` with what the version has: `shown`, by these `ops`
+    defp ground(rows, shown, ops) do
+      stored = Ground.stored(rows)
+      %{stored | version: 7, ops: apply_all(stored.ops, for(op <- ops, do: {op, by(nil)})), changesets: shown}
     end
 
-    test "has a row a version added that somebody has worked in, whole, until it is stored" do
+    defp again(ops, loaded, ground) do
+      base = Ops.from_entry_blocks(loaded)
+      base |> apply_all(ops) |> Settlement.again(base, ground) |> elem(0)
+    end
+
+    defp described(uid, value), do: {:set_field, uid, ["block", "description"], value, nil}
+    defp shown_description(state, uid), do: get_in(state.diffs, [uid, "block", "description"])
+
+    test "what somebody has changed is over the version's, and of the earlier version there is nothing" do
+      rows = [entry_block("a", 1), entry_block("b", 2), entry_block("c", 3)]
+
       ops = [
-        {list([@ann], [@ann, @new]), by(nil)},
+        {described("a", "First"), by(nil)},
+        {described("a", "Ann"), by(:ann)},
+        {described("b", "First"), by(nil)},
+        {described("c", "Bob"), by(:bob)}
+      ]
+
+      shown = [
+        entry_block("a", 1, description: "Second"),
+        entry_block("b", 2),
+        entry_block("c", 3, description: "Second")
+      ]
+
+      now = ground(rows, shown, [described("a", "Second"), described("c", "Second")])
+      state = again(ops, rows, now)
+
+      assert {shown_description(state, "a"), shown_description(state, "b"), shown_description(state, "c")} ==
+               {"Ann", nil, "Bob"}
+
+      assert {who(state, "a"), who(state, "b"), who(state, "c")} == {[:ann], [], [:bob]}
+      assert again([], rows, now) == now.ops
+    end
+
+    test "a block the version adds has what somebody has typed in it, as long as the version has it, or it is stored" do
+      rows = [entry_block("a", 1)]
+      added = {:insert, "new", :end, %{"block" => %{"uid" => "new", "description" => "Source"}}}
+      ops = [{added, by(nil)}, {described("new", "Ann"), by(:ann)}]
+      new = entry_block("new", 2, description: "Source")
+
+      state = again(ops, rows, ground(rows, rows ++ [new], [added]))
+      assert {state.order, state.statuses["new"], shown_description(state, "new")} == {~w(a new), :inserted, "Ann"}
+
+      stored = rows ++ [new]
+      state = again(ops, rows, ground(stored, stored, []))
+      assert {state.order, state.statuses["new"], shown_description(state, "new")} == {~w(a new), :persisted, "Ann"}
+
+      assert again(ops, rows, ground(rows, rows, [])).order == ["a"]
+      base = Ops.from_entry_blocks(rows)
+
+      assert [{{:set_fields, "new", [], nil}, _}] =
+               base |> apply_all(ops) |> Settlement.unsaved([], base, ground(rows, rows, []))
+    end
+
+    test "a row the version adds has what somebody has typed in it" do
+      added = list([@ann], [@ann, @new])
+
+      ops = [
+        {added, by(nil)},
         {cell({"sync_uid", "new"}, "By Ann"), by(:ann)},
         {cell({"sync_uid", "r1"}, "By Bob"), by(:bob)}
       ]
 
-      assert rows(of_version(ops, table([@ann]))) == [{1, nil}, {"new", "By Ann"}]
-      assert of_version(ops, table([@ann]), table([@ann, {3, "new", "By Bob, later"}])).authors == %{}
+      now = ground(table([@ann]), table([@ann, {nil, "new", nil}]), [added])
+      assert rows(again(ops, table([@ann]), now)) == [{1, "By Bob"}, {"new", "By Ann"}]
+    end
+  end
+
+  # It is kept as what is in a row that a colleague takes out
+  describe "a row that is gone" do
+    defp rows_out(state) do
+      for {block, marks, _by, %{account: {who, _form}, written?: true}} <- Ops.rows_out(state) do
+        %{"table_rows" => [%{"vars" => [%{"value" => value}]}]} = block.diffs["a"]["block"]
+        {who, value, Map.keys(marks)}
+      end
+    end
+
+    test "keeps what somebody has changed in it" do
+      ops = [
+        {cell({"sync_uid", "r2"}, "By Ann"), by(:ann)},
+        {cell({"sync_uid", "r1"}, "By Bob"), by(:bob)}
+      ]
+
+      base = table([@ann, @bob])
+      state = base |> Ops.from_entry_blocks() |> apply_all(ops)
+      {made, []} = Settlement.again(state, Ops.from_entry_blocks(base), Ground.stored(table([@ann])))
+      assert {rows(made), rows_out(made)} == {[{1, "By Bob"}], [{:ann, "By Ann", ["a"]}]}
+    end
+
+    test "keeps it beside a row that was added to the list" do
+      ops = [
+        {cell({"sync_uid", "r2"}, "By Ann"), by(:ann, 1)},
+        {list([@ann, @bob], [@ann, @bob, @new]), by(:ann, 2)}
+      ]
+
+      base = Ops.from_entry_blocks(table([@ann, @bob]))
+      {made, []} = base |> apply_all(ops) |> Settlement.again(base, Ground.stored(table([@ann])))
+      assert {rows(made), rows_out(made)} == {[{1, nil}, {"new", "New"}], [{:ann, "By Ann", ["a"]}]}
+    end
+
+    # The row of the table stays, and the other variable in it
+    test "keeps what was in a row that is in another one" do
+      cells = fn names -> [%TableRow{id: 2, sync_uid: "r2", vars: for(name <- names, do: cell_var(name))}] end
+      base = [entry_block("a", 1, table_rows: cells.(~w(name other)))]
+
+      path = [
+        "block",
+        {:at, "table_rows", {"sync_uid", "r2"}, []},
+        {:at, "vars", {"key", "other"}, [%{"key" => "other"}]}
+      ]
+
+      state =
+        base |> Ops.from_entry_blocks() |> apply_all([{{:set_field, "a", path ++ ["value"], "By Ann", nil}, by(:ann)}])
+
+      ground = Ground.stored([entry_block("a", 1, table_rows: cells.(~w(name)))])
+      {made, []} = Settlement.again(state, Ops.from_entry_blocks(base), ground)
+      assert [{block, %{"a" => marks}, _by, _row}] = Ops.rows_out(made)
+      assert [[{"table_rows", _}, {"vars", _}, "value"]] = Map.keys(marks)
+      assert inspect(block.diffs) =~ "By Ann"
+    end
+
+    # Each has a caption of its own, by its place
+    test "keeps the caption of a picture that a gallery has twice" do
+      album = fn placements ->
+        overrides =
+          for n <- placements, do: %GalleryObjectOverride{object_id: "10", object_type: "image", uid: n, title: n}
+
+        data = %GalleryBlock{data: %GalleryBlock.Data{gallery_object_overrides: overrides}}
+        objects = for n <- placements, do: %GalleryObject{id: String.length(n), uid: n, image_id: 10}
+
+        [
+          %Ref{
+            id: 5,
+            uid: "r",
+            name: "album",
+            data: data,
+            gallery_id: 9,
+            gallery: %Gallery{id: 9, gallery_objects: objects}
+          }
+        ]
+      end
+
+      base = [entry_block("a", 1, refs: album.(~w(one three)))]
+      [%{"data" => data}] = Ops.block_params(hd(base).block)["refs"]
+      overrides = data["data"]["gallery_object_overrides"]
+      name = Ops.identity(List.last(overrides), "gallery_object_overrides")
+
+      path = [
+        "block",
+        {:at, "refs", {"uid", "r"}, [%{"id" => 5, "uid" => "r"}]},
+        {:map, "data", data},
+        "data",
+        {:at, "gallery_object_overrides", name, Enum.map(overrides, &Ops.identity_only(&1, "gallery_object_overrides"))},
+        "title"
+      ]
+
+      state = base |> Ops.from_entry_blocks() |> apply_all([{{:set_field, "a", path, "By Ann", nil}, by(:ann)}])
+      ground = Ground.stored([entry_block("a", 1, refs: album.(~w(one)))])
+      {made, []} = Settlement.again(state, Ops.from_entry_blocks(base), ground)
+      assert [{block, %{"a" => _marks}, _by, _row}] = Ops.rows_out(made)
+      assert inspect(block.diffs) =~ "By Ann"
+    end
+
+    defp cell_var(name), do: %Var{id: 200 + String.length(name), key: name, type: :string, value: name}
+
+    test "keeps the work of several operations in it" do
+      two = fn name, value ->
+        %Var{id: value && 200 + String.length(name), key: name, type: :string, value: value}
+      end
+
+      base = [
+        entry_block("a", 1, table_rows: [%TableRow{id: 2, sync_uid: "r2", vars: [two.("name", "x"), two.("other", "y")]}])
+      ]
+
+      at = fn key ->
+        ["block", {:at, "table_rows", {"sync_uid", "r2"}, []}, {:at, "vars", {"key", key}, [%{"key" => key}]}, "value"]
+      end
+
+      ops = for {key, n} <- [{"name", 1}, {"other", 2}], do: {{:set_field, "a", at.(key), "Ann #{n}", nil}, by(:ann, n)}
+
+      state = base |> Ops.from_entry_blocks() |> apply_all(ops)
+      {made, []} = Settlement.again(state, Ops.from_entry_blocks(base), Ground.stored([entry_block("a", 1)]))
+      assert [{block, %{"a" => marks}, _by, _row}] = Ops.rows_out(made)
+      assert marks |> Map.values() |> Enum.map(fn [%{id: id}] -> id end) |> Enum.sort() == ["ann:1", "ann:2"]
+      assert inspect(block.diffs) =~ "Ann 1" and inspect(block.diffs) =~ "Ann 2"
+    end
+  end
+
+  describe "an operation that is refused" do
+    defp refused(op) do
+      state = Ops.from_entry_blocks([entry_block("a", 1), entry_block("b", 2)])
+      {^state, gone} = Settlement.make_again(state, [{op, %{"a" => %{["block", "description"] => [by(:ann)]}}}], state)
+      gone
+    end
+
+    @tag :capture_log
+    test "gives its blocks back, whatever it is refused for" do
+      assert refused({:set_field, "gone", ["block", "description"], "By Ann", nil}) == ["a"]
+      assert refused({:set_field, "a", :no_path, "By Ann", nil}) == ["a"]
+      assert refused({:remap_slot, "a", "gone", %{}}) == ["a"]
+    end
+
+    test "says nothing where the rows have it as it was meant, or there is nothing but a place" do
+      assert refused({:insert, "a", :end, %{}}) == []
+      assert refused({:delete, "gone"}) == []
+      assert refused({:move_to_parent, "a", "a", :end}) == []
     end
   end
 
@@ -829,6 +1012,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
       assert anchors(copied) == [{"a", nil}, {"b", "ann"}, {"c", "ann"}]
       assert {copied, false} = copied(ops, Unwritable)
       assert anchors(copied) == [{"a", nil}, {"b", nil}, {"c", "ann"}]
+    end
+
+    # What an editor brings back is copied block by block, each of them asked about too
+    @tag :capture_log
+    test "is told of around what was copied in between" do
+      fails = fn -> Settlement.attempt("a block", nil, fn -> raise "no copy" end) end
+
+      assert Settlement.complete(fn -> Settlement.complete(fn -> 1 end) end) == {{1, true}, true}
+      assert Settlement.complete(fn -> Settlement.complete(fails) end) == {{nil, false}, false}
+      assert Settlement.complete(fn -> {fails.(), Settlement.complete(fn -> 1 end)} end) == {{nil, {1, true}}, false}
     end
   end
 end

@@ -56,6 +56,7 @@ defmodule BrandoAdmin.Components.Form do
   alias BrandoAdmin.Components.Form.Agents
   alias BrandoAdmin.Components.Form.AltTextSuggestion
   alias BrandoAdmin.Components.Form.BlockField
+  alias BrandoAdmin.Components.Form.BlockField.Ground
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.Settlement
   alias BrandoAdmin.Components.Form.DraftRecoveryComponent
@@ -366,8 +367,8 @@ defmodule BrandoAdmin.Components.Form do
 
   # What somebody has done over in the blocks before this editor's page was back
   # (`BlockField.LateWork`)
-  def update(%{event: "late_work", edits: edits, titles: titles}, socket),
-    do: {:ok, Drafts.keep_late(socket, edits, titles)}
+  def update(%{event: "late_work", edits: edits, titles: titles, over?: over?}, socket),
+    do: {:ok, Drafts.keep_late(socket, edits, titles, over?)}
 
   def update(%{event: "typed_over", field: field, items: items}, socket),
     do: {:ok, Drafts.typed_over(socket, field, items)}
@@ -902,6 +903,7 @@ defmodule BrandoAdmin.Components.Form do
     socket
     |> assign_read_entry(updated_entry)
     |> assign_refreshed_form()
+    |> refresh_activated_translation()
     |> join_text()
     |> start_block_fields_over()
     |> assign_entry_for_blocks()
@@ -921,6 +923,7 @@ defmodule BrandoAdmin.Components.Form do
      |> rebuild_preview_relations()
      |> clear_owned_assets()
      |> reset_locked_values()
+     |> refresh_activated_translation()
      |> start_block_fields_over()
      |> force_svelte_remounts(:all)}
   end
@@ -1221,8 +1224,8 @@ defmodule BrandoAdmin.Components.Form do
 
   # The form decides which pending version it holds (`Translation.decide/2`):
   # at mount, at a reconnect, after its own save. The block fields have
-  # joined the edit session by then, which holds the version their blocks
-  # are built on.
+  # joined the edit session by then, with the version their blocks are built
+  # on.
   def update(%{action: :apply_translation}, socket) do
     cond do
       not Translation.apply?(socket.assigns) ->
@@ -1233,35 +1236,22 @@ defmodule BrandoAdmin.Components.Form do
         {:ok, socket}
 
       true ->
-        {how, socket} = Translation.decide(socket, translation_session(socket))
-        {:ok, load_translation(socket, how, :opening)}
+        {:ok, socket |> Translation.decide(translation_session(socket)) |> load_translation(:opening)}
     end
   end
 
-  # Another form in the entry moved the edit session's pending version
-  # (`Brando.EditSession.take_version/3`, routed by the LiveView's hooks).
-  # A form left behind catches up by itself when this editor has no unsaved
-  # changes in the entry's own fields (`maybe_catch_up/1`); otherwise the
-  # editor does, with the translation panel's button
-  # (`"load_session_version"`).
-  def update(%{event: "session_version", version: version, origin: origin}, socket) do
-    if origin == self(),
-      do: {:ok, socket},
-      else: {:ok, socket |> Translation.session_moved(version) |> maybe_catch_up()}
+  def update(%{event: "take_along", fields: fields}, %{assigns: %{entry: entry}} = socket) do
+    if session = EditSession.whereis(EditSession.ref_for(entry)), do: EditSession.on_version(session, entry, fields)
+    {:ok, socket}
   end
 
-  # The edit session died and the block fields joined a new one: it learns
-  # the version this form holds, unless another form told it first. A form
-  # behind the session holds a version its blocks are past: it tells nothing.
-  def update(%{event: "edit_session_rejoined"}, socket) do
-    with %{decided?: true, behind?: false, applied_version_id: held} <- socket.assigns[:translation],
-         %{} = session <- translation_session(socket),
-         {:keep, version} <- Brando.EditSession.take_version(session, held, adopt: true) do
-      {:ok, Translation.session_moved(socket, version)}
-    else
-      _ -> {:ok, socket}
-    end
-  end
+  # The edit session has another pending version: after a save, or any other write
+  # to the entry, and when it began again (`Brando.EditSession.version/1`, routed by
+  # the LiveView's hooks). A form left behind catches up by itself when this editor
+  # has no unsaved changes in the entry's own fields (`maybe_catch_up/1`); otherwise
+  # the editor does, with the translation panel's button (`"load_session_version"`).
+  def update(%{event: "session_version", version: version}, socket),
+    do: {:ok, socket |> Translation.session_moved(version) |> maybe_catch_up()}
 
   def update(assigns, socket) do
     form_name = assigns[:name] || :default
@@ -1443,14 +1433,16 @@ defmodule BrandoAdmin.Components.Form do
       %{assigns: %{translation: %{} = state}} = socket -> assign(socket, :translation, %{state | stale?: stale?})
       socket -> socket
     end)
-    |> Translation.after_save()
     |> TranslationFill.refresh(saved: true)
     |> schedule_translation_apply()
   end
 
-  # The version the form holds is loaded: into the entry fields, and with
-  # `:load` into the block fields too. With `:keep` the block fields hold it
-  # already, from the edit session. A version without changes is only
+  # The entry is another than the form had, with a version of its own by now
+  defp refresh_activated_translation(socket),
+    do: if(Translation.locked?(socket.assigns[:translation]), do: refresh_translation(socket, false), else: socket)
+
+  # The version the form holds is loaded into the entry fields. The block fields
+  # hold it already, from the edit session. A version without changes is only
   # marked held, its work listed.
   #
   # A version kept from the session that was computed before the translation
@@ -1472,9 +1464,8 @@ defmodule BrandoAdmin.Components.Form do
   # opens has sent nothing but what a reconnect replays, which is the
   # editor's own typing: recorded as replaced, it would show in the browser
   # and never be saved.
-  defp load_translation(socket, how, moment) do
-    if socket.assigns.translation.applied_version_id && Translation.changes?(socket.assigns) &&
-         not kept_from_older_save?(socket, how) do
+  defp load_translation(%{assigns: %{translation: state}} = socket, moment) do
+    if state && state.applied_version_id && state.changes? && not state.older? do
       %{entry: entry, form_blueprint: blueprint, current_user: user, translation: %{payload: version}} = socket.assigns
 
       case Restore.prepare_version(version, entry, blueprint, user) do
@@ -1488,12 +1479,12 @@ defmodule BrandoAdmin.Components.Form do
           recorded? = recorded(moment, shown?)
 
           socket
-          |> apply_restored_changeset(changeset, :translation, blocks: how == :load)
+          |> apply_restored_changeset(changeset, :translation, [])
           |> replace_loaded_values(previous, changeset, recorded?)
 
         :error ->
           send(self(), {:toast, gettext("The changes from the source could not be loaded into the form.")})
-          Translation.undecide(socket, translation_session(socket), how)
+          Translation.undecide(socket)
       end
     else
       socket
@@ -1503,8 +1494,8 @@ defmodule BrandoAdmin.Components.Form do
   # The form takes the edit session's version in place, as a reload would:
   # the entry's fields as saved, read again, without this editor's unsaved
   # changes to them (`discard_entry_edits/1`), then the version decided
-  # again and loaded (`{:keep, version}`, as a form that joins). The block
-  # fields hold the session's blocks already, this editor's edits with them.
+  # again and loaded, as in a form that opens. The block fields hold the
+  # session's blocks already, this editor's edits with them.
   # Not while the editor is in an entry field: what they type there may not
   # have reached the form yet (a rich text commits after a pause), and the
   # load would replace it. Leaving the field asks again (`"blur"`).
@@ -1523,8 +1514,7 @@ defmodule BrandoAdmin.Components.Form do
   defp catch_up_translation(socket) do
     case discard_entry_edits(socket) do
       {:ok, socket} ->
-        {how, socket} = Translation.catch_up(socket, translation_session(socket))
-        if how == :none, do: socket, else: load_translation(socket, how, :catching_up)
+        socket |> Translation.catch_up(translation_session(socket)) |> load_translation(:catching_up)
 
       :error ->
         socket
@@ -1545,11 +1535,6 @@ defmodule BrandoAdmin.Components.Form do
 
     assign(socket, :replaced_values, replaced)
   end
-
-  defp kept_from_older_save?(%{assigns: %{schema: schema, entry: entry, translation: translation}}, :keep),
-    do: not Brando.Translations.pending_base_current?(schema, entry.id, translation.applied_version_id)
-
-  defp kept_from_older_save?(_socket, _how), do: false
 
   # The entry's edit session, which holds the pending version: only a form
   # with block fields has one.
@@ -2561,7 +2546,7 @@ defmodule BrandoAdmin.Components.Form do
   defp check_omitted_source(socket, changeset, %{omitted: [_ | _] = names} = snapshot, params) do
     %{schema: schema, entry: entry} = socket.assigns
 
-    with true <- not is_nil(entry.id) and Brando.Translations.synchronized?(schema),
+    with true <- not is_nil(entry.id) and is_nil(socket.assigns.copy) and Brando.Translations.synchronized?(schema),
          fields =
            Enum.filter(
              schema.__translatable_config__().source_controlled_fields,
@@ -4104,13 +4089,16 @@ defmodule BrandoAdmin.Components.Form do
     if fields == [] do
       %{}
     else
-      for {field, rows} <- EditSession.saved_rows(save.schema, entry.id, fields),
+      version? = Translation.locked?(socket.assigns[:translation]) and is_nil(socket.assigns.copy)
+      version? = version? and EditSession.version(SharedText.session_ref(socket.assigns)) != :unset
+
+      for {field, ground} <- Ground.read(save.schema, entry.id, fields, version?),
           into: %{},
-          do: {field, save |> field_left(entry, field, rows) |> settle_copied_blocks(socket, field)}
+          do: {field, save |> field_left(entry, field, ground) |> settle_copied_blocks(socket, field)}
     end
   end
 
-  defp field_left(%{blocks: blocks, changeset: changeset}, entry, field, rows) do
+  defp field_left(%{blocks: blocks, changeset: changeset}, entry, field, ground) do
     assoc = :"entry_#{field}"
     %{ops: ops, unguarded: unguarded} = blocks[field]
 
@@ -4121,7 +4109,7 @@ defmodule BrandoAdmin.Components.Form do
       unguarded: unguarded
     }
 
-    %{left: Settlement.after_save(ops, save, rows), rows: rows}
+    %{left: Settlement.after_save(ops, save, ground), rows: ground.rows}
   end
 
   defp settle_copied_blocks(blocks, %{assigns: %{copy: nil}}, _field), do: blocks
@@ -5182,6 +5170,7 @@ defmodule BrandoAdmin.Components.Form do
             live_preview_cache_key={@live_preview_cache_key}
             source_locked={Translation.locked?(@translation)}
             source_url={Translation.source_url(@translation)}
+            pending_version={Translation.for_blocks(@translation, @copy)}
             private_session={@private_session}
           />
 
@@ -7320,7 +7309,19 @@ defmodule BrandoAdmin.Components.Form do
     |> leave_saved_copy()
     |> join_text()
     |> reload_all_blocks(:changed, left_in_session(save))
+    |> take_others_along()
     |> refresh_translation(stale?)
+  end
+
+  # The save has given a translation another pending version. The block fields go on over it
+  # as they are reloaded, and the ones this form hasn't after them.
+  defp take_others_along(%{assigns: %{schema: schema, form_blueprint: %{blocks: blocks}} = assigns} = socket) do
+    others = Enum.map(schema.__blocks_fields__(), & &1.name) -- Enum.map(blocks, & &1.name)
+
+    if others != [] and Translation.locked?(assigns[:translation]),
+      do: send_update(__MODULE__, id: assigns.id, event: "take_along", fields: others)
+
+    socket
   end
 
   # A saved working copy is the entry now: the form and its blocks join the others in
@@ -8085,9 +8086,8 @@ defmodule BrandoAdmin.Components.Form do
   # form and every block field.
   #
   # `source` is `:translation` when the form loads a pending version
-  # (`load_translation/2`); an editor who joins a translation others already
-  # work in finds the version in the edit session, and the form then loads
-  # only its own fields (`blocks: false`).
+  # (`load_translation/2`). The block fields have that from the edit session, and
+  # the form loads only its own fields.
   #
   # Close, in a tab that does not edit, when the browser keeps the tab open
   defp tab_close_path(schema) do
@@ -8697,8 +8697,6 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  # `blocks: false`: the block fields hold the blocks already (a pending
-  # version the edit session holds, `load_translation/2`).
   defp apply_restored_changeset(socket, changeset, source, opts) do
     changeset = keep_omitted(socket, changeset, source)
     # The locked inputs of a recovery copy are none of its own. A translation's are the
@@ -8707,7 +8705,7 @@ defmodule BrandoAdmin.Components.Form do
     {changeset, assets, unavailable} = put_restored_assets(socket, changeset, source)
     form = to_form(changeset)
     socket = if source == :recovery_copy, do: reset_locked_values(socket), else: socket
-    if Keyword.get(opts, :blocks, true), do: restore_block_fields(socket, changeset, source)
+    if source != :translation, do: restore_block_fields(socket, changeset)
     tell_transformers(socket, event: "drop_uploads")
 
     socket
@@ -8722,12 +8720,11 @@ defmodule BrandoAdmin.Components.Form do
     |> Drafts.dirty()
   end
 
-  defp restore_block_fields(socket, changeset, source) do
+  defp restore_block_fields(socket, changeset) do
     for field <- socket.assigns.form_blueprint.blocks do
       send_update(BlockField,
         id: "#{socket.assigns.id}-blocks-#{field.name}",
         event: "restore_draft",
-        source: source,
         entry_blocks: Map.get(changeset.data, :"entry_#{field.name}") || [],
         changesets: get_assoc(changeset, :"entry_#{field.name}")
       )
@@ -8899,12 +8896,26 @@ defmodule BrandoAdmin.Components.Form do
 
   defp check_save(_, _, %{refusal: reason}), do: {:error, reason}
 
+  # A working copy is its revision, which can be from before or after a change of the
+  # source's, as one that is activated can. What the source has otherwise is in the
+  # pending version after the save, and comes back with that.
+  defp check_save(%{assigns: %{copy: %{}}}, changeset, _), do: {:ok, changeset}
+
   defp check_save(socket, changeset, _) do
     if id = get_field(changeset, :id) do
-      Brando.Translations.check_target_save(socket.assigns.schema, id, changeset, Translation.version_id(socket.assigns))
+      # An editor on the website has loaded none, and saves the blocks of the one others have
+      version = Translation.version_id(socket.assigns) || website_version(socket)
+      Brando.Translations.check_target_save(socket.assigns.schema, id, changeset, version)
     else
       {:ok, changeset}
     end
+  end
+
+  defp website_version(socket) do
+    with true <- FrontendEditor.frontend?(socket) and Translation.locked?(socket.assigns[:translation]),
+         version when version != :unset <- EditSession.version(SharedText.session_ref(socket.assigns)),
+         do: version,
+         else: (_ -> nil)
   end
 
   # Options for the translation sync the mutation queues. A minor save (Save

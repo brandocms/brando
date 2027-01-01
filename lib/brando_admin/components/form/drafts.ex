@@ -67,7 +67,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     # the last push of the page that has been taken
     received: nil,
     left: %{},
-    # what is still to be stored of `keep_late/2`
+    # what is still to be stored of `keep_late/4`, each with its `over?`
     late: [],
     # by offer, what a colleague has in the place of it (`TypedOver`): the entry's
     # `:fields`, and each block field's. The edits it is asked of are `watched`, but for
@@ -1024,9 +1024,10 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   can't be stored, it is tried again once the session says it has stored something.
   Where nothing can be, for an entry whose key isn't a number or a site without an
   environment, the form shows their text, for its editor to copy (`Form.LooseRows`),
-  by what the notice would call each (`titles`, by uid).
+  by what the notice would call each (`titles`, by uid). Without `over?` the place they
+  were in is gone, so there is nothing of others' to ask about.
   """
-  def keep_late(%{assigns: %{draft: draft}} = socket, edits, titles \\ %{}) do
+  def keep_late(%{assigns: %{draft: draft}} = socket, edits, titles \\ %{}, over? \\ true) do
     cond do
       is_nil(SharedText.header(socket)) ->
         show_text(socket, for({[_blocks, _field, uid], _value, _streams} = edit <- edits, do: {titles[uid], [edit]}))
@@ -1034,11 +1035,18 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       is_nil(draft) ->
         socket
 
-      store_draft(socket, draft.late ++ edits, nil, %{"apart" => true, "over" => true}) == :ok ->
-        socket |> put_draft(%{draft | late: []}) |> refresh()
-
       true ->
-        put_draft(socket, %{draft | late: draft.late ++ edits, status: :error})
+        late = draft.late ++ for(edit <- edits, do: {over?, edit})
+
+        left =
+          for {over?, edits} <- Enum.group_by(late, &elem(&1, 0), &elem(&1, 1)),
+              store_draft(socket, edits, nil, %{"apart" => true, "over" => over?}) != :ok,
+              edit <- edits,
+              do: {over?, edit}
+
+        if left == [],
+          do: socket |> put_draft(%{draft | late: []}) |> refresh(),
+          else: put_draft(socket, %{draft | late: left, status: :error})
     end
   end
 

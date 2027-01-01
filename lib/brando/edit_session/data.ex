@@ -44,13 +44,19 @@ defmodule Brando.EditSession.Data do
   ## The pending version
 
   `version` is the synchronized translation's pending version the unsaved
-  state is built on (`Brando.Translations`): `:unset` until a form decides,
-  then the version's id, or `nil` for none. Every form in the entry loads
-  this one into its entry fields, so they and the block fields hold the
-  same version (`take_version/3`).
+  state is built on (`Brando.Translations`): the version's id, or `nil` for
+  none. It is `:unset` in any other entry, and until somebody brings it. Every
+  form in the entry loads this one into its entry fields, so they and the block
+  fields hold the same version.
+
+  A field's `state` has the version's changes in it, by nobody. Who seeds the
+  field or puts it on other rows gives them along (`t:over/0`): they are made from
+  the version each time (`BlockField.Ground`), and never carried. `version` of a
+  field says which ones it has.
   """
 
   alias BrandoAdmin.Components.Form.BlockField.Authors
+  alias BrandoAdmin.Components.Form.BlockField.Ground
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.Replica
   alias BrandoAdmin.Components.Form.BlockField.Settlement
@@ -68,7 +74,9 @@ defmodule Brando.EditSession.Data do
   defstruct epoch: nil, fields: %{}, version: :unset
 
   @type field :: atom() | String.t()
-  @type version :: :unset | nil | integer()
+  @type version :: Ground.version()
+  @typedoc "A pending version's id, and the rows with its changes."
+  @type over :: {nil | integer(), Ops.t()} | nil
   @type t :: %__MODULE__{epoch: integer(), fields: %{optional(field()) => map()}, version: version()}
 
   @doc "A session with no fields yet."
@@ -78,44 +86,6 @@ defmodule Brando.EditSession.Data do
   @doc "The pending version the session's unsaved state is built on."
   @spec version(t()) :: version()
   def version(%__MODULE__{version: version}), do: version
-
-  @doc """
-  A form asks which pending version to load, wanting `wanted` (the one the
-  database has now, `nil` for none).
-
-  * Unset: the form loads `wanted`, which becomes the session's
-    (`{:load, wanted}`).
-  * Set: the form keeps the session's, whatever it wanted (`{:keep,
-    version}`): the block fields hold it already.
-  * `saved: true`: the form saved, and loads what its save left pending,
-    which becomes the session's (`{:load, wanted}`).
-  * `adopt: true`: the form rejoins a replaced session holding `wanted`,
-    which becomes the session's if it is unset (`{:keep, version}`).
-  * `read_only: true`: the form's block fields send nothing to the session,
-    so its unsaved state cannot be built on what the form loads. It keeps
-    the session's version, or with none set shows `wanted` without taking
-    it (`{:load, wanted}`, the session left unset).
-  """
-  @spec take_version(t(), nil | integer(), keyword()) :: {{:load | :keep, nil | integer()}, t()}
-  def take_version(%__MODULE__{} = data, wanted, opts) do
-    cond do
-      opts[:read_only] && data.version == :unset -> {{:load, wanted}, data}
-      opts[:read_only] -> {{:keep, data.version}, data}
-      opts[:saved] -> {{:load, wanted}, %{data | version: wanted}}
-      data.version != :unset -> {{:keep, data.version}, data}
-      opts[:adopt] -> {{:keep, wanted}, %{data | version: wanted}}
-      true -> {{:load, wanted}, %{data | version: wanted}}
-    end
-  end
-
-  @doc "The form that took `version` to load could not load it: unset it, if it is still the session's."
-  @spec release_version(t(), nil | integer()) :: t()
-  def release_version(%__MODULE__{version: version} = data, version), do: %{data | version: :unset}
-  def release_version(%__MODULE__{} = data, _version), do: data
-
-  @doc "Unset the version: the editor that saved leaves without loading what its save left pending."
-  @spec reset_version(t()) :: t()
-  def reset_version(%__MODULE__{} = data), do: %{data | version: :unset}
 
   @doc """
   Add an editor's view of `field`.
@@ -133,29 +103,73 @@ defmodule Brando.EditSession.Data do
     joiner seeded the new session from the database, must not lose what it
     had.
   * Otherwise `:mismatch`: the editor's rows are older or newer than the
-    session's, and the caller decides (see `Brando.EditSession.join/4`).
+    session's, or the editor brings the pending version the field is without, and
+    the caller decides (see `Brando.EditSession.join/4`). So for a field that is on
+    another version than the session, or would begin with one.
 
-  `opts` are that function's `:seen`, `:confirmed` and `:wrote`.
+  `opts` are that function's `:seen`, `:confirmed`, `:wrote` and `:over`.
   """
   @spec join(t(), field(), Ops.t(), Ops.t(), Ops.t() | nil, keyword()) ::
           {:seeded | :joined | {:merged, [String.t()]} | :mismatch, t()}
   def join(%__MODULE__{} = data, field, %Ops{} = base, %Ops{} = held, held_base \\ nil, opts \\ []) do
     held_base = held_base || base
+    entry = data.fields[field]
 
-    case data.fields do
-      %{^field => %{base: known}} ->
-        # the blocks and their rows: an editor that did not read a save's
-        # new row would merge, and later seed, against rows without it
-        if Ops.signature(known) == Ops.signature(base) and known.row_order == base.row_order,
-          do: merge_held(data, field, held, held_base, opts),
-          else: {:mismatch, data}
-
-      _ ->
-        state = if held_base == base, do: held, else: held |> Ops.carry(held_base, base) |> elem(0)
-        state = Ops.keep_rows(state, opts[:wrote] || [])
-        {:seeded, put_field(data, field, base |> new_field(state) |> begin_with(opts))}
+    cond do
+      not fits?(data, entry, base, opts[:over]) -> {:mismatch, data}
+      is_nil(entry) -> seed(data, field, base, {held, held_base}, opts)
+      opts[:over] && not entry.begun? -> bring_whole(data, field, held, held_base, opts)
+      true -> merge_held(data, field, held, held_base, opts)
     end
   end
+
+  # Who brings no version, as a page on the website, takes what there is
+  defp fits?(data, entry, base, over),
+    do: (is_nil(entry) or on_same?(entry, base)) and (is_nil(over) or one_version?(data, entry, over))
+
+  # the blocks and their rows: an editor that did not read a save's
+  # new row would merge, and later seed, against rows without it
+  defp on_same?(%{base: known}, base),
+    do: Ops.signature(known) == Ops.signature(base) and known.row_order == base.row_order
+
+  # A session has one version: a field is on that, or begins with it
+  defp one_version?(data, nil, {version, _ops}), do: data.version in [:unset, version]
+  defp one_version?(data, %{version: version}, _over), do: version != :unset and version == data.version
+
+  # Over a version nothing is carried. Nobody has done anything here yet, so what
+  # is held is all there is. A save that runs has read none of it, and has to ask what is
+  # unsaved (`:unmarked`).
+  defp bring_whole(data, field, held, held_base, opts) do
+    if nothing?(held, held_base) do
+      merge_held(data, field, held, held_base, opts)
+    else
+      entry = Map.fetch!(data.fields, field)
+      rev = entry.rev + 1
+      state = Ops.keep_rows(held, opts[:wrote] || [])
+      touched = touch(entry, state, rev, nil)
+      entry = %{entry | state: state, rev: rev, log: [], marks: %{}, begun?: true, touched: touched}
+      {{:merged, []}, data |> put_field(field, begin_with(entry, opts)) |> put_version(field, elem(opts[:over], 0))}
+    end
+  end
+
+  defp seed(data, field, base, {held, held_base}, opts) do
+    {version, clean} = opts[:over] || {:unset, base}
+
+    {state, conflicts} =
+      cond do
+        nothing?(held, held_base) -> {clean, []}
+        held_base in [base, clean] -> {held, []}
+        true -> Ops.carry(held, held_base, base)
+      end
+
+    entry = %{new_field(base, Ops.keep_rows(state, opts[:wrote] || [])) | begun?: not nothing?(held, held_base)}
+    data = put_field(data, field, begin_with(entry, opts))
+    data = if opts[:over], do: put_version(data, field, version), else: data
+    {if(conflicts == [], do: :seeded, else: {:merged, conflicts}), data}
+  end
+
+  defp put_version(data, field, version),
+    do: update_field(%{data | version: version}, field, &%{&1 | version: version})
 
   # What a session goes on from tells later who has the later of two changes
   # (`BlockField.LateWork`): what the joiner had `:seen`, and the operations in it.
@@ -192,7 +206,7 @@ defmodule Brando.EditSession.Data do
     entry = Map.fetch!(data.fields, field)
     behind = (opts[:wrote] || []) ++ Ops.rewritten(held_base, entry.base)
 
-    if Ops.pristine?(held, held_base) and held.removed_rows == %{} and behind == [] do
+    if nothing?(held, held_base) and held.removed_rows == %{} and behind == [] do
       {:joined, data}
     else
       # The session's rows, not the joiner's: a joiner whose blocks are the
@@ -206,13 +220,16 @@ defmodule Brando.EditSession.Data do
       # replays the merge, or the work would be lost. Its lists hold the
       # rows the merge kept, which that save may write (`Ops.rejoin_log/3`).
       log = log(entry, rev, fn -> {:merge_held, Ops.rejoin_log(held, entry.state, state), held_base} end)
-      begun? = entry.begun? or not Ops.pristine?(held, held_base)
+      begun? = entry.begun? or not nothing?(held, held_base)
       entry = if entry.begun?, do: entry, else: begin_with(entry, opts)
       touched = touch(entry, state, rev, nil)
       entry = %{entry | state: state, rev: rev, log: log, begun?: begun?, touched: touched}
       {{:merged, conflicts}, put_field(data, field, entry)}
     end
   end
+
+  # A pending version's changes are in both
+  defp nothing?(held, clean), do: held == clean or Ops.pristine?(held, clean)
 
   # What a mark's rebase replays: kept only while a save is in flight.
   defp log(%{marks: marks}, _rev, _op) when marks == %{}, do: []
@@ -229,7 +246,8 @@ defmodule Brando.EditSession.Data do
       seqs: %{},
       touched: %{},
       written: 0,
-      begun?: not Ops.pristine?(state, base),
+      version: :unset,
+      begun?: false,
       began: %{seen: [], known: []}
     }
 
@@ -417,6 +435,12 @@ defmodule Brando.EditSession.Data do
   * `:carry` — someone wrote the rows outside the session. All unsaved work
     is carried over with `Ops.carry/3`.
 
+  A translation's field goes on with the pending version there is now (`over`).
+  Nothing of an earlier one may stay, so it is never carried: `{:error, :unmarked}`
+  says that there is no record of what the save read, and what is unsaved has to be
+  told anew (`Settlement.unsaved/4`). Without `over` the entry has none any more, and
+  what the last one had is carried as any unsaved change.
+
   The rebase counts as one revision. Returns the data and the blocks whose
   unsaved work could not be carried (`Ops.carry/3`).
   """
@@ -426,15 +450,23 @@ defmodule Brando.EditSession.Data do
           Ops.t(),
           {:after, non_neg_integer(), term()} | {:client, term()} | :carry,
           integer(),
-          Settlement.left()
-        ) :: {:ok, t(), [String.t()]} | {:error, term()}
-  def rebase(%__MODULE__{} = data, field, %Ops{} = new_base, mode, now \\ 0, left \\ []) do
-    case Map.get(data.fields, field) do
-      nil ->
-        {:ok, put_field(data, field, %{new_field(new_base, new_base) | rev: 1}), []}
+          Settlement.left(),
+          over()
+        ) :: {:ok, t(), [String.t()]} | {:error, :unmarked}
+  def rebase(%__MODULE__{} = data, field, %Ops{} = new_base, mode, now \\ 0, left \\ [], over \\ nil) do
+    {version, clean} = over || {:unset, new_base}
+    entry = data.fields[field]
 
-      entry ->
-        {state, conflicts, marks} = rebased_state(entry, new_base, mode, now, left)
+    cond do
+      entry == nil ->
+        entry = %{new_field(new_base, clean) | rev: 1}
+        {:ok, data |> put_field(field, entry) |> put_version(field, version), []}
+
+      over != nil and not marked?(entry, mode) ->
+        {:error, :unmarked}
+
+      true ->
+        {state, conflicts, marks} = rebased_state(entry, clean, mode, now, left)
         # What names the rows stays for blocks that had unsaved work when the save
         # read them, for blocks whose rows it changed, as ops made before name the
         # rows there were, and for the ones that had it for an editor who is behind
@@ -443,79 +475,66 @@ defmodule Brando.EditSession.Data do
         state = Ops.keep_rows(state, kept)
         rev = entry.rev + 1
         entry = prune(%{entry | base: new_base, state: state, marks: marks, rev: rev, written: rev, touched: %{}})
-        {:ok, put_field(data, field, entry), conflicts}
+        {:ok, data |> put_field(field, entry) |> put_version(field, version), conflicts}
     end
   end
 
-  defp rebased_state(entry, new_base, {:client, client}, now, left) do
+  defp marked?(entry, {:client, client}), do: is_map_key(entry.marks, client)
+  defp marked?(entry, {:after, rev, client}), do: match?(%{^client => {^rev, _at}}, entry.marks)
+  defp marked?(_entry, :carry), do: false
+
+  defp rebased_state(entry, rows, {:client, client}, now, left) do
     case Map.get(entry.marks, client) do
-      {rev, _at} -> rebased_state(entry, new_base, {:after, rev, client}, now, left)
-      nil -> rebased_state(entry, new_base, {:after, nil, client}, now, left)
+      {rev, _at} -> rebased_state(entry, rows, {:after, rev, client}, now, left)
+      nil -> rebased_state(entry, rows, {:after, nil, client}, now, left)
     end
   end
 
-  defp rebased_state(entry, new_base, {:after, rev, client}, now, left) do
+  defp rebased_state(entry, rows, {:after, rev, client}, now, left) do
     case Map.get(entry.marks, client) do
       {^rev, _at} ->
-        {state, conflicts} =
-          left
-          |> Enum.filter(fn {_op, authors} -> Ops.pending?(entry.state, authors) end)
-          |> Enum.reduce({saved_state(new_base, entry), []}, &make_again/2)
+        # Work in a block the save removed has nowhere to go: it is a conflict, as
+        # when another writer removed it
+        left = Enum.filter(left, fn {_op, authors} -> Ops.pending?(entry.state, authors) end)
+        written = Settlement.written(rows, entry.state, entry.base)
 
-        state =
+        {state, conflicts} =
           entry.log
           |> Enum.filter(fn {op_rev, _op, _by} -> op_rev > rev end)
           |> Enum.reverse()
-          |> Enum.reduce(state, &replay/2)
+          |> Enum.reduce(Settlement.make_again(written, left, entry.state), &replay(&1, entry.state, &2))
 
         {state, Enum.uniq(conflicts), entry.marks |> Map.delete(client) |> expire_marks(now)}
 
       _ ->
         # No record of what the save read (it took longer than the mark
         # lives): treat the rows as written by someone else.
-        {state, conflicts, marks} = rebased_state(entry, new_base, :carry, now, left)
+        {state, conflicts, marks} = rebased_state(entry, rows, :carry, now, left)
         {state, conflicts, Map.delete(marks, client)}
     end
   end
 
-  defp rebased_state(entry, new_base, :carry, now, _left) do
-    {state, conflicts} = Ops.carry(entry.state, entry.base, new_base)
+  defp rebased_state(entry, rows, :carry, now, _left) do
+    {state, conflicts} = Ops.carry(entry.state, entry.base, rows)
     {state, conflicts, expire_marks(entry.marks, now)}
   end
 
-  # Work in a block the save removed has nowhere to go: it is a conflict, as
-  # when another writer removed it
-  defp make_again({op, authors}, {state, conflicts}) do
-    case safe_apply(state, op, nil) do
-      {:ok, state} -> {Ops.put_authors(state, authors), conflicts}
-      {:error, {:unknown_uid, _}} when elem(op, 0) != :delete -> {state, Map.keys(authors) ++ conflicts}
-      {:error, _} -> {state, conflicts}
-    end
-  end
-
-  # The rows a save wrote, with what the state knows and they do not say
-  defp saved_state(new_base, entry) do
-    new_base
-    |> Ops.adopt_keys(entry.state)
-    |> Ops.keep_removed_rows(entry.state, entry.base)
-    |> Ops.rows_written(entry.state)
-  end
-
-  # An op that no longer applies is an insert the save already made or a
-  # delete of a row it already removed: its effect is in the rows.
-  defp replay({_rev, {:merge_held, held, held_base}, _by}, state) do
-    held |> Ops.carry(held_base, state, lists: :merge) |> elem(0)
+  defp replay({_rev, {:merge_held, held, held_base}, _by}, _was, {state, conflicts}) do
+    {state, gone} = Ops.carry(held, held_base, state, lists: :merge)
+    {state, gone ++ conflicts}
   rescue
     error ->
       Logger.error("[EditSession] replaying a rejoin raised: " <> Exception.message(error))
-      state
+      {state, conflicts}
   end
 
-  defp replay({_rev, op, by}, state) do
-    case safe_apply(state, op, by) do
-      {:ok, state} -> state
-      {:error, _} -> state
-    end
+  # What its author has done over since is the later operation's to keep. A copy of a block
+  # that was brought back has the operations that were in it.
+  defp replay({_rev, op, by}, was, {state, conflicts}) do
+    authors = Ops.authors_by(was, by)
+    authors = if elem(op, 0) == :carry, do: authors, else: Map.take(authors, Ops.op_uids(op))
+    {state, gone} = Settlement.make_again(state, [{op, authors}], was, by)
+    {state, gone ++ conflicts}
   end
 
   @mark_check_ms 30_000
