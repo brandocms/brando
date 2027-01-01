@@ -1,7 +1,7 @@
 # A content type with redacted attributes (TransferRedactedFieldsTest): its `code` and its
 # `relay_password`, which goes by its name, the `key` of its doors, the `pin` of a door's
 # hinges, which no form shows, and the `phone` of its one keeper, which is required. Its
-# stamps have no id to tell them by.
+# stamps, with a `seal` and an `ink_password`, have no id to tell them by.
 defmodule Brando.RedactedTransferTest.Station do
   @moduledoc false
   use Brando.Blueprint,
@@ -169,6 +169,7 @@ defmodule Brando.RedactedTransferTest.Stamp do
   attributes do
     attribute :text, :string
     attribute :seal, :string, redact: true
+    attribute :ink_password, :string
   end
 end
 

@@ -10,7 +10,7 @@ defmodule Brando.Content.TransferRedactedFieldsTest do
   alias Brando.Repo
   alias Brando.Test.Users
 
-  @values ~w(station-code relay-pass front-key back-key front-pin keeper-phone stamp-seal)
+  @values ~w(station-code relay-pass front-key back-key front-pin keeper-phone stamp-seal ink-pass)
 
   setup do
     station =
@@ -24,7 +24,7 @@ defmodule Brando.Content.TransferRedactedFieldsTest do
           %Door{label: "Side", sequence: 2}
         ],
         keeper: %Keeper{name: "Ann", phone: "keeper-phone"},
-        stamps: [%Stamp{text: "Paid", seal: "stamp-seal"}]
+        stamps: [%Stamp{text: "Paid", seal: "stamp-seal", ink_password: "ink-pass"}]
       })
 
     editor = Factory.insert(:random_user, role: :editor, config: %Brando.Users.UserConfig{})
@@ -80,7 +80,7 @@ defmodule Brando.Content.TransferRedactedFieldsTest do
     refute is_map_key(side, "left_out")
     assert [%{"left_out" => ["pin"], "attributes" => %{"label" => "Top"}}] = front["owned"]["hinges"]
     assert %{"left_out" => ["phone"], "attributes" => %{"name" => "Ann"}} = owned["keeper"]
-    assert [%{"left_out" => ["seal"]}] = owned["stamps"]
+    assert [%{"left_out" => ["seal", "ink_password"]}] = owned["stamps"]
   end
 
   for role <- [:superuser, :editor] do
@@ -101,7 +101,7 @@ defmodule Brando.Content.TransferRedactedFieldsTest do
 
       target = %{"mode" => "update", "id" => station.id}
       # Nothing tells the stamps apart
-      assert bundle |> plan(target, user) |> lost() == [{:stamps, 1, :seal}]
+      assert bundle |> plan(target, user) |> lost() == [{:stamps, 1, :seal}, {:stamps, 1, :ink_password}]
       import_bundle(bundle, target, user)
 
       assert %{title: "Renamed", code: "station-code", relay_password: "relay-pass"} = now = saved(station)
@@ -127,11 +127,14 @@ defmodule Brando.Content.TransferRedactedFieldsTest do
 
       target = %{"mode" => "update", "id" => station.id}
       plan = plan(bundle, target, user)
-      assert [{:doors, 1, :key}, {:doors, 1, {:hinges, 1, :pin}}, {:stamps, 1, :seal}] = lost(plan)
+      assert [{:doors, 1, :key}, {:doors, 1, {:hinges, 1, :pin}} | _stamps] = lost(plan)
       changes = inspect(hd(plan.entries).changes)
       for value <- @values, do: refute(changes =~ value)
 
       receipt = import_bundle(bundle, target, user)
+      # It has the values for the recovery alone
+      assert [%{before: nil}] = Transfer.history(user)
+      for value <- @values, do: refute(inspect(receipt, limit: :infinity) =~ value)
       assert [%{label: "Gate", key: nil, hinges: [%{pin: nil}]}, %{label: "Back", key: "back-key"}] = saved(station).doors
 
       # One that somebody has set since
@@ -141,9 +144,10 @@ defmodule Brando.Content.TransferRedactedFieldsTest do
       Door |> Repo.get!(back.id) |> Ecto.Changeset.change(key: "back-key") |> Repo.update!()
 
       assert {:ok, _} = Transfer.restore(receipt.id, user)
-      assert %{code: "station-code", doors: [front, back, side], stamps: [%{seal: "stamp-seal"}]} = now = saved(station)
+      assert %{code: "station-code", doors: [front, back, side], stamps: [stamp]} = now = saved(station)
       assert {"front-key", "back-key", nil} = {front.key, back.key, side.key}
       assert [%{pin: "front-pin"}] = front.hinges
+      assert {stamp.seal, stamp.ink_password} == {"stamp-seal", "ink-pass"}
       assert now.keeper.phone == "keeper-phone"
     end
 

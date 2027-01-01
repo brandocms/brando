@@ -997,6 +997,7 @@ defmodule Brando.Content.Transfer do
       Repo.one(
         from(r in Receipt,
           where: r.id == ^id and r.scope == ^scope() and r.actor_id == ^actor_id!(actor),
+          select_merge: %{before: r.before},
           lock: "FOR UPDATE"
         )
       ) || Error.fail!(dgettext("content_transfer", "This recovery snapshot is not available."))
