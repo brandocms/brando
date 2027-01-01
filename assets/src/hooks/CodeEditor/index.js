@@ -6,6 +6,7 @@ import { indentWithTab } from '@codemirror/commands'
 import { EditorView, basicSetup } from 'codemirror'
 import { html } from '@codemirror/lang-html'
 import { flushInput } from '../Form/saveForm'
+import { unheard } from '../../Presence/unstored'
 import { trackFieldEdits } from '../TransformerFields'
 
 const serverUpdate = Annotation.define()
@@ -15,12 +16,16 @@ export default (app) => ({
     this.serverValue = this.el.dataset.value
     this.initialize()
     this.edits = trackFieldEdits(this.$input)
+    this.el.addEventListener('brando:heard', () => this.updated())
     // A toolbar click leaves CodeMirror, but LiveView's debounced change
     // belongs to the hidden textarea, which never receives a real blur.
     this.view.contentDOM.addEventListener('blur', () => flushInput(this.$input))
   },
 
   updated() {
+    // Until the server has answered a page that is back, it shows what its editor wrote
+    if (unheard(this.$input)) return
+
     const value = this.el.dataset.value ?? ''
     const echo = value === this.serverValue || this.edits?.returned(value)
     this.serverValue = value

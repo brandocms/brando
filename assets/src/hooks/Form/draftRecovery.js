@@ -15,7 +15,8 @@ function showDraftPayload() {
 
 export const DraftPayload = { mounted: showDraftPayload, updated: showDraftPayload }
 
-// A colleague's text in an input its editor is still in
+// What a colleague has in an input, which its editor can still be in. A date, a colour and
+// code are drawn by their widgets too (`brando:heard`).
 export const showIn = (input, value) => {
   if (input.brandoText) return
   if (input.classList?.contains('tiptap-text')) {
@@ -24,7 +25,6 @@ export const showIn = (input, value) => {
     input.closest('[phx-hook="Brando.TipTap"]')?.dispatchEvent(new CustomEvent('brando:tiptap:sync'))
     return
   }
-  if (!input.matches?.('input[type=text], input[type=tel], input[type=url], input[type=email], textarea')) return
   const { selectionStart, selectionEnd, selectionDirection } = input
   delete input.dataset.entryRetained
   draw(input, value)
@@ -224,6 +224,7 @@ export default function draftRecovery(hook) {
   hook.handleEvent('b:recovery', event => {
     if (!ours(event)) return
     const unheard = buffer.unheardInputs
+    if (event.answers) buffer.answered(event.answers, showIn)
     if (event.stored || event.saved) buffer.stored(event.stored, event.keep)
     if (event.forget) buffer.release(event.forget, event.stamps, event.shows, showIn)
     if (event.hold) buffer.hold(event.hold)
@@ -240,8 +241,8 @@ export default function draftRecovery(hook) {
     if (event.release || event.forget) asked = !!event.release
     tryAgain()
     showPending()
-    // No reply to a change will come for these. A shared text is joined once the server
-    // has what was typed in it (`textSession.js`).
+    // No reply to a change will come for these. A widget draws what the server has from now
+    // on, and a shared text is asked for (`textSession.js`).
     for (const input of unheard.filter(input => !buffer.unheard(input))) {
       pendingInputs.answered(input)
       input.dispatchEvent(new Event('brando:heard', { bubbles: true }))
@@ -249,7 +250,8 @@ export default function draftRecovery(hook) {
   })
   // The form before this one went as LiveView drew the page again, with typing
   // in it that isn't stored
-  if (buffer.waiting) send()
+  const before = buffer.again()
+  if (before.inputs.length) send(before)
 
   return {
     get waiting() { return buffer.waiting },

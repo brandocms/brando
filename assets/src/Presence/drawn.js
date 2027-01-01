@@ -61,6 +61,12 @@ export const drawn = input => read(input, DRAWN)
 // A script puts what the server has in an input. `has` is that as the server writes it,
 // where a widget shows it in its own way, or shows a default the server doesn't have.
 export function draw(input, value, has) {
+  if (input.options || input.type === 'checkbox' || input.type === 'radio') {
+    agree(input, value)
+    for (const option of input.options ?? []) option.selected = option.defaultSelected
+    for (const el of input.options ? [] : named(input)) if (el.type === input.type) el.checked = el.defaultChecked
+    return
+  }
   input.value = value
   if (hidden(input)) notes.set(input, { value: input.value, over: has ?? input.value })
   else input.defaultValue = input.value

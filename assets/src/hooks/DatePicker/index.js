@@ -2,6 +2,7 @@ import { Dom } from '@brandocms/jupiter'
 import Flatpickr from 'flatpickr'
 import { Norwegian } from 'flatpickr/dist/l10n/no.js'
 import { draw, write } from '../../Presence/drawn'
+import { unheard } from '../../Presence/unstored'
 
 const LOCALES = {
   no: Norwegian
@@ -12,6 +13,7 @@ export default app => ({
     this.locale = this.el.dataset.locale
     this.serverValue = this.el.dataset.value
     this.initialize()
+    this.el.addEventListener('brando:heard', () => this.updated())
   },
 
   updated() {
@@ -21,6 +23,9 @@ export default app => ({
     // current, or the next change sends this value as a stray row (#3157).
     const name = this.el.dataset.name
     if (name && this.$targetEl.name !== name) this.$targetEl.name = name
+
+    // Until the server has answered a page that is back, it shows what its editor chose
+    if (unheard(this.$targetEl)) return
 
     const value = this.el.dataset.value
     if (value === this.serverValue) {

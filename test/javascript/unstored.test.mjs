@@ -911,6 +911,81 @@ test('what a colleague has there instead is drawn once the server has said so', 
   assert.equal(title.value, "A colleague's")
 })
 
+const show = (input, value) => { input.value = input.defaultValue = value }
+const title = value => input(form(), 'page[title]', value)
+
+// A page that is back: `typed` has gone in the push that `again` gives
+function returned(typed) {
+  const main = form()
+  const buffer = unstored(() => main)
+  const field = input(main, 'page[title]', 'Saved')
+  buffer.lost()
+  field.value = typed
+  buffer.typed(field, 's:1')
+  const { number, inputs: [{ key, stamp }] } = buffer.again()
+  return { buffer, field, number, key, stamp }
+}
+
+test('the answer to what a page sent ends the waiting, before any of it is stored', () => {
+  const { buffer, field, key, stamp } = returned('Hers')
+  buffer.answered([[key, 's:0', null, false]], show)
+  assert.equal(buffer.unheard(field, title('Saved')), true, 'an answer about what was sent before')
+  buffer.answered([[key, stamp, null, false]], show)
+  assert.deepEqual([field.value, buffer.waiting], ['Hers', true])
+  assert.equal(buffer.unheard(field, title("A colleague's")), false, 'what is drawn from here on is newer')
+})
+
+test('the answer says what a colleague has made of it, which the editor types on in', () => {
+  const { buffer, field, number, key, stamp } = returned('Hers')
+  buffer.answered([[key, stamp, "A colleague's", false]], show)
+  assert.equal(field.value, "A colleague's")
+  buffer.stored(number)
+  assert.equal(field.defaultValue, "A colleague's", 'that it was stored once is no news of what is there')
+  field.value = "A colleague's, and hers"
+  buffer.typed(field, 's:2')
+  assert.equal(buffer.again().inputs[0].was, "A colleague's")
+})
+
+test('what goes to a draft stays on the page until it is there, and then shows what was drawn last', () => {
+  const { buffer, field, key, stamp } = returned('Hers')
+  buffer.answered([[key, stamp, "A colleague's", true]], show)
+  assert.equal(field.value, 'Hers')
+  assert.equal(buffer.unheard(field, title("A colleague's, and more")), true)
+  buffer.release([key], [stamp], ["A colleague's"], show)
+  assert.deepEqual([field.value, buffer.waiting], ["A colleague's, and more", false])
+})
+
+test('what is typed before the answer comes is heard of with it, and stays', () => {
+  for (const left of [false, true]) {
+    const { buffer, field, key, stamp } = returned('Hers')
+    field.value = 'Hers, and more'
+    buffer.typed(field, 's:2')
+    assert.equal(buffer.unheard(field), true)
+    buffer.answered([[key, stamp, "A colleague's", left]], show)
+    assert.deepEqual([field.value, buffer.unheard(field)], ['Hers, and more', false])
+  }
+})
+
+test('a choice is told like a text', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  input(main, 'page[on]', 'false', { type: 'hidden' })
+  const on = input(main, 'page[on]', 'true', { type: 'checkbox', checked: false })
+  buffer.lost()
+  on.checked = true
+  buffer.typed(on, 's:1')
+  const shown = []
+  const [{ key, stamp }] = buffer.again().inputs
+  buffer.answered([[key, stamp, 'false', false]], (input, value) => shown.push([input, value]))
+  assert.deepEqual(shown, [[on, 'false']])
+})
+
+test('a part of a form that LiveView draws by itself is no other than it', () => {
+  const { buffer, field } = returned('Hers')
+  const alone = Object.assign(title('Restored'), { form: null })
+  assert.equal(buffer.unheard(field, alone), true)
+})
+
 test('another row drawn in the element of one is not taken for it', () => {
   const block = form({ block: 'b1' })
   const buffer = unstored(() => form())

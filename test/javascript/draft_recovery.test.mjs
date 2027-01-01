@@ -458,6 +458,20 @@ test('a new entry goes on holding what is typed once it is saved, at its new add
   assert.deepEqual(editor(t, { page, id: null }).again(), [], 'the next new entry starts afresh')
 })
 
+test('a page that is back with another form and nothing held takes typing as any page does', t => {
+  const page = 'redrawn_form'
+  const before = editor(t, { page })
+  before.recovery.disconnected()
+  before.recovery.destroy()
+
+  const main = form('main')
+  const after = editor(t, { page, main })
+  assert.deepEqual(after.again(), [])
+  const title = input(main, 'page[title]')
+  after.type(title, 'Typed since')
+  assert.equal(after.recovery.unheard(title), false)
+})
+
 // "Save and continue" on a new entry, whose answer never came. The page draws a
 // blank form when it is back, so a block of the entry is gone from it.
 test('a page that is led to the entry its lost first save made sends all it holds at once', t => {

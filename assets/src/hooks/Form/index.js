@@ -215,7 +215,8 @@ export default (app) => ({
     this.handleEvent('b:entry_field', ({ form, name, from, to }) => {
       if (this.$form.id !== `${form}_form`) return
       const input = this.$form.elements.namedItem(name)
-      if (input && input.type !== 'hidden' && input.value === from && from !== to) showIn(input, to)
+      const text = input?.matches?.('input[type=text], input[type=tel], input[type=url], input[type=email], textarea')
+      if (text && input.value === from && from !== to) showIn(input, to)
     })
 
     // Another editor's tab moved to an entry field, which is locked for us

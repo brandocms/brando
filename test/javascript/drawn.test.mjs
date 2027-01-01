@@ -70,6 +70,32 @@ test('a select says which option was drawn as chosen, or the first', () => {
   assert.deepEqual([valueOf(select), drawn(select)], ['a', 'b'])
 })
 
+test('what the server has is put in every control, with the editor in it or not', () => {
+  const main = form()
+  const radios = ['draft', 'published'].map(value => control(main, 'page[status]', value, { type: 'radio', on: value === 'draft' }))
+  draw(radios[0], 'published')
+  assert.deepEqual(radios.map(({ checked, defaultChecked }) => [checked, defaultChecked]), [[false, false], [true, true]])
+
+  control(main, 'page[on]', 'false', { type: 'hidden' })
+  const on = control(main, 'page[on]', 'true', { type: 'checkbox', on: true })
+  draw(on, 'false')
+  assert.deepEqual([on.checked, drawn(on)], [false, 'false'])
+
+  control(main, 'page[tags][]', '', { type: 'hidden' })
+  const tags = ['a', 'b'].map(value => control(main, 'page[tags][]', value, { type: 'checkbox', on: value === 'a' }))
+  draw(tags[0], ['', 'b'])
+  assert.deepEqual(tags.map(({ checked }) => checked), [false, true])
+
+  const options = ['one', 'two'].map(value => ({ value, selected: value === 'one', defaultSelected: value === 'one' }))
+  const select = { form: main, name: 'page[size]', type: 'select-one', options }
+  draw(select, 'two')
+  assert.deepEqual([valueOf(select), drawn(select)], ['two', 'two'])
+
+  const year = control(main, 'page[year]', '1999', { type: 'number' })
+  draw(year, '2001')
+  assert.deepEqual([year.value, drawn(year)], ['2001', '2001'])
+})
+
 test('a hidden input says what a widget wrote over', () => {
   const text = control(form(), 'page[text]', '<p>Drawn</p>', { type: 'hidden' })
   write(text, '<p>Typed</p>')
