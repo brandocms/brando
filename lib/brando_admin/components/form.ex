@@ -1231,7 +1231,7 @@ defmodule BrandoAdmin.Components.Form do
   def update(%{event: "session_version", version: version}, socket) do
     if version == :unset or version == Translation.version_id(socket.assigns) or FrontendEditor.frontend?(socket),
       do: {:ok, socket},
-      else: {:ok, socket |> take_saved_entry(%{}) |> put_session_on_version()}
+      else: {:ok, take_version(socket)}
   end
 
   def update(%{event: "take_along", fields: fields}, socket), do: {:ok, take_along(socket, socket.assigns.entry, fields)}
@@ -1424,11 +1424,16 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  # The job that computed the version has told the session on its own node
-  defp put_session_on_version(%{assigns: %{entry: entry}} = socket) do
-    with version when version != nil <- Translation.version_id(socket.assigns),
+  # The session too: the job that computed the version has told the one on its own node.
+  # A form that saves takes it when the save is over, and leaves the session alone until then.
+  defp take_version(%{assigns: %{processing: true}} = socket), do: take_saved_entry(socket, %{})
+
+  defp take_version(socket) do
+    %{assigns: %{entry: entry} = assigns} = socket = take_saved_entry(socket, %{})
+
+    with true <- Translation.locked?(assigns[:translation]) and is_nil(assigns.copy),
          session when is_pid(session) <- EditSession.whereis(EditSession.ref_for(entry)),
-         false <- EditSession.version(session) in [:unset, version],
+         false <- EditSession.version(session) in [:unset, Translation.version_id(assigns)],
          do: EditSession.on_version(session, entry)
 
     socket
@@ -4207,7 +4212,7 @@ defmodule BrandoAdmin.Components.Form do
   defp take_after_save(%{assigns: %{processing: true}} = socket), do: socket
 
   defp take_after_save(%{assigns: %{take_after_save?: true}} = socket),
-    do: socket |> assign(:take_after_save?, false) |> take_saved_entry(%{})
+    do: socket |> assign(:take_after_save?, false) |> take_version()
 
   defp take_after_save(socket), do: socket
 

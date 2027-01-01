@@ -1734,8 +1734,14 @@ defmodule BrandoAdmin.TranslationFormTest do
     # The source is in the review too, as another language of the entry
     test "a reviewed submit is refused when the source has changed since, and the form has that for the next save",
          %{conn: conn} = c do
+      c = with_quotes(c, ["En"])
       view = open(conn, c.target.id)
+      {_other, other_conn} = other_conn()
+      other = open(other_conn, c.target.id)
       type_title(view, "Typed title")
+      type_quote(view, 0, "One")
+      Brando.EditSessionEditors.type(other, first_block_uid(c), "Typed by other")
+      await(fn -> Brando.EditSessionEditors.shown_text(view, first_block_uid(c)) == "Typed by other" end)
       view |> element("button[phx-click*='review_entry']") |> render_click()
       accept = "#article_form-impact [phx-value-mode=push_submit]"
       await_selector(view, accept)
@@ -1754,7 +1760,8 @@ defmodule BrandoAdmin.TranslationFormTest do
 
       save_and_stay(view)
       await(fn -> load(c.target.id).year == 2030 end)
-      assert load(c.target.id).title == "Typed title"
+      saved = load(c.target.id)
+      assert {saved.title, hd(saved.quotes).text, hd(texts(saved))} == {"Typed title", "One", "Typed by other"}
     end
 
     defp submit_review(view, token) do
@@ -2223,6 +2230,144 @@ defmodule BrandoAdmin.TranslationFormTest do
       saved = load(c.target.id)
       assert {saved.title, saved.year, length(saved.entry_blocks)} == {"Typed title", 2024, 3}
       assert view |> element("[data-testid=source-changes]") |> render() =~ "Year"
+    end
+
+    # Both editors have unsaved text in a block, and one in a row
+    test "a version that comes while a save runs leaves everybody's unsaved text", %{conn: conn} = c do
+      c = with_quotes(c, ["En"])
+      first = change_source(c)
+      view = open_version(conn, c.target.id, first)
+      {_other, other_conn} = other_conn()
+      other = open_version(other_conn, c.target.id, first)
+      uid = first_block_uid(c)
+      new = shown_uid(c, List.last(load(c.source.id).entry_blocks))
+      Brando.EditSessionEditors.type(view, uid, "Typed by one")
+      Brando.EditSessionEditors.type(other, new, "Typed by other")
+      type_quote(view, 0, "One")
+      await(fn -> Brando.EditSessionEditors.shown_text(other, uid) == "Typed by one" end)
+      await(fn -> Brando.EditSessionEditors.shown_text(view, new) == "Typed by other" end)
+
+      push_save(view, "article_form", %{"stay" => true})
+      change_source_again(c, 2030)
+      for form <- [view, other], do: settle(form)
+      answer_submits(view)
+      for form <- [view, other], do: settle(form)
+
+      for form <- [view, other],
+          do:
+            assert(
+              for(at <- [uid, new], do: Brando.EditSessionEditors.shown_text(form, at)) == [
+                "Typed by one",
+                "Typed by other"
+              ]
+            )
+
+      saved = load(c.target.id)
+
+      assert {Enum.take(texts(saved), 2), Enum.map(saved.quotes, & &1.text)} ==
+               {["Typed by one", "Typed by other"], ["One"]}
+    end
+
+    # Each answer can bring another, as the blocks are collected again
+    defp answer_submits(%{proxy: {ref, _topic, _pid}} = view) do
+      receive do
+        {^ref, {:push_event, "b:submit", %{token: token}}} ->
+          push_save(view, "article_form", %{"token" => token})
+          answer_submits(view)
+      after
+        100 -> :ok
+      end
+    end
+
+    # It is between its two submits as the colleague's save is announced
+    test "a save doesn't put the source's text over what a colleague has translated and saved meanwhile",
+         %{conn: conn} = c do
+      c = with_quotes(c, ["En"], [])
+      [%{id: id}] = load(c.source.id).quotes
+
+      {:ok, _} =
+        SyncTest.update_article(c.source.id, %{title: "Nye sitater", quotes: [%{id: id, text: "Ett"}]}, c.current_user)
+
+      version = Translations.get_pending_version(Article, c.target.id)
+      view = open_version(conn, c.target.id, version)
+      {_other, other_conn} = other_conn()
+      other = open_version(other_conn, c.target.id, version)
+      type_field(view, "subtitle", "Subtitle")
+      push_save(view, "article_form", %{"stay" => true})
+
+      type_quote(other, 0, "One")
+      type_title(other, "New quotes")
+      save_and_stay(other)
+      assert {load(c.target.id).title, hd(load(c.target.id).quotes).text} == {"New quotes", "One"}
+      answer_submits(view)
+      saved = load(c.target.id)
+      assert {saved.title, hd(saved.quotes).text, saved.subtitle} == {"New quotes", "One", "Subtitle"}
+    end
+
+    test "a colleague's form has nothing of the source's left once the translation is independent", %{conn: conn} = c do
+      c = with_quotes(c, ["En"], [])
+      [%{id: id}] = load(c.source.id).quotes
+      quotes = [%{id: id, text: "Ett"}, %{text: "To"}]
+      {:ok, _} = SyncTest.update_article(c.source.id, %{year: 2024, quotes: quotes}, c.current_user)
+      version = Translations.get_pending_version(Article, c.target.id)
+      view = open_version(conn, c.target.id, version)
+      {_other, other_conn} = other_conn()
+      other = open_version(other_conn, c.target.id, version)
+      view |> element("button[phx-click='make_translation_independent']") |> render_click()
+
+      # What it had is unsaved work, which a page that comes now has too
+      {third, _html} = live_form(other_conn, "/admin/articles/update/#{c.target.id}", "article_form")
+      await(fn -> {shown_year(third), shown_quotes(third)} == {"2024", ["Ett", "To"]} end)
+
+      type_quote(view, 0, "One")
+      save_and_stay(view)
+      await(fn -> hd(load(c.target.id).quotes).text == "One" end)
+      settle(other)
+      type_title(other, "By other")
+      save_and_stay(other)
+      await(fn -> load(c.target.id).title == "By other" end)
+      assert Enum.map(load(c.target.id).quotes, & &1.text) == ["One", "To"]
+    end
+
+    # Typed, and typed back: the session has it still, as the save settled it
+    test "a text that was saved as it was is the source's new one, also after another field is typed in",
+         %{conn: conn} = c do
+      c = untranslated(c)
+      view = open_version(conn, c.target.id, Translations.get_pending_version(Article, c.target.id))
+      type_title(view, "Something else")
+      type_title(view, "Ny kilde")
+      save_and_stay(view)
+      rename_source(c, "Nyere kilde", 2030)
+      await(fn -> {shown_title(view), shown_year(view)} == {"Nyere kilde", "2030"} end)
+
+      type_field(view, "subtitle", "Subtitle")
+      assert shown_title(view) == "Nyere kilde"
+      save_and_stay(view)
+      await(fn -> load(c.target.id).subtitle == "Subtitle" end)
+      assert load(c.target.id).title == "Nyere kilde"
+    end
+
+    # Who opens the page later, or is back, can't know that it is from before
+    test "a text from before the source changed it is to review also when somebody who came later saves it",
+         %{conn: conn} = c do
+      c = untranslated(c)
+      version = Translations.get_pending_version(Article, c.target.id)
+      [path] = for %{path: "entry_blocks/" <> _ = path} <- version.work_items, do: path
+      view = open_version(conn, c.target.id, version)
+      type_title(view, "Typed title")
+      Brando.EditSessionEditors.type(view, first_block_uid(c), "Typed paragraph")
+
+      [join] = load(c.source.id).entry_blocks
+      set_text(join.block, "Nyere avsnitt")
+      rename_source(c, "Nyere kilde", 2030)
+      await(fn -> shown_year(view) == "2030" end)
+
+      {_other, other_conn} = other_conn()
+      other = open_version(other_conn, c.target.id, Translations.get_pending_version(Article, c.target.id))
+      await(fn -> shown_title(other) == "Typed title" end)
+      save_and_stay(other)
+      await(fn -> load(c.target.id).title == "Typed title" end)
+      assert for(at <- ["title", path], do: work(c, at)) == [{:review, nil}, {:review, nil}]
     end
 
     # It carries the older version's values (inert inputs submit too): they are

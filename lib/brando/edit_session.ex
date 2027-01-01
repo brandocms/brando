@@ -574,8 +574,9 @@ defmodule Brando.EditSession do
 
   `mode` is `:own_save` when the caller saved the state it fetched with
   `purpose: :save` (only the ops after that are replayed), `{:after, rev}`
-  for a given revision, and `:carry` when the rows were written outside the
-  session.
+  for a given revision, `:carry` when the rows were written outside the
+  session, and `:version` when nothing was written: a translation has another
+  pending version. The caller can be in the middle of a save then, which goes on.
 
   `left` is what an own save read and did not store
   (`BlockField.Settlement.after_save/3`): it stays pending.
@@ -589,15 +590,18 @@ defmodule Brando.EditSession do
           pid(),
           term(),
           Ground.t() | Ops.t(),
-          :own_save | {:after, non_neg_integer()} | :carry,
+          :own_save | {:after, non_neg_integer()} | :carry | :version,
           keyword()
         ) :: {:ok, map()} | {:error, term()}
   def rebase(session, field, rows, mode, opts \\ [])
 
-  def rebase(session, field, %Ground{} = ground, mode, opts) do
-    opts = [rows: ground.rows, over: Ground.over(ground)] ++ opts
+  def rebase(session, field, %Ground{version: version} = ground, :version, opts) when version != :unset,
+    do: settle(session, field, ground, [], opts)
 
-    case rebase(session, field, ground.base, mode, opts) do
+  def rebase(session, field, %Ground{} = ground, :version, opts), do: rebase(session, field, ground, :carry, opts)
+
+  def rebase(session, field, %Ground{} = ground, mode, opts) do
+    case rebase(session, field, ground.base, mode, on_ground(ground, opts)) do
       {:error, :unmarked} -> settle(session, field, ground, [], [outside: mode == :carry] ++ opts)
       result -> result
     end
@@ -620,9 +624,11 @@ defmodule Brando.EditSession do
   defp settle(session, field, ground, settled, opts) do
     with {:ok, %{state: state, base: base}} <- fetch(session, field, purpose: :settle) do
       left = Settlement.unsaved(state, settled, base, ground)
-      rebase(session, field, ground, :own_save, [left: left] ++ opts)
+      rebase(session, field, ground.base, :settle, on_ground(ground, [left: left] ++ opts))
     end
   end
+
+  defp on_ground(ground, opts), do: [rows: ground.rows, over: Ground.over(ground)] ++ opts
 
   @doc """
   Puts the block `fields` of a translation's session on the pending version there is now,
@@ -631,7 +637,7 @@ defmodule Brando.EditSession do
   """
   @spec on_version(pid(), struct(), [atom()] | :all) :: :ok
   def on_version(session, %schema{id: id}, fields \\ :all) do
-    rebase_fields(session, schema, id, :own_save, %{}, fields)
+    rebase_fields(session, schema, id, :version, %{}, fields)
     :ok
   end
 
@@ -966,7 +972,7 @@ defmodule Brando.EditSession do
       _state ->
         data =
           if purpose in [:save, :settle],
-            do: Data.mark_save(session.data, field, pid, now()),
+            do: Data.mark_save(session.data, field, if(purpose == :save, do: pid, else: {:settle, pid}), now()),
             else: session.data
 
         session = %{session | data: data}
@@ -997,6 +1003,7 @@ defmodule Brando.EditSession do
     mode =
       case mode do
         :own_save -> {:client, pid}
+        :settle -> {:client, {:settle, pid}}
         {:after, rev} -> {:after, rev, pid}
         :carry -> :carry
       end
