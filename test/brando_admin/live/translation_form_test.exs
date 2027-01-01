@@ -2130,6 +2130,44 @@ defmodule BrandoAdmin.TranslationFormTest do
       end
     end
 
+    # What is typed in a block takes a step more to its session than what the form is told
+    test "what is typed in a block just before its editor goes to a field is to review", %{conn: conn} = c do
+      c = untranslated(c)
+      view = open_version(conn, c.target.id, Translations.get_pending_version(Article, c.target.id))
+      [%{block: block}] = load(c.source.id).entry_blocks
+      uid = shown_uid(c, %{block: block})
+      render_hook(view, "block_focused", %{"uid" => uid, "field" => "f", "label" => "L"})
+      set_text(block, "Avsnitt, endret")
+      change_year(c, 2031)
+      await(fn -> shown_year(view) == "2031" end)
+
+      path = Brando.EditSessionEditors.text_path()
+      params = view |> render() |> form_params("#entry_block_form-#{uid}") |> put_in(path, "Paragraph")
+      typed = params |> Map.put("_target", path) |> Plug.Conn.Query.encode()
+
+      send_together(view, [
+        {"form", "validate_block", cid_of(view, "#entry_block_form-#{uid}"), typed},
+        {"hook", "focus", cid_of(view, "#article_form-el"), %{"field" => "article[title]"}}
+      ])
+
+      save_and_stay(view)
+      assert texts(load(c.target.id)) == ["Paragraph"]
+      assert work(c, "entry_blocks/#{block.uid}/refs/body/text") == {:review, nil}
+    end
+
+    # The second event is there before the first is handled, as it can be from a browser
+    defp send_together(view, events) do
+      Brando.EditSessionRejoin.hold(view)
+
+      for {type, event, cid, value} <- events do
+        payload = %{"type" => type, "event" => event, "cid" => cid, "value" => value}
+        send(view.pid, %Phoenix.Socket.Message{topic: "lv:" <> view.id, event: "event", ref: "0", payload: payload})
+      end
+
+      Brando.EditSessionRejoin.release(view)
+      settle(view)
+    end
+
     test "the field an editor is in is the source's once they leave it, and the others at once", %{conn: conn} = c do
       c = untranslated(c)
       view = open_version(conn, c.target.id, Translations.get_pending_version(Article, c.target.id))

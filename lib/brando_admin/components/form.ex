@@ -5524,7 +5524,9 @@ defmodule BrandoAdmin.Components.Form do
   # the field.
   def handle_event("focus", %{"field" => field}, socket) do
     if entry_field?(socket, field) do
-      socket = if socket.assigns[:focused_field] == field, do: socket, else: stand_on_version(socket)
+      # What was typed in a block is on its way to the session still (`:clear_block_focus`)
+      here? = socket.assigns.in_block? or socket.assigns[:focused_field] == field
+      socket = if here?, do: socket, else: stand_on_version(socket)
       {:noreply, socket |> focus_field(field) |> Translation.seen(EntryRows.shared_name(socket, field))}
     else
       {:noreply, socket}
