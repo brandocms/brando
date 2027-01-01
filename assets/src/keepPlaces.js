@@ -89,28 +89,36 @@ export function placeAdded() {
 // that the server sent is in, before a visit to a block begins. An editor in what came
 // in is drawn a moment later, and LiveView's own commands work on the next frame, so it
 // looks again then, unless the page is on its way elsewhere.
+const writesIn = el => !!el?.matches('input, textarea, select, [contenteditable="true"]')
+const shows = el => el.getClientRects().length > 0
+
 let holding = false
 export function holdPlace() {
-  const el = document.activeElement
-  if (holding || !el?.matches('input, textarea, select, [contenteditable="true"]')) return
-  const { top, bottom } = el.getBoundingClientRect()
-  if (bottom < 0 || top > window.innerHeight) return
-  const hold = () => el === document.activeElement && scrollBack(el, top)
+  const active = document.activeElement
+  if (holding || !writesIn(active)) return
+  // A code field scrolls in itself
+  const field = active.closest('.cm-editor') || active
+  const { top, bottom } = field.getBoundingClientRect()
+  if (!shows(field) || bottom < 0 || top > window.innerHeight) return
+  const around = []
+  for (let at = field.parentElement; at; at = at.parentElement) around.push(at)
+  const places = () => around.map(at => at.scrollTop).join()
+  const hold = () => active === document.activeElement && shows(field) && scrollBack(field, top, around)
   const visited = visits
   holding = true
   queueMicrotask(() => {
     holding = false
     hold()
-    const scrolled = window.scrollY
-    requestAnimationFrame(() => visits === visited && window.scrollY === scrolled && hold())
+    const before = places()
+    requestAnimationFrame(() => visits === visited && places() === before && hold())
   })
 }
 
 // Each scroller around it, from the inside out, takes what it can, in whole pixels as
 // Safari does. What is in a drawer doesn't go with the page.
-function scrollBack(el, top) {
-  for (let at = el.parentElement; at; at = at.parentElement) {
-    const moved = Math.round(el.getBoundingClientRect().top - top)
+function scrollBack(field, top, around) {
+  for (const at of around) {
+    const moved = Math.round(field.getBoundingClientRect().top - top)
     if (!moved) return
     const { overflowY, position } = getComputedStyle(at)
     if (at === document.scrollingElement || /auto|scroll/.test(overflowY)) at.scrollBy({ top: moved, behavior: 'instant' })

@@ -9,6 +9,13 @@ import { editorOf, quoteRows } from '../../test-support/richTextRows'
 test.describe('While a colleague changes the list around it', () => {
   test.setTimeout(120000)
 
+  // Chromium's own anchoring would hide whether the place is held
+  test.beforeEach(({ page }) => page.addInitScript(() => {
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync('html { overflow-anchor: none }')
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
+  }))
+
   const sentence = 'The harbour was quiet when the last boat came in at night. '
   const post = async (page, url, data = {}) => {
     const response = await page.request.post(url, { data })

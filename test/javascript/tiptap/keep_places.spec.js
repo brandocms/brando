@@ -25,6 +25,7 @@ const list = (ids, { id = 'list', attrs = 'data-sortable-id="rows"', render = ro
 
 async function open(page, html) {
   let socket, topic
+  let revision = 0
   const pushed = []
   await page.routeWebSocket('**/live/websocket*', ws => {
     socket = ws
@@ -33,17 +34,17 @@ async function open(page, html) {
       const reply = response => ws.send(JSON.stringify([join, ref, on, 'phx_reply', { status: 'ok', response }]))
       if (event === 'phx_join') {
         topic = on
-        reply({ rendered: { s: ['', ''], 0: html + drawn(0) }, liveview_version: '1.2.16' })
+        reply({ rendered: { s: ['', ''], 0: html + drawn(revision) }, liveview_version: '1.2.16' })
       } else if (event === 'event') pushed.push(reply)
       else reply({})
     })
   })
-  let revision = 0
   const drawn = number => `<output id="drawn">${number}</output>`
   await page.goto('/tiptap.html')
   await page.evaluate(async source => {
-    // Room to scroll above the first row and below the last
-    document.head.insertAdjacentHTML('beforeend', '<style>#phx-page{padding:2000px 0}.row{height:150px}</style>')
+    // Room to scroll above the first row and below the last. Chromium's own anchoring
+    // would hide whether the place is held.
+    document.head.insertAdjacentHTML('beforeend', '<style>html{overflow-anchor:none}#phx-page{padding:2000px 0}.row{height:150px}</style>')
     document.getElementById('fixture').innerHTML = '<div id="phx-page" data-phx-main data-phx-session="session" data-phx-static="static"></div>'
     const { default: initializeLiveSocket } = await import(source)
     window.heard = []
@@ -275,6 +276,39 @@ test('what is written in keeps its place in a drawer, and the page when it is ou
   await server.show(list('NABC'))
   expect(await scrolled()).toBe(0)
   expect(await now()).toMatchObject({ focused: true, caret: 7 })
+})
+
+test('the page stays when a colleague hides what is written in', async ({ page }) => {
+  const server = await open(page, list('ABC'))
+  await writeIn(page, 'B')
+  const before = await page.evaluate(() => window.scrollY)
+  await server.show(list('ABC', { render: id => row(id).replace('class="row"', `class="row"${id === 'B' ? ' hidden' : ''}`) }))
+  await expect(page.locator('#B')).toBeHidden()
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  expect(await page.evaluate(() => window.scrollY)).toBe(before)
+})
+
+test('a code field that scrolls in itself is held by its box', async ({ page }) => {
+  const code = id => `<div id="${id}-code" phx-update="ignore"><div class="cm-editor"><div class="cm-scroller" style="height:100px;overflow:auto"><div class="text cm-content" contenteditable="true" style="height:900px">A quiet harbour</div></div></div></div>`
+  const server = await open(page, list('ABC', { render: id => row(id, code) }))
+  await writeIn(page, 'B')
+  const box = () => page.locator('#B .cm-editor').evaluate(el => [Math.round(el.getBoundingClientRect().top), el.firstChild.scrollTop])
+  await page.locator('#B .cm-scroller').evaluate(el => { el.scrollTop = 200 })
+  const before = await box()
+  await server.show(list('NABC', { render: id => row(id, code) }))
+  expect(await box()).toEqual(before)
+})
+
+test('what the editor scrolls in the same frame stays', async ({ page }) => {
+  const drawer = ids => `<div id="drawer" style="position:fixed;inset:0 0 auto;height:400px;overflow:auto"><div style="padding:900px 0">${list(ids)}</div></div>`
+  const server = await open(page, drawer('ABC'))
+  await writeIn(page, 'B')
+  const scrolled = () => page.locator('#drawer').evaluate(el => el.scrollTop)
+  const before = await scrolled()
+  await page.evaluate(() => window.addEventListener('phx:update', () => requestAnimationFrame(() => { document.getElementById('drawer').scrollTop += 40 }), { once: true }))
+  await server.show(drawer('NABC'))
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  expect(await scrolled()).toBe(before + 150 + 40)
 })
 
 test('a text being composed goes on being composed', async ({ page, browserName }) => {
