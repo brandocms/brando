@@ -91,6 +91,9 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
     if (!epoch || !current() || !root.contains(input)) return false
     if ((!tiptap && !plain(input)) || !input.name || !form || bindings.has(input)) return false
     if (form !== hook.$form && form.getAttribute('phx-change') !== 'validate_block') return false
+    // The page is back, and the server would answer with a text without what was typed
+    // meanwhile. `brando:heard` follows when it has that.
+    if (hook.draftRecovery?.unheard(input)) return false
     const path = () => input.name.match(/[^\[\]]+/g)
     const key = identity(input)
     const field = {
@@ -256,6 +259,7 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
   if (epoch) {
     start()
     on('focusin', event => bind(event.target))
+    on('brando:heard', ({ target }) => target === document.activeElement && bind(target))
     for (const event of ['input', 'change']) on(event, e => {
       const field = bindings.get(e.target)
       if (!field) return

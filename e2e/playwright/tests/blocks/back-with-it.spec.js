@@ -123,7 +123,7 @@ test.describe('A page that is back from a server that stopped', () => {
     await expect.poll(texts).toEqual(all)
   })
 
-  for (const shared of ['off']) {
+  for (const shared of ['off', 'on']) {
     test(`two who write see all of both, with shared typing ${shared}`, async ({ page: ann, secondUserPage: bo }) => {
       const flag = async is => expect((await ann.request.post(`/e2e/collaborative-text/${is}`)).ok()).toBe(true)
       await flag(shared)

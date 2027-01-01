@@ -32,6 +32,9 @@ export default app => ({
       if (!this._held && (this._instance || (this._session && this._sessionRoot.brandoSession))) this.restartEditor()
     }
     this._sessionRoot?.addEventListener('brando:text-session', this._sessionChanged)
+    this.el.addEventListener('brando:heard', () => {
+      if (this._instance && !this._input.brandoText && this._sessionRoot?.dataset.textSession) this.restartEditor()
+    })
     // Only block-owned fields defer editing. Ordinary Blueprint inputs keep
     // their toolbar and editor available as soon as the form opens.
     if (this.el.dataset.tiptapType === 'block' || this.el.closest('.blocks-wrapper, .block-slot-drawer')) {
@@ -190,7 +193,8 @@ export default app => ({
         onCancelAi: request_id => this.pushEditorEvent('tiptap_ai_cancel', { request_id, tiptap_id: this.el.id }),
         onEditorCreated: editor => {
           this._editor = editor
-          if (this._restoreSelection) { editor.commands.setTextSelection(this._restoreSelection); this._restoreSelection = null }
+          const restored = this._restoreSelection
+          if (restored) { editor.commands.setTextSelection(restored); this._restoreSelection = null }
           editor.on('transaction', ({ transaction }) => {
             this._linkRange = mapRange(this._linkRange, transaction)
             this._footnoteRange = mapRange(this._footnoteRange, transaction)
@@ -209,6 +213,8 @@ export default app => ({
                 const point = this._activatePoint
                 const position = point && editor.view.posAtCoords({ left: point.left, top: editor.view.dom.getBoundingClientRect().top + point.offset })
                 if (signal) this.focusNow(Selection.atStart(editor.state.doc))
+                // Started over where its editor was writing
+                else if (restored) this.focusNow()
                 else editor.commands.focus(position?.pos ?? 'start')
                 this._activateAction?.()
               }

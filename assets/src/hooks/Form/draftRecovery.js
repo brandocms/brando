@@ -240,8 +240,12 @@ export default function draftRecovery(hook) {
     if (event.release || event.forget) asked = !!event.release
     tryAgain()
     showPending()
-    // No reply to a change will come for these
-    unheard.filter(input => !buffer.unheard(input)).forEach(pendingInputs.answered)
+    // No reply to a change will come for these. A shared text is joined once the server
+    // has what was typed in it (`textSession.js`).
+    for (const input of unheard.filter(input => !buffer.unheard(input))) {
+      pendingInputs.answered(input)
+      input.dispatchEvent(new Event('brando:heard', { bubbles: true }))
+    }
   })
   // The form before this one went as LiveView drew the page again, with typing
   // in it that isn't stored
@@ -257,6 +261,7 @@ export default function draftRecovery(hook) {
       showPending()
     },
     follows: buffer.follows,
+    unheard: input => buffer.unheard(input),
     // A push that is not LiveView's own of a form's change: its number
     number: () => buffer.number(),
     sent(input, number = push?.number) {
