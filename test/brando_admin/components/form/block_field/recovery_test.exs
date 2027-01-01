@@ -383,6 +383,32 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert {named(state, "a", 1), named(state, "a", 2)} == {nil, "Ann"}
     end
 
+    # One of two has its name for itself once the other is gone
+    for {name, left} <- [{"a third is taken out", [1, 2]}, {"the first is taken out", [2, 3]}, {"the second is", [1, 3]}] do
+      @tag left: left
+      test "two variables with one key are there once in a restored draft when #{name}", %{left: left} do
+        loaded = &Ecto.put_meta(&1, state: :loaded)
+        vars = [{"it", "one"}, {"it", "two"}, {"other", "three"}] |> vars() |> Enum.map(loaded)
+        block = loaded.(block("a", 10, vars: vars))
+        rows = [loaded.(%Page.Blocks{id: 1, block: block})]
+
+        form = fn vars ->
+          block = block |> Ecto.Changeset.change(anchor: "x") |> Ecto.Changeset.put_assoc(:vars, vars)
+          rows |> hd() |> Ecto.Changeset.change() |> Ecto.Changeset.put_assoc(:block, block)
+        end
+
+        {:ok, op} = Ops.field_op(form.(vars), form.(Enum.filter(vars, &(&1.id in left))), "a")
+        state = state(rows, [{op, by(@ann)}])
+        {back, []} = rows |> stored(state, @ann) |> again(rows)
+
+        for state <- [state, back] do
+          {:ok, params} = Ops.materialize_root(state, "a")
+          cast = Ops.with_saved_ids(params["block"], block)["vars"]
+          assert Enum.map(cast, & &1["id"]) == left
+        end
+      end
+    end
+
     test "typing in one of two variables with one key is never put in the other" do
       params = Ops.snapshot(%{"vars" => [%{"id" => 1, "key" => "photo"}, %{"id" => 2, "key" => "photo"}]})
       path = ~w(block vars 1 value)

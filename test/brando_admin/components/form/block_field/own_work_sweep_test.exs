@@ -61,6 +61,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     "gallery_object_overrides" => ["uid"]
   }
 
+  # Refs are read in the order of their module, whatever order they are in,
+  # and a caption by the picture it is for
+  @read_sorted ["refs", "gallery_object_overrides"]
+
   setup c do
     Process.put(:uids, {c.kind, 0})
     user = Factory.insert(:random_user, role: :superuser)
@@ -1683,29 +1687,50 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   # What the others have done since her page went away, which it hasn't shown her
   defp over_unseen(c, {mine, theirs, how}, there) do
     hers = for ops <- [mine.had, mine.ops], do: leaves(%{c | rows: c.first_rows}, ops)
-    [seen, _hers, was, now] = leaves = hers ++ for(ops <- there, do: leaves(c, ops))
+    [seen, hers, was, now] = leaves = hers ++ for(ops <- there, do: leaves(c, ops))
 
     for {{_uid, _address} = part, n} <- theirs.last,
         n >= 8,
         was[part] not in [seen[part], now[part]],
-        not beside?(part, leaves) and not alike?(was[part]),
+        not merged?(part, [mine.saved | leaves]) and not alike?(was[part]),
         # With the session gone nothing says of a value that is stored as ever that
         # somebody has put it back
         how != :left or was[part] != mine.saved[part],
-        do: "#{inspect(part)} is #{inspect(now[part])}, and #{inspect(was[part])} was there unseen"
+        do:
+          "#{inspect(part)} is #{inspect(now[part])}, and #{inspect(was[part])} was there unseen, " <>
+            "where she had #{inspect(seen[part])} and made #{inspect(hers[part])}"
   end
 
   # Rows that can't be told apart here are one value, and she can have changed another
   defp alike?(value), do: match?([%{} | _], value)
 
-  # A row she has put in is there beside theirs, and theirs beside the ones she has taken out
-  # (`LateWork`)
-  defp beside?(part, leaves) do
-    [seen, hers, was, now] = for leaves <- leaves, do: List.wrap(leaves[part])
-    kept = was -- (seen -- hers)
-    # Hers are in the order she gave them when nobody has moved one
-    moved? = for(row <- was, row in seen, do: row) != for(row <- seen, row in was, do: row)
-    listed?(part) and (only_added?(kept, now) or (not moved? and kept -- now == []))
+  # A list has what both did to it, as the doc of `Ops.merge_list/4` says. All of hers is
+  # done again in a session that began without it.
+  defp merged?({_uid, address} = part, leaves) do
+    [saved, seen, hers, was, now] = for leaves <- leaves, do: List.wrap(leaves[part])
+    merged = for from <- [seen, saved], do: merged(from, hers, was)
+    listed?(part) and now in if(Enum.at(address, -2) in @read_sorted, do: Enum.map(merged, &Enum.sort/1), else: merged)
+  end
+
+  # Without what either took out, in the order she gave the rows there were, or that they
+  # have by now when she moved none. Theirs go in first, and hers then.
+  defp merged(seen, hers, was) do
+    both = for row <- seen, row in hers, row in was, do: row
+    in_order = fn rows -> Enum.filter(rows, &(&1 in both)) end
+    rows = if in_order.(hers) == both, do: in_order.(was), else: in_order.(hers)
+    Enum.reduce([was, hers], rows, fn list, rows -> beside_neighbours(list -- (seen -- both), rows) end)
+  end
+
+  # After the nearest row before it that is still there, or before the nearest after it, or last
+  defp beside_neighbours(list, rows) do
+    for {row, n} <- Enum.with_index(list), row not in rows, reduce: rows do
+      rows ->
+        {before, [_row | after_it]} = Enum.split(list, n)
+        place = &Enum.find_index(rows, fn there -> there == &1 end)
+        above = before |> Enum.reverse() |> Enum.find_value(place)
+        below = Enum.find_value(after_it, place)
+        List.insert_at(rows, if(above, do: above + 1, else: below || length(rows)), row)
+    end
   end
 
   defp siblings_of({:reorder, _uids}, ops), do: ops.order
@@ -2293,9 +2318,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     else
       above = Enum.drop(address, -1)
       in_rows = Enum.zip_with(rows, names, &[{[{key, &2}], true} | leaves_in(&1, [{key, &2}], galleries)])
-      # Refs are read in the order of their module, whatever order they are in,
-      # and a caption by the picture it is for
-      listed = if key in ["refs", "gallery_object_overrides"], do: Enum.sort(names), else: names
+      listed = if key in @read_sorted, do: Enum.sort(names), else: names
       [{address ++ [:rows], listed} | for({below, value} <- Enum.concat(in_rows), do: {above ++ below, value})]
     end
   end
