@@ -2545,31 +2545,30 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   @doc """
   What `op` sets in rows that somebody has taken out of its block, in `state`: the address
-  of each, and the value. It is its author's to look at. `picked?` tells whether the metas
-  of an entry are of one of the identifiers it is given (`IdentifierMetas.keys/1`).
+  of each, and the value. It is its author's to look at.
   """
-  @spec set_in_gone_rows(t(), op(), (String.t(), [term()] -> boolean())) :: [{[Authors.step()], term()}]
-  def set_in_gone_rows(state, {:set_field, uid, path, value, rev}, picked?),
-    do: set_in_gone_rows(state, {:set_fields, uid, [{path, value}], rev}, picked?)
+  @spec set_in_gone_rows(t(), op()) :: [{[Authors.step()], term()}]
+  def set_in_gone_rows(state, {:set_field, uid, path, value, rev}),
+    do: set_in_gone_rows(state, {:set_fields, uid, [{path, value}], rev})
 
-  def set_in_gone_rows(%__MODULE__{} = state, {:set_fields, uid, changes, _rev}, picked?) do
+  def set_in_gone_rows(%__MODULE__{} = state, {:set_fields, uid, changes, _rev}) do
     {diff, saved} = {own_diff(state, uid), saved_row_lists(state, uid)}
     picks = diff["block_identifiers"] || saved["block_identifiers"]
 
     for {path, value} <- changes,
         value not in [nil, "", IdentifierMetas.removed()],
         address = List.delete(Authors.address(path), "block"),
-        in_gone_row?(address, diff, state.removed_rows[uid], saved) or unpicked?(address, picks, picked?),
+        in_gone_row?(address, diff, state.removed_rows[uid], saved) or unpicked?(address, picks),
         do: {address, value}
   end
 
-  def set_in_gone_rows(_state, _op, _picked?), do: []
+  def set_in_gone_rows(_state, _op), do: []
 
   # None may have been stored for the entry that could say that they went
-  defp unpicked?(["identifier_metas", entry, _field | _], picks, picked?) when is_list(picks),
-    do: not picked?.(entry, ids_of_picks(picks))
+  defp unpicked?(["identifier_metas", entry, _field | _], picks) when is_list(picks),
+    do: not IdentifierMetas.picked?(entry, picks)
 
-  defp unpicked?(_address, _picks, _picked?), do: false
+  defp unpicked?(_address, _picks), do: false
 
   @doc """
   Where the metas at `address` are as something in the row of the identifier `id`: they have

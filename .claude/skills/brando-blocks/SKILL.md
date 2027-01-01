@@ -290,7 +290,7 @@ So params for a copy of a block have to leave it out (`rename_block/2`,
   place. Its author gets it as a draft, on offer with the text to copy
   (`keep_typed_in_gone/3` in `BlockField`): told by the block's form when that knows the row
   is gone (`keep_typed/3` in `Block.Events`), else when the op comes back from the session
-  (`Ops.set_in_gone_rows/3`). It is set nowhere. Typed again, it takes the place of the offer
+  (`Ops.set_in_gone_rows/2`). It is set nowhere. Typed again, it takes the place of the offer
   before (`Drafts.typed_again/3`).
 - A page posts the inputs for a list's order and for a removal with everything else. They say
   what its editor does when the event names them (`PostedList.order/5`).

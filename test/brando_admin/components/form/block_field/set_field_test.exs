@@ -784,7 +784,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
     end
 
     # A removal and another editor's value for the entry it removed: the value is nowhere,
-    # in either order. It is its author's to have back (`Ops.set_in_gone_rows/3`).
+    # in either order. It is its author's to have back (`Ops.set_in_gone_rows/2`).
     test "a value set for an entry another editor removed stays away", c do
       [intro | _] = rows = put_metas(c.work, @metas)
 
@@ -809,7 +809,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.SetFieldTest do
       assert saved_metas(c.work) == Map.take(@metas, [@two])
 
       assert [{["identifier_metas", @one, "day"], "by B"}] =
-               rows |> Ops.from_entry_blocks() |> apply!(left) |> Ops.set_in_gone_rows(by_b, fn _entry, _ids -> true end)
+               rows |> Ops.from_entry_blocks() |> apply!(left) |> Ops.set_in_gone_rows(by_b)
     end
 
     # An editor takes an entry out and picks it again: its inputs are blank. The stored

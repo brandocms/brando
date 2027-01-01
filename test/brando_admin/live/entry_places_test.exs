@@ -844,5 +844,21 @@ defmodule BrandoAdmin.EntryPlacesTest do
       offer = a |> element("[data-testid=draft-panel]") |> render()
       for place <- [:cell, :block_picture, :picked, :block], do: assert(offer =~ "#{place} 1 by Ann")
     end
+
+    # A session that has just begun has the block as it is stored
+    for place <- [:cell, :block_picture, :picked] do
+      @tag place: place
+      test "are so for a page that typed in a #{place} offline also once the session is gone", c do
+        {a, b} = editors(c)
+        html = leave(a)
+        take_out(b, c.place, 1)
+        save(b)
+        ended(c, [b])
+        a = back(c, :ann, html, [typed_offline(html, c.place, 1, "#{c.place} by Ann")])
+        agree([a], %{c.place => ~w(one three)})
+        a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+        assert a |> element("[data-testid=draft-panel]") |> render() =~ "#{c.place} by Ann"
+      end
+    end
   end
 end

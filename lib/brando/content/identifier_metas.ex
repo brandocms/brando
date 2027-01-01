@@ -41,6 +41,10 @@ defmodule Brando.Content.IdentifierMetas do
     for {schema, id} <- Repo.all(entries), do: "#{inspect(schema)}_#{id}"
   end
 
+  @doc "Whether what is under `entry` is the metadata of one of `picks`, a block's `block_identifiers` as params"
+  @spec picked?(String.t(), [map()]) :: boolean()
+  def picked?(entry, picks), do: entry in keys(for(pick <- picks, do: pick["identifier_id"]))
+
   @doc "The ID of the identifier that the metadata at `entry` is of, nil when there is none any more"
   @spec identifier_id(String.t()) :: pos_integer() | nil
   def identifier_id(entry) do

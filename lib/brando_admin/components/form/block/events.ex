@@ -930,7 +930,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     rows = for {name, index} <- Enum.with_index(order), into: %{}, do: {"#{index}", there[name]}
     shown = Enum.map(shown, &elem(&1, 1))
     entry = meta_entry(target)
-    gone? = entry != nil and shown -- now != [] and entry not in IdentifierMetas.keys(now)
+    gone? = entry != nil and shown -- now != [] and not IdentifierMetas.picked?(entry, Map.values(there))
     params = if shown == now, do: params, else: keep_metas(params, {entry, gone?}, block)
     params = Map.replace_lazy(params, "identifier_metas", &follow_picks(&1, now, order))
     params = Map.drop(params, ~w(drop_block_identifier_ids sort_block_identifier_ids))

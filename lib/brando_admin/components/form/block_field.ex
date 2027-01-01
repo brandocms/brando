@@ -115,7 +115,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   alias Brando.Content.Blocks, as: ContentBlocks
   alias Brando.Content.BlockSlots
   alias Brando.Content.BlockSlots.Lifecycle, as: CollectionLifecycle
-  alias Brando.Content.IdentifierMetas
   alias Brando.Content.Ref
   alias Brando.EditSession
   alias Brando.EditSession.Entry
@@ -1145,8 +1144,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp bring_own(socket, _info, _loaded, _opts), do: socket
 
-  defp set_in_gone_rows(state, op), do: Ops.set_in_gone_rows(state, op, &(&1 in IdentifierMetas.keys(&2)))
-
   # What this editor typed in a row, or for a picture, that a colleague had taken out: as far
   # as the form knew when the page sent it, or before the session had it
   defp keep_typed_in_gone(socket, uid, typed) do
@@ -1421,7 +1418,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp handle_session_message(%{assigns: %{edit_session: %Replica{} = replica}} = socket, %{kind: :op} = message) do
     case Replica.receive_op(replica, message) do
       {:own, confirmed} ->
-        typed = set_in_gone_rows(replica.confirmed, message.op)
+        typed = Ops.set_in_gone_rows(replica.confirmed, message.op)
         socket |> assign(:edit_session, confirmed) |> keep_typed_in_gone(List.first(Ops.op_uids(message.op)), typed)
 
       {:remote, replica, displayed} ->
@@ -2634,9 +2631,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
         Ops.fetch_part(params, address) in [{:ok, input.value}, if(input.value == "", do: :error)] ->
           {[], :ok}
-
-        set_in_gone_rows(socket.assigns.block_ops, {:set_field, uid, path, input.value, nil}) != [] ->
-          {[], :gone}
 
         # What a colleague has typed since the page went away stays there
         over = changed_since(socket, uid, path, Ops.fetch_part(params, address), shown(input, address)) ->

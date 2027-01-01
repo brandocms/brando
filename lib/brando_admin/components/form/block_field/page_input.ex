@@ -30,12 +30,19 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
     with [first | _] = path when first not in @not_typed <- block_path(path),
          false <- first in Ops.not_input(),
          address when address != :error <- named(path, List.wrap(rows), with_empty_captions(params), []),
+         true <- picked?(address, params),
          {:ok, op_path} <- address |> in_caption(params) |> Settlement.path(params) do
       {:ok, address, op_path}
     else
       _ -> :error
     end
   end
+
+  # A note is in no row, but of an entry that the block has
+  defp picked?(["identifier_metas", entry | _], params),
+    do: IdentifierMetas.picked?(entry, List.wrap(params["block_identifiers"]))
+
+  defp picked?(_address, _params), do: true
 
   @doc "`value` at the address and path of `input_path/3`, as a change of an op."
   @spec change([Authors.step()], Ops.field_path(), term(), Ops.params()) :: {Ops.field_path(), term()}

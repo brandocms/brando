@@ -2936,7 +2936,7 @@ defmodule BrandoAdmin.Components.Form.Block do
 
   @doc """
   Says what was typed for something in the block that is gone, from a component in it: its
-  address and the value of each (`Ops.set_in_gone_rows/3`).
+  address and the value of each (`Ops.set_in_gone_rows/2`).
   """
   def typed_in_gone_row(socket, typed) do
     {module, id} = socket.assigns.target_ref
