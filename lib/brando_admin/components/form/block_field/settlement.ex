@@ -246,9 +246,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   """
   @spec complete((-> value)) :: {value, boolean()} when value: term()
   def complete(fun) do
-    Process.put(@complete, true)
+    around = Process.put(@complete, true)
     value = fun.()
-    {value, Process.delete(@complete)}
+    complete? = Process.delete(@complete)
+    if around != nil, do: Process.put(@complete, around and complete?)
+    {value, complete?}
   end
 
   @doc """

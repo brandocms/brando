@@ -830,5 +830,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
       assert {copied, false} = copied(ops, Unwritable)
       assert anchors(copied) == [{"a", nil}, {"b", nil}, {"c", "ann"}]
     end
+
+    # What an editor brings back is copied block by block, each of them asked about too
+    @tag :capture_log
+    test "is told of around what was copied in between" do
+      fails = fn -> Settlement.attempt("a block", nil, fn -> raise "no copy" end) end
+
+      assert Settlement.complete(fn -> Settlement.complete(fn -> 1 end) end) == {{1, true}, true}
+      assert Settlement.complete(fn -> Settlement.complete(fails) end) == {{nil, false}, false}
+      assert Settlement.complete(fn -> {fails.(), Settlement.complete(fn -> 1 end)} end) == {{nil, {1, true}}, false}
+    end
   end
 end
