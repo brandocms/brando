@@ -9,6 +9,7 @@ defmodule BrandoAdmin.Components.Form.Block.TableRows do
   then, and goes nowhere once it is removed.
   """
 
+  alias Brando.Content.TableRow
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias Ecto.Changeset
@@ -19,9 +20,8 @@ defmodule BrandoAdmin.Components.Form.Block.TableRows do
     do: block |> SubformHelpers.current_entries(:table_rows) |> Enum.map(&Changeset.change/1)
 
   @doc """
-  The key of each of `rows`: `row-<sync uid>`. A saved row without a sync uid
-  of its own (stored before rows had one, or copied with another's) is
-  `id-<id>` until a save gives it one.
+  The key of each of `rows`: `row-<sync uid>` (`Brando.Content.TableRow.name/1`). A
+  saved row that was copied with another's sync uid is `id-<id>`.
   """
   @spec keys([Changeset.t()]) :: [String.t()]
   def keys(rows) do
@@ -41,9 +41,8 @@ defmodule BrandoAdmin.Components.Form.Block.TableRows do
     index && {index, Enum.at(keys, index)}
   end
 
-  # A saved row stored without one gets one when it is cast, its own once saved
   defp sync_uid(%Changeset{data: %{id: nil}} = row), do: Changeset.get_field(row, :sync_uid)
-  defp sync_uid(%Changeset{data: data}), do: Map.get(data, :sync_uid)
+  defp sync_uid(%Changeset{data: data}), do: TableRow.name(data)
 
   @doc "The key of the row in `rows` that `params`, a row as the browser posts it, is; nil for none."
   @spec posted_key(map(), [Changeset.t()]) :: String.t() | nil

@@ -44,4 +44,17 @@ defmodule Brando.Content.TableRow do
       translate :plural, t("table rows")
     end
   end
+
+  @doc """
+  What names a row in its table for as long as it is there: its `sync_uid`, or `r` and
+  its ID when it was stored without one. Given as a struct or params. A row that is not
+  stored yet and has no `sync_uid` has no name: `nil`.
+  """
+  @spec name(struct() | map()) :: String.t() | nil
+  def name(row), do: with(nil <- value(row, :sync_uid), id when id != nil <- value(row, :id), do: "r#{id}")
+
+  defp value(row, key) do
+    value = Map.get(row, key) || Map.get(row, to_string(key))
+    if value != "", do: value
+  end
 end

@@ -7,7 +7,8 @@ defmodule Brando.Content.VarGuard do
   On a block's vars and table rows (`Brando.Content.Block.block_changeset/3`
   and `recursive_block_changeset/4`), so every write that casts blocks gets it:
 
-    * a saved var keeps its stored type, key and options.
+    * a saved var keeps its stored type, key and options. One that is reset in the
+      block editor asks for others, and gets those of its definition.
     * a new var takes its type and options from the definition of its key: the
       block's module for a block var, the module's table template for a row
       var. A new var whose key has no definition is left out.
@@ -44,7 +45,8 @@ defmodule Brando.Content.VarGuard do
   def definitions(%Changeset{params: params, data: block} = changeset, opts \\ []) do
     restore? = Keyword.get(opts, :restore, false)
     copy? = Keyword.get(opts, :copy, false)
-    new_vars? = new_var?(params["vars"], loaded(block, :vars))
+    saved = loaded(block, :vars)
+    new_vars? = new_var?(params["vars"], saved)
     saved_cells = block |> loaded(:table_rows) |> Enum.flat_map(&loaded(&1, :vars))
     new_cells? = params["table_rows"] |> rows() |> Enum.any?(&new_var?(param(&1, "vars"), saved_cells))
     module = if new_vars? or new_cells?, do: module(changeset)
@@ -94,10 +96,11 @@ defmodule Brando.Content.VarGuard do
   @doc """
   `var` as it may be cast from `attrs`, and the fields to leave out of the cast.
 
-  A saved var keeps its type, key and options. A new var starts from the
-  definition of its key in `definitions` (type, options and default value, so
-  a default is not taken for a value an editor sent), or is `:refused` without
-  one. Restoring a revision (`restore?`) brings a var the module no longer
+  A saved var keeps its type, key and options. One that is reset (`"reset"` in `attrs`,
+  which no form sends) takes the ones of its definition, and its default when the value
+  it has or gets doesn't fit them. A new var starts from the definition of its key in
+  `definitions` (type, options and default value, so a default is not taken for a value
+  an editor sent), or is `:refused` without one. Restoring a revision (`restore?`) brings a var the module no longer
   defines back as it was: History is how a leftover dropped by
   `Brando.Content.StaleBlocks` returns, it renders nowhere, and revisions only
   hold what a guarded save or the server wrote. With `definitions` `nil`, for a
@@ -107,7 +110,7 @@ defmodule Brando.Content.VarGuard do
   def hold(var, attrs, definitions) do
     cond do
       saved?(var) ->
-        {var, [:type, :key, :options]}
+        hold_saved(var, attrs, definitions)
 
       is_nil(definitions) ->
         {var, []}
@@ -122,6 +125,40 @@ defmodule Brando.Content.VarGuard do
         :refused
     end
   end
+
+  defp hold_saved(var, attrs, definitions) do
+    held = [:type, :key, :options]
+    var = Changeset.change(var)
+
+    case reset?(attrs) && definitions && definitions.by_key[var.data.key] do
+      %{type: type, options: options, value: value} ->
+        values = [Map.get(attrs, "value", var.data.value), value]
+        value = Enum.find(values, &fits?(%{type: type, options: options || [], value: &1}))
+
+        var =
+          var |> Changeset.put_change(:type, type) |> put_options(options || []) |> Changeset.put_change(:value, value)
+
+        {var, [:value | held]}
+
+      _ ->
+        {var, held}
+    end
+  end
+
+  defp reset?(attrs), do: match?(%{"reset" => true}, attrs)
+
+  @doc """
+  Whether `params`, what the edit session has of the saved var `var`, are of one that was
+  reset: it has the type and options of its definition then. Nothing else changes those.
+  """
+  @spec redefined?(map(), struct()) :: boolean()
+  def redefined?(params, var) do
+    to_string(params["type"] || var.type) != to_string(var.type) or
+      (is_list(params["options"]) and Enum.map(params["options"], &option/1) != Enum.map(var.options || [], &option/1))
+  end
+
+  defp option(option), do: {param(option, "value"), with(%{} = label <- param(option, "label"), do: stringed(label))}
+  defp stringed(label), do: Map.new(label, fn {language, text} -> {to_string(language), text} end)
 
   defp seed(%Changeset{} = changeset, definition), do: %{changeset | data: seed(changeset.data, definition)}
 
@@ -142,14 +179,14 @@ defmodule Brando.Content.VarGuard do
   def clear_copied_value(var, _definitions), do: var
 
   defp value_fits?(%Changeset{} = var) do
-    stored = %{
+    fits?(%{
       type: Changeset.get_field(var, :type),
       value: Changeset.get_field(var, :value),
       options: Changeset.get_embed(var, :options, :struct)
-    }
-
-    stored |> Brando.Color.clear_invalid_var() |> ValidateValue.clear_invalid() == stored
+    })
   end
+
+  defp fits?(var), do: var |> Brando.Color.clear_invalid_var() |> ValidateValue.clear_invalid() == var
 
   @doc """
   `changeset` without the params of its `held` fields: a form reads a field's
@@ -325,10 +362,10 @@ defmodule Brando.Content.VarGuard do
 
   # An id the owner does not have (a restored revision's row, since deleted)
   # is a new row as well. An unsaved var the owner already holds (a child block
-  # casts over its applied state) has no id to compare with.
+  # casts over its applied state) has no id to compare with. One that is reset is as new.
   defp new_var?(vars, saved) do
     ids = for %{id: id} when not is_nil(id) <- saved, into: MapSet.new(), do: to_string(id)
-    vars |> rows() |> Enum.any?(&(not MapSet.member?(ids, to_string(param(&1, "id")))))
+    vars |> rows() |> Enum.any?(&(reset?(&1) or to_string(param(&1, "id")) not in ids))
   end
 
   defp loaded(owner, relation) do

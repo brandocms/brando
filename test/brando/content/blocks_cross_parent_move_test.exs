@@ -74,7 +74,7 @@ defmodule Brando.Content.BlocksCrossParentMoveTest do
 
   # The move BlockField's move_child sends
   defp move(ops, child, parent_uid) do
-    {:ok, ops} = Ops.apply_op(ops, {:move_to_parent, child.uid, parent_uid, 0, Ops.saved_names(child)})
+    {:ok, ops} = Ops.apply_op(ops, {:move_to_parent, child.uid, parent_uid, 0})
     ops
   end
 

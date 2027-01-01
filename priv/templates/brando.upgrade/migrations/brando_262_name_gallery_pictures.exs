@@ -19,13 +19,16 @@ defmodule Brando.Repo.Migrations.Brando262NameGalleryPictures do
   end
 
   def down do
-    refuse_while_unsaved!()
-
     for prefix <- prefixes() do
       alter table(:galleries_gallery_objects, prefix: prefix) do
         remove_if_exists :uid, :text
       end
     end
+
+    # Before the drafts' tables are locked: a save writes a gallery first, and its draft
+    # after. The refusal brings the names back.
+    flush()
+    refuse_while_unsaved!()
   end
 
   # As `brando_261` is

@@ -13,6 +13,7 @@ defmodule Brando.Content.Block do
 
   use Gettext, backend: Brando.Gettext
 
+  alias Brando.Content.TableRow
   alias Brando.Content.VarAttrs
   alias Brando.Content.VarGuard
   alias Brando.Galleries.GalleryObject
@@ -175,7 +176,7 @@ defmodule Brando.Content.Block do
   # Relations whose rows `drop_vanished_rows/3` checks, and the keys that
   # only name a row.
   @row_relations [:table_rows, :vars, :refs]
-  @identity_keys ~w(id uid key sync_uid)
+  @identity_keys ~w(id uid key sync_uid twin_id)
 
   def block_changeset(block, attrs, user) do
     attrs = drop_vanished_rows(attrs, block, @row_relations)
@@ -352,11 +353,12 @@ defmodule Brando.Content.Block do
   end
 
   # A new row is the one its params name, through every cast from the one
-  # that adds it to the save. A saved row's sync uid is its own, once it is
-  # stored with one.
-  defp put_table_row_sync_uid(%{params: params} = changeset) do
+  # that adds it to the save. A saved row's sync uid is its own, or made from its
+  # ID when it was stored without one (`TableRow.name/1`).
+  defp put_table_row_sync_uid(%{params: params, data: data} = changeset) do
     cond do
       row_sync_uid(changeset) -> changeset
+      name = TableRow.name(data) -> put_change(changeset, :sync_uid, name)
       valid_uid?(params["sync_uid"]) -> put_change(changeset, :sync_uid, params["sync_uid"])
       true -> put_change(changeset, :sync_uid, Brando.Utils.generate_uid())
     end

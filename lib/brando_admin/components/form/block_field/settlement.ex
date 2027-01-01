@@ -117,9 +117,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     uids = MapSet.new(Map.keys(state.authors))
     before = Ops.from_entry_blocks(loaded)
     {then, now} = {blocks(loaded, uids), blocks(rows, uids)}
-    # As `left/5` names the rows
-    named = Ops.with_lasting_names(state, before)
-    marks = &(named |> Ops.marks(&1) |> Authors.from_block())
+    marks = &(state |> Ops.marks(&1) |> Authors.from_block())
     settled? = &(not nobodys?(marks.(&1), &2, &3) or saved_since?(then[&1], now[&1], &2))
     state(loaded, left(state, {before, loaded}, loaded, %{stored: then}, settled?))
   end
@@ -170,8 +168,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   # `saved` are the rows `before` was made of, where they are at hand.
   defp left(state, {before, saved}, rows, trees, settled?) do
     stored = Ops.from_entry_blocks(rows)
-    # A block that moved has been written with new rows
-    state = Ops.with_lasting_names(state, before)
 
     pending? = fn uid, part ->
       operations = Ops.marks(state, uid)[part]
@@ -357,7 +353,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   defp whole(params, was), do: BlockField.fill_moved(params, Enum.map(Map.values(was), &%{block: &1}), :system)
 
   defp authors_in(state, %{"uid" => uid} = block, was) do
-    own = if was[uid], do: Ops.moved_authors(state, uid, block, &was[&1]), else: state.authors
+    own = if was[uid], do: Ops.moved_authors(state, uid, block), else: state.authors
     Enum.reduce(block["children"], Map.take(own, [uid]), &Map.merge(&2, authors_in(state, &1, was)))
   end
 
@@ -371,8 +367,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     for {uid, whose} <- placed,
         parent = state.parents[uid],
         parent != Map.get(stored.parents, uid, before.parents[uid]) do
-      if block = blocks[uid],
-        do: {{:move_to_parent, uid, parent, :end, Ops.saved_names(block)}, whose},
+      if blocks[uid],
+        do: {{:move_to_parent, uid, parent, :end}, whose},
         else: {{:set_fields, uid, [], nil}, whose}
     end
   end
@@ -482,7 +478,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     fn list ->
       case {trees[:before], before.row_order[uid], list} do
         {%{^uid => block}, _, _} -> rows_at(block, list)
-        {_, %{} = known, [key]} when is_map_key(known, key) -> Enum.map(known[key], &%{"id" => &1})
+        {_, %{} = known, [key]} when is_map_key(known, key) -> known[key]
         _ -> rows_at(trees.stored[uid], list)
       end
     end
@@ -552,14 +548,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
           {:ok, path} <- [path(list, stored)],
           do:
             {of_kind(path, list, diff), list_change(list, diff, known_rows.(list), stored, left),
-             for(part <- left, in_list?.(elem(part, 0), list), into: %{}, do: stored_name(part, left, stored))}
+             Map.filter(left, fn {part, _operations} -> in_list?.(part, list) end)}
 
     from_fields =
       for {address, operations} <- left,
           not Enum.any?(lists, &in_list?.(address, &1)),
           {:ok, path} <- [path(address, stored)],
           {:ok, value} <- [Ops.fetch_part(diff, address)],
-          do: {of_kind(path, address, diff), value, Map.new([stored_name({address, operations}, left, stored)])}
+          do: {of_kind(path, address, diff), value, %{address => operations}}
 
     from_lists ++ from_fields
   end
@@ -699,28 +695,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   defp path([key | rest], %{} = stored, path, level), do: path(rest, stored[key], [key | path], level)
   defp path([_ | _] = rest, _stored, path, _level), do: {:ok, Enum.reverse(path) ++ rest}
 
-  defp stored_name({address, operations}, left, stored) do
-    {names, _} =
-      address
-      |> Enum.with_index(1)
-      |> Enum.map_reduce(stored, fn
-        {{key, name} = step, n}, %{} = stored ->
-          row = stored[key] |> List.wrap() |> Ops.find_item(name)
-          # An added row is another one, though a saved one can have its name
-          if row == nil or is_map_key(left, Enum.take(address, n)),
-            do: {step, nil},
-            else: {{key, Ops.row_key(row, key)}, row}
-
-        {key, _n}, %{} = stored when is_binary(key) ->
-          {key, stored[key]}
-
-        {step, _n}, _stored ->
-          {step, nil}
-      end)
-
-    {names, operations}
-  end
-
   ## Proof
 
   defp stored?(trees, uid, address) do
@@ -760,10 +734,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     case Ops.fetch_part(block, address) do
       :error -> nil
       {:ok, _row} when is_tuple(last) -> :there
-      {:ok, [_ | _] = rows} -> rows |> Enum.map(&Ops.lasting_name(&1, last)) |> in_order(last) |> names_or(rows)
+      {:ok, [_ | _] = rows} -> rows |> Enum.map(&lasting_name(&1, last)) |> in_order(last) |> names_or(rows)
       {:ok, value} -> comparable(value)
     end
   end
+
+  # Two variables with one key have other ids in a block that was written anew
+  defp lasting_name(%{"twin_id" => _} = var, key), do: Ops.row_key(Map.take(var, ["key"]), key)
+  defp lasting_name(row, key), do: Ops.row_key(row, key)
 
   # A block's refs are read in the order of its module, whatever order they were
   # written in

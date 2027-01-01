@@ -141,7 +141,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
 
       # An op has the data of the ref as the form had it
       %{"refs" => [%{"data" => data}]} = Ops.block_params(hd(loaded).block)
-      in_ref = &["block", {:at, "refs", {"id", 1}, [%{"id" => 1}]}, {:map, "data", data}, "data", &1]
+      in_ref = &["block", {:at, "refs", {"uid", "r"}, [%{"id" => 1, "uid" => "r"}]}, {:map, "data", data}, "data", &1]
       set = &{:set_field, "a", in_ref.(&1), &2, 7}
       now = state(held, [{set.("type", :lede), by(:bob, 1)}])
 
@@ -223,7 +223,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
       ref = %Ref{id: 1, uid: "r", name: "body", data: text(:paragraph)}
       rows = [entry_block("a", 1, refs: [ref]), entry_block("box", 2, type: :container)]
       held = Ops.from_entry_blocks(rows)
-      move = {:move_to_parent, "a", "box", 0, Ops.saved_names(hd(rows).block)}
+      move = {:move_to_parent, "a", "box", 0}
       reset = &{:set_field, "a", ["block", "refs"], {:list, [%{"id" => 1, "uid" => "r"}], [new_ref(&1, &1)]}, nil}
 
       now = state(held, [{described("a", "Bob"), by(:bob, 1)}])
@@ -273,7 +273,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
       picture = %PictureBlock{type: "picture", data: %PictureBlock.Data{title: "Bob"}}
       [loaded, saved] = for data <- [media, picture], do: [entry_block("a", 1, refs: [slot.(data)])]
       held = Ops.from_entry_blocks(loaded)
-      in_data = ["block", {:at, "refs", {"id", 1}, []}, {:map, "data", %{}}]
+      in_data = ["block", {:at, "refs", {"uid", "r"}, []}, {:map, "data", %{}}]
       kind = &{:set_field, "a", in_data ++ ["type"], &1, nil}
       blocks = {:set_field, "a", in_data ++ ["data", "available_blocks"], ["picture"], nil}
       title = {:set_field, "a", in_data ++ ["data", "title"], "Ann", nil}
@@ -296,7 +296,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
       ]
 
       held = Ops.from_entry_blocks(rows)
-      text = {:set_field, "a", ["block", {:at, "refs", {"id", 1}, []}, {:map, "data", %{}}, "data", "text"], "Ann", nil}
+
+      text =
+        {:set_field, "a", ["block", {:at, "refs", {"uid", "r"}, []}, {:map, "data", %{}}, "data", "text"], "Ann", nil}
+
       reset = {:set_field, "a", ["block", "refs"], {:list, [%{"id" => 1, "uid" => "r"}], [new_ref("new", "New")]}, nil}
       now = state(held, [{reset, by(:bob, 1)}, {{:delete, "b"}, by(:bob, 2)}])
 
@@ -313,7 +316,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
       assert after_it.order == ["a", "b"]
 
       saved = [List.last(rows)]
-      into = {:move_to_parent, "b", "a", 0, Ops.saved_names(hd(saved).block)}
+      into = {:move_to_parent, "b", "a", 0}
       {after_it, left} = late(held, Ops.from_entry_blocks(saved), saved, pending: [restore, into], loaded: rows)
       assert after_it.order == ["b"]
       assert %{"b" => %{"place" => %{"parent" => "a"}}} = left
@@ -375,8 +378,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
       assert {names(after_it), left} == {[2], %{}}
 
       typed =
-        {:set_field, "a", ["block", {:at, "table_rows", {"id", 1}, []}, {:at, "vars", {"id", 10}, []}, "value"], "Al",
-         nil}
+        {:set_field, "a",
+         ["block", {:at, "table_rows", {"sync_uid", "r1"}, []}, {:at, "vars", {"key", "name"}, []}, "value"], "Al", nil}
 
       {after_it, left} = late(held, state(c.rows, [{typed, by(:bob, 1)}]), c.rows, began: [])
       assert names(after_it) == [1, 2]
@@ -399,11 +402,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
     end
 
     test "have the cell somebody has changed when an editor's change is to all of them", c do
-      in_row = &["block", {:at, "table_rows", &1, []} | &2]
-      cell = &{:set_field, "a", in_row.({"id", 1}, [{:at, "vars", {"id", &1}, []}, &2]), &3, nil}
-      all = &{:set_field, "a", in_row.({"sync_uid", "r1"}, ["vars"]), &1, nil}
+      in_row = &["block", {:at, "table_rows", {"sync_uid", "r1"}, []} | &1]
+      cell = &{:set_field, "a", in_row.([{:at, "vars", &1, []}, &2]), &3, nil}
+      all = &{:set_field, "a", in_row.(["vars"]), &1, nil}
       cells = [%{"key" => "name", "value" => "Ann"}, %{"key" => "portrait"}]
-      now = state(c.both, [{cell.(11, "image_id", 5), by(:bob, 2)}])
+      now = state(c.both, [{cell.({"key", "portrait"}, "image_id", 5), by(:bob, 2)}])
 
       {after_it, %{}} = late(c.both, now, c.rows, pending: [all.(cells)])
       assert [%{"vars" => [%{"value" => "Ann"}, %{"image_id" => 5}]} | _] = shown(after_it, "a")["table_rows"]
@@ -411,7 +414,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
       # Two of one key are one value
       vars = for {id, name} <- [{10, "Alice"}, {11, "Alicia"}], do: %Var{id: id, key: "name", type: :string, value: name}
       rows = [entry_block("a", 1, table_rows: [%TableRow{id: 1, sync_uid: "r1", vars: vars}])]
-      now = state(rows, [{cell.(11, "value", "Bob"), by(:bob, 1)}])
+      now = state(rows, [{cell.({"twin_id", "11"}, "value", "Bob"), by(:bob, 1)}])
       pending = [all.(for name <- ["Ann", "Alicia"], do: %{"key" => "name", "value" => name})]
 
       # Confirmed or not
@@ -432,8 +435,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
 
       path = [
         "block",
-        {:at, "table_rows", {"id", 1}, [%{"id" => 1}, %{"id" => 2}]},
-        {:at, "vars", {"id", 10}, []},
+        {:at, "table_rows", {"sync_uid", "r1"}, [%{"id" => 1, "sync_uid" => "r1"}, %{"id" => 2, "sync_uid" => "r2"}]},
+        {:at, "vars", {"key", "name"}, []},
         "value"
       ]
 
@@ -461,7 +464,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
 
       for {changed, expected} <- [{[other, was], [2, 1]}, {[was], [1]}] do
         # A new session has the ids of the rows by their names for work that it holds alone
-        now = rows |> Ops.from_entry_blocks() |> Ops.keep_rel_ids()
+        now = rows |> Ops.from_entry_blocks() |> Ops.keep_rows()
         {after_it, %{}} = late(held, now, rows, pending: [c.list.(had, changed)], loaded: loaded)
         table_rows = Recovery.shown(after_it, rows, ["a"])["a"]["table_rows"]
         assert Enum.map(table_rows, & &1["id"]) == expected

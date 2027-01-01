@@ -590,11 +590,14 @@ defmodule Brando.EditSessionTest do
 
       block =
         Enum.reduce(relations, %{uid: "a", id: 10, children: []}, fn {key, ids}, block ->
-          Map.put(block, key, Enum.map(ids, &Map.put(%{id: &1}, named[key], "#{key}-#{&1}")))
+          Map.put(block, key, Enum.map(ids, &Map.put(%{id: &1}, named[key], "r#{&1}")))
         end)
 
       Ops.from_entry_blocks([%{id: 1, block: block}, entry_block("b", 2, 20)])
     end
+
+    # A table row of these, as an op has it
+    defp row(id, changes \\ %{}), do: Map.merge(%{"id" => id, "sync_uid" => "r#{id}"}, changes)
 
     # The session applies A's op and then a save's rebase; A takes the
     # rebase reply before its own op's broadcast. Replaying the op over the
@@ -831,7 +834,7 @@ defmodule Brando.EditSessionTest do
       wait_until(fn -> :sys.get_state(info.session).data.fields[@field].marks == %{} end)
     end
 
-    test "the session's state keeps row ids only for blocks with unsaved work, its base all of them" do
+    test "the session's state names the rows only of blocks with unsaved work, its base all of them" do
       with_refs = fn uid, eb_id, block_id, refs ->
         %{id: eb_id, block: %{uid: uid, id: block_id, children: [], refs: refs}}
       end
@@ -842,14 +845,14 @@ defmodule Brando.EditSessionTest do
           with_refs.("b", 2, 20, [%{id: 200, uid: "rb"}])
         ])
 
-      assert map_size(loaded.rel_ids) == 2
+      assert map_size(loaded.row_order) == 2
       {:seeded, data} = Data.join(Data.new(1), @field, loaded, loaded)
-      assert Data.state(data, @field).rel_ids == %{}
-      # a rejoiner may name a row by the uid it had while new (`Data.merge_held/4`)
-      assert data.fields[@field].base.rel_ids == loaded.rel_ids
+      assert Data.state(data, @field).row_order == %{}
+      # a rejoiner's lists are merged with the ones there are (`Data.merge_held/4`)
+      assert data.fields[@field].base.row_order == loaded.row_order
 
-      # a new block is saved while it has unsaved work: its rows' ids stay,
-      # since ops made before the save name them by uid
+      # a new block is saved while it has unsaved work: the state has its rows, since
+      # ops made before the save name the ones their editor had
       {:ok, data} = Data.apply_op(data, @field, {:insert, "n", :end, %{}})
       data = Data.mark_save(data, @field, :saver, 0)
 
@@ -861,7 +864,7 @@ defmodule Brando.EditSessionTest do
         ])
 
       {:ok, data, []} = Data.rebase(data, @field, saved, {:client, :saver})
-      assert Data.state(data, @field).rel_ids == %{"n" => %{{"refs", "rn"} => 300}}
+      assert Data.state(data, @field).row_order == %{"n" => %{"refs" => [%{"id" => 300, "uid" => "rn"}]}}
     end
 
     test "a save that never rebases stops keeping the op log" do
@@ -941,21 +944,21 @@ defmodule Brando.EditSessionTest do
     test "a rejoin carrying a row edit keeps the rows the session added and removed" do
       base = rows()
       {:seeded, data} = Data.join(Data.new(1), @field, base, base)
-      rows_then = [%{"id" => 5}, %{"id" => 7}]
+      rows_then = [row(5), row(7)]
       added = %{"sync_uid" => "new", "cols" => "A's row"}
 
       {:ok, data} =
         Data.apply_op(
           data,
           @field,
-          {:set_field, "a", ["block", "table_rows"], {:list, rows_then, [%{"id" => 5}, added]}, 0}
+          {:set_field, "a", ["block", "table_rows"], {:list, rows_then, [row(5), added]}, 0}
         )
 
-      cell = ["block", {:at, "table_rows", {"id", 5}, rows_then}, "cols"]
+      cell = ["block", {:at, "table_rows", {"sync_uid", "r5"}, rows_then}, "cols"]
       {:ok, held} = Ops.apply_op(base, {:set_field, "a", cell, "B's cell", 0})
       {{:merged, []}, data} = Data.join(data, @field, base, held)
 
-      assert Data.state(data, @field).diffs["a"]["block"]["table_rows"] == [%{"id" => 5, "cols" => "B's cell"}, added]
+      assert Data.state(data, @field).diffs["a"]["block"]["table_rows"] == [row(5, %{"cols" => "B's cell"}), added]
     end
 
     # Replaying the rejoiner's list as it held it, onto rows that now include
@@ -963,7 +966,7 @@ defmodule Brando.EditSessionTest do
     test "a save's rebase replays a rejoin with the rows the merge kept" do
       base = Ops.from_entry_blocks([entry_block("a", 1, 10), entry_block("b", 2, 20)])
       {:seeded, data} = Data.join(Data.new(1), @field, base, base)
-      rows_then = [%{"id" => 5}]
+      rows_then = [row(5)]
       added = %{"sync_uid" => "new", "cols" => "A's row"}
 
       {:ok, data} =
@@ -975,7 +978,7 @@ defmodule Brando.EditSessionTest do
 
       data = Data.mark_save(data, @field, :saver, 0)
 
-      cell = ["block", {:at, "table_rows", {"id", 5}, rows_then}, "cols"]
+      cell = ["block", {:at, "table_rows", {"sync_uid", "r5"}, rows_then}, "cols"]
       {:ok, held} = Ops.apply_op(base, {:set_field, "a", cell, "B's cell", 0})
       {{:merged, []}, data} = Data.join(data, @field, base, held)
 
@@ -998,50 +1001,45 @@ defmodule Brando.EditSessionTest do
     test "a save's rebase replays a rejoin without making the saved rows unsaved" do
       base = rows_with(table_rows: [5, 6])
       {:seeded, data} = Data.join(Data.new(1), @field, base, base)
-      rows_then = [%{"id" => 5}, %{"id" => 6}]
+      rows_then = [row(5), row(6)]
 
       {:ok, data} =
         Data.apply_op(
           data,
           @field,
-          {:set_field, "a", ["block", {:at, "table_rows", {"id", 5}, rows_then}, "cols"], "saved by A", 0}
+          {:set_field, "a", ["block", {:at, "table_rows", {"sync_uid", "r5"}, rows_then}, "cols"], "saved by A", 0}
         )
 
       data = Data.mark_save(data, @field, :saver, 0)
 
       {:ok, held} =
-        Ops.apply_op(base, {:set_field, "a", ["block", {:at, "table_rows", {"id", 6}, rows_then}, "cols"], "B's cell", 0})
+        Ops.apply_op(
+          base,
+          {:set_field, "a", ["block", {:at, "table_rows", {"sync_uid", "r6"}, rows_then}, "cols"], "B's cell", 0}
+        )
 
       {{:merged, []}, data} = Data.join(data, @field, base, held)
 
       {:ok, data, []} = Data.rebase(data, @field, base, {:client, :saver})
 
       assert Data.state(data, @field).diffs["a"]["block"]["table_rows"] == [
-               %{"id" => 5},
-               %{"id" => 6, "cols" => "B's cell"}
+               row(5),
+               row(6, %{"cols" => "B's cell"})
              ]
     end
 
-    # Matched by the name the rejoiner had for them, a row it named by sync
-    # uid, which the session names by id, would be logged without the
-    # rejoiner's change.
-    test "a save's rebase replays a rejoiner's change to a row it named by sync uid" do
-      rows_a = fn rows -> %{id: 1, block: %{uid: "a", id: 10, children: [], table_rows: rows}} end
-      old = Ops.from_entry_blocks([rows_a.([%{id: 5, sync_uid: "r5"}]), entry_block("b", 2, 20)])
-
-      base =
-        Ops.from_entry_blocks([rows_a.([%{id: 5, sync_uid: "r5"}, %{id: 8, sync_uid: "new"}]), entry_block("b", 2, 20)])
-
-      # the session names the rows of a block with unsaved work by id
+    # A row that was new to the rejoiner, and that a save has given an ID since
+    test "a save's rebase replays a rejoiner's change to a row it held as a new one" do
+      old = rows_with(table_rows: [5])
+      base = rows_with(table_rows: [5, 8])
       {:ok, seed} = Ops.apply_op(base, anchor("a", "A, saving"))
       {:seeded, data} = Data.join(Data.new(1), @field, base, seed)
-      assert Data.state(data, @field).rel_ids["a"][{"table_rows", "new"}] == 8
       data = Data.mark_save(data, @field, :saver, 0)
 
       {:ok, held} =
         Ops.apply_op(
           old,
-          {:update, "a", %{"block" => %{"table_rows" => [%{"id" => 5}, %{"sync_uid" => "new", "cols" => "B"}]}}}
+          {:update, "a", %{"block" => %{"table_rows" => [row(5), %{"sync_uid" => "r8", "cols" => "B"}]}}}
         )
 
       {{:merged, []}, data} = Data.merge_held(data, @field, held, old)
@@ -1056,19 +1054,22 @@ defmodule Brando.EditSessionTest do
     test "a save's rebase replays a rejoin's removal inside a row" do
       base = rows_with(table_rows: [5])
       {:seeded, data} = Data.join(Data.new(1), @field, base, base)
-      vars_then = [%{"id" => 51}, %{"id" => 52}]
+      vars_then = [%{"id" => 51, "key" => "one"}, %{"id" => 52, "key" => "two"}]
 
-      at_var = fn id ->
-        ["block", {:at, "table_rows", {"id", 5}, [%{"id" => 5}]}, {:at, "vars", {"id", id}, vars_then}, "value"]
-      end
+      at_two = [
+        "block",
+        {:at, "table_rows", {"sync_uid", "r5"}, [row(5)]},
+        {:at, "vars", {"key", "two"}, vars_then},
+        "value"
+      ]
 
-      {:ok, data} = Data.apply_op(data, @field, {:set_field, "a", at_var.(52), "A, saving", 0})
+      {:ok, data} = Data.apply_op(data, @field, {:set_field, "a", at_two, "A, saving", 0})
       data = Data.mark_save(data, @field, :saver, 0)
 
       {:ok, held} =
         Ops.apply_op(
           base,
-          {:update, "a", %{"block" => %{"table_rows" => [%{"id" => 5, "vars" => [%{"id" => 51, "value" => "B"}]}]}}}
+          {:update, "a", %{"block" => %{"table_rows" => [row(5, %{"vars" => [Map.put(hd(vars_then), "value", "B")]})]}}}
         )
 
       {{:merged, []}, data} = Data.join(data, @field, base, held)
@@ -1086,7 +1087,11 @@ defmodule Brando.EditSessionTest do
     test "a save's rebase replays a rejoin with the rows of a list in a map inside a row" do
       base = rows_with(refs: [3])
       {:seeded, data} = Data.join(Data.new(1), @field, base, base)
-      ref = fn objects -> %{"block" => %{"refs" => [%{"id" => 3, "gallery" => %{"gallery_objects" => objects}}]}} end
+
+      ref = fn objects ->
+        objects = for object <- objects, do: Map.put(object, "uid", "g#{object["id"]}")
+        %{"block" => %{"refs" => [%{"id" => 3, "uid" => "r3", "gallery" => %{"gallery_objects" => objects}}]}}
+      end
 
       {:ok, data} =
         Data.apply_op(data, @field, {:update, "a", ref.([%{"id" => 51}, %{"id" => 52, "caption" => "A"}, %{"id" => 53}])})
@@ -1113,7 +1118,10 @@ defmodule Brando.EditSessionTest do
       data = Data.mark_save(data, @field, :saver, 0)
 
       options = [%{"value" => "1", "label" => "One"}, %{"value" => "1", "label" => "Also one"}]
-      {:ok, held} = Ops.apply_op(base, {:update, "a", %{"block" => %{"vars" => [%{"id" => 5, "options" => options}]}}})
+
+      {:ok, held} =
+        Ops.apply_op(base, {:update, "a", %{"block" => %{"vars" => [%{"id" => 5, "key" => "r5", "options" => options}]}}})
+
       {{:merged, []}, data} = Data.join(data, @field, base, held)
 
       {:ok, data, []} = Data.rebase(data, @field, base, {:client, :saver})
@@ -1165,7 +1173,7 @@ defmodule Brando.EditSessionTest do
     test "a rejoin matches a new row it held with the row a save made of it" do
       ref = new_ref()
       loaded = table_rows_of([{5, "r5"}])
-      rows_then = [%{"id" => 5}]
+      rows_then = [row(5)]
 
       add = fn cols ->
         {:set_field, "a", ["block", "table_rows"],
@@ -1189,7 +1197,7 @@ defmodule Brando.EditSessionTest do
     test "a rejoin matches a new row it held with a saved row, in a session seeded after the save" do
       ref = new_ref()
       loaded = table_rows_of([{5, "r5"}])
-      rows_then = [%{"id" => 5}]
+      rows_then = [row(5)]
 
       # C seeds the replaced session from the rows A's save wrote
       saved = table_rows_of([{5, "r5"}, {8, "new"}])
@@ -1211,7 +1219,7 @@ defmodule Brando.EditSessionTest do
     test "a save's rebase keeps a late rejoiner's change to a row a save made of its new row" do
       ref = new_ref()
       loaded = table_rows_of([{5, "r5"}])
-      rows_then = [%{"id" => 5}]
+      rows_then = [row(5)]
       saved = table_rows_of([{5, "r5"}, {8, "new"}])
 
       {:ok, c} = EditSession.join(ref, @field, {saved, saved})
@@ -1243,7 +1251,7 @@ defmodule Brando.EditSessionTest do
       {:ok, _} = EditSession.join(ref, @field, {old_rows, old_rows})
 
       # C loaded the saved rows and changed row 8
-      cell = ["block", {:at, "table_rows", {"id", 8}, [%{"id" => 5}, %{"id" => 8}]}, "cols"]
+      cell = ["block", {:at, "table_rows", {"sync_uid", "r8"}, [row(5), row(8)]}, "cols"]
       {:ok, held} = Ops.apply_op(saved, {:set_field, "a", cell, "C's cell", 0})
       assert {:error, :base_mismatch} = rejoin_with_stale_rows(ref, saved, held)
 

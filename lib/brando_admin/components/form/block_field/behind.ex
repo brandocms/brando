@@ -17,7 +17,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Behind do
   what was shown at that one and since (`Form.Rows.Changes`). A block's posts none: there
   is nothing to tell which of the values its page has come to.
 
-  What is kept is a print of each value, by the names rows have through a save. It is the
+  What is kept is a print of each value, by the names of the rows (`Ops.identity/2`). It is the
   latest 100 for each input: a page that is further behind has what it shows taken for
   an edit. The prints of a row go when the row does, and a block's with its form.
   """
@@ -150,9 +150,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Behind do
     do: {:map, if(at == :row, do: Map.delete(map, "sequence"), else: map)}
 
   defp parts({:ok, rows}, key) when is_list(rows) do
-    names = Enum.map(rows, &Ops.lasting_name(&1, key))
-    alike = names -- Enum.uniq(names)
-    names = for {row, name} <- Enum.zip(rows, names), do: if(name in alike, do: Ops.identity(row, key), else: name)
+    names = Enum.map(rows, &Ops.row_key(&1, key))
     if :none in names or names != Enum.uniq(names), do: :value, else: {:rows, names, Map.new(Enum.zip(names, rows))}
   end
 
