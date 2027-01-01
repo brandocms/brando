@@ -1,16 +1,4 @@
-/* Text typed in a row that is gone (`Form.LooseRows`). It comes while its editor works, so it
-   stands over the page under the form's bar, and nothing moves for it. */
-.loose-rows-over {
-  position: sticky;
-  z-index: 2;
-  height: 0;
-  top: 58px;
-
-  @media (max-width: 760px) {
-    top: 130px;
-  }
-}
-
+/* Text typed in a row that is gone (`Form.LooseRows`) */
 .loose-rows {
   max-height: 50vh;
   overflow-y: auto;

@@ -954,6 +954,21 @@
   }
 }
 
+/* A notice that comes while its editor works: over the page, under the bar, and nothing
+   moves for it. It stands before the bar in the page and sticks where the bar does, so it
+   is always as far below its own place as the bar is high (the Form hook measures it). */
+.form-over {
+  position: sticky;
+  top: 5px;
+  z-index: 3;
+  height: 0;
+
+  > * {
+    position: relative;
+    top: calc(var(--form-toolbar-offset, 13px) - 5px);
+  }
+}
+
 /* The "⋯" menu: Languages and Share, in the top layer
    (`Brando.FloatingDropdown` places it). */
 .form-tabs .form-tab-builtins > .form-tool-more {

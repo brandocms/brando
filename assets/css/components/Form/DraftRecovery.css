@@ -1,18 +1,3 @@
-/* What was typed where a colleague's change stays. It comes while its editor is
-   at work, wherever in the form that is. */
-.draft-recovery--over {
-  position: sticky;
-  /* It takes no room: what its editor is at doesn't move for it */
-  height: 0;
-  z-index: 3;
-  /* under the form's own bar, which has two rows on a narrow screen */
-  top: 58px;
-
-  @media (max-width: 760px) {
-    top: 130px;
-  }
-}
-
 .draft-recovery {
   --draft-ink: var(--brando-ink);
   --draft-muted: var(--brando-muted);

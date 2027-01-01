@@ -42,7 +42,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
     ~H"""
     <section
       id={@id}
-      class={["draft-recovery", over?(@state) && "draft-recovery--over"]}
+      class={["draft-recovery", over?(@state) && "form-over"]}
       aria-label={gettext("Recovery copies")}
       data-testid="draft-recovery"
     >
