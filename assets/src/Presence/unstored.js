@@ -345,6 +345,13 @@ export default function unstored(main, number = counter()) {
       return carry([...entries])
     },
 
+    // What `push` carried of `input`, which the server couldn't take in that way, by
+    // itself. Null when a later one has it.
+    sentBack(input, push) {
+      const held = [...entries].filter(([, entry]) => entry.input === input && entry.sent === push)
+      return held.length ? { ...carry(held), part: true } : null
+    },
+
     // What no push will carry any more: its input was taken out of the page, or
     // is another row's, before its own went, or was another tab's. Or `everything` that no push has
     // carried, from a page whose changes aren't taken. Null when there is none.

@@ -154,6 +154,29 @@ test.describe('What is typed in a row stays in it', () => {
       answers.release()
       await stored(ann, bo, [['two', `two's role${text} and on`], ['one', "one's role"]].slice(0, left.length))
     })
+
+    test('that its row is taken out, which puts it on offer', async ({ page: ann, secondUserPage: bo }) => {
+      const answers = await replies(ann)
+      await open(ann, bo, ['one', 'two'])
+      const input = cell(rows(ann).nth(1), 'Role')
+      await input.click()
+      await expect.poll(() => input.evaluate(el => !!el.brandoText?.binding)).toBe(true)
+      answers.hold()
+      await rows(bo).nth(1).hover()
+      await rows(bo).nth(1).locator('.subform-delete').click()
+      await expect(rows(bo)).toHaveCount(1)
+      await ann.keyboard.press(caretTo.lineEnd)
+      await ann.keyboard.type(text)
+      // She has gone on to something else, and each letter has had its answer
+      const answered = answers.received(answers.replyTo('shared_text'))
+      await ann.keyboard.type('!')
+      await answered
+      await ann.getByLabel('Title', { exact: true }).focus()
+      answers.release()
+      await expect(rows(ann)).toHaveCount(1)
+      await ann.getByRole('button', { name: 'Review recovery copy' }).click()
+      await expect(ann.getByTestId('draft-panel')).toContainText(`two's role${text}!`)
+    })
   })
 
   // The other lists: three things, of which Ann types in the second as Bo drags the last

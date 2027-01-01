@@ -144,7 +144,11 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
       // A colleague can have moved the row, or taken out one before it, and the page
       // has yet to hear: the server finds it by its names
       const target = { path: path(), rows: form === hook.$form ? rows(input) : blockItems(input) }
-      return beside(hook).pushEventTo(form.getAttribute('phx-target') || form, 'shared_text', { ...target, ...payload }, reply)
+      const answered = payload.push ? answer => {
+        if (answer?.error) hook.draftRecovery.sentBack(input, payload.push)
+        reply(answer)
+      } : reply
+      return beside(hook).pushEventTo(form.getAttribute('phx-target') || form, 'shared_text', { ...target, ...payload }, answered)
     }
 
     // Release cancels a collection waiting on this edit. Return the input to

@@ -443,6 +443,31 @@ test('typing outlives the element, and is sent again with its own stamp', () => 
   assert.equal(buffer.waiting, false)
 })
 
+// A change of a shared text (`textSession.js`) whose row is gone
+test('what the server could not take is sent by itself, unless a later push has it', () => {
+  const main = form()
+  const block = form({ block: 'b1' })
+  const buffer = unstored(() => main)
+  const cell = input(block, 'entry_block[block][table_rows][1][vars][0][value]', 'In')
+  const type = (value, stamp) => {
+    cell.value = value
+    buffer.typed(cell, stamp)
+    const push = buffer.number()
+    buffer.sent(push, { input: cell })
+    return push
+  }
+  const pushes = [type('In the', 's:1'), type('In the second', 's:2')]
+  assert.equal(buffer.sentBack(cell, pushes[0]), null)
+  const { number, inputs, part } = buffer.sentBack(cell, pushes[1])
+  assert.deepEqual([inputs.map(({ value }) => value), part], [['In the second'], true])
+  assert.equal(buffer.sentBack(cell, pushes[1]), null)
+  // It is held until that is stored
+  buffer.stored(pushes[1])
+  assert.equal(buffer.waiting, true)
+  buffer.stored(number)
+  assert.equal(buffer.waiting, false)
+})
+
 test('typing whose input has left the page before its push went is sent by itself, once', () => {
   const main = form()
   const block = form({ block: 'b1' })
