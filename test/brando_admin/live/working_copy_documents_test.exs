@@ -416,9 +416,14 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
      [{:source, :takes, :unheard}, {:bob, :type, 3, :unheard}, {:crash, :entry}]},
     {"what somebody types in a block during a save is in the draft when the source has taken it out since",
      [{:bob, :save}, {:ann, :save, {:bob, 3}}, {:source, :takes}, {:crash, :entry}]},
+    {"what was typed offline in a row goes in with one click where the source's is over a saved one",
+     [{:ann, :type_back, "quote2"}, {:ann, :save}, {:ann, :offline, :unnoticed}, {:source, :quotes}] ++
+       [{:ann, :type, "quote2", :heard}, {:ann, :online}, {:ann, :use}, {:ann, :activate, 2}, {:crash, :entry}]},
     {"what was typed offline in a row where a colleague's is stays on offer when the source changes that",
      [{:ann, :offline, :noticed}, {:bob, :type, "quote1", :heard}, {:ann, :type, "quote1", :heard}] ++
        [{:source, :quotes}, {:ann, :online}]},
+    {"what an editor types about a picked entry stays when they type on after something else wrote the block",
+     [{:server, :answers}, {:bob, :type, "note", :heard}, {:bob, :type, 1, :heard}, {:bob, :save}]},
     {"what was typed in a row the source takes out before the session began again is in the draft",
      [{:source, :cuts, :unheard}, {:bob, :type, "cell2", :unheard}, {:crash, :entry}]},
     {"what a colleague has translated and saved stays when that is announced during a save",
@@ -620,7 +625,15 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     c = put_in(c.fixtures[:table_module], table_module(c))
     images = for _ <- @shots, do: Factory.insert(:image, creator_id: c.ann.id, status: :processed).id
     c = put_in(c.fixtures[:images], images)
-    page = Factory.insert(:page, creator: c.ann, title: "Related", uri: "related", language: :en)
+
+    page =
+      Factory.insert(:page,
+        creator: c.ann,
+        title: "Related",
+        uri: "related-#{System.unique_integer([:positive])}",
+        language: :en
+      )
+
     {:ok, related} = Brando.Content.create_identifier(Brando.Pages.Page, page)
     c = put_in(c.fixtures[:related], related)
     source = article!(c, "Tittel", :no, ~w(en to))
@@ -918,8 +931,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
     named =
       for {_uid, %{"entry_block" => %{"block" => %{"refs" => %{"2" => embed}} = block}}} <- blocks,
-          path <- [["identifier_metas", note_key(w.c), "note"]],
-          text <- [get_in(embed, ~w(data data values ingress_77)), get_in(block, path)],
+          text <- [get_in(embed, ~w(data data values ingress_77)), block["identifier_metas"][note_key(w.c)]["note"]],
           do: text
 
     quotes = for row <- FormRows.rows(entry, "quotes"), do: row["text"]
