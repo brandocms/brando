@@ -371,7 +371,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
     values = Map.merge(values, replica_values(member, member.operations))
     socket = socket |> assign(:text_session, if(member.bound?, do: epoch)) |> EntryRows.joined()
     socket = if member.bound?, do: read_only_inputs(socket, member), else: socket
-    values = over_stored(socket, values)
+    values = said(values, socket)
     {socket, Enum.reject(changes(socket, member, values), &unchanged?(socket.assigns.form.source, &1))}
   end
 
@@ -1088,19 +1088,17 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   defp path({field, language}), do: [to_string(field), language]
   defp path(field), do: [to_string(field)]
 
-  # What was saved since somebody changed it is in the stored entry, which a pending version
-  # goes over (`Form.Translation`)
-  defp over_stored(%{assigns: %{translation: %{applied_version_id: id, payload: version}, entry: entry}} = socket, values)
-       when id != nil do
+  # What the session has in the fields. One that was settled before the form read the entry
+  # says nothing (`EntryRows.newer?/2`): there it is what the form has.
+  defp said(values, socket) do
     %{operations: operations} = membership(socket)
 
     Map.new(values, fn {key, value} ->
-      stored? = match?(%{pending?: false}, operations[key]) and Text.stored(entry, key) == value
-      {key, if(stored?, do: Text.stored(version, key), else: value)}
+      if EntryRows.newer?(socket, operations[key] || %{}),
+        do: {key, value},
+        else: {key, Inputs.read(socket.assigns.form.source, key)}
     end)
   end
-
-  defp over_stored(_socket, values), do: values
 
   # `rows`: the fields whose rows have changed
   defp changes(socket, member, values, rows \\ :all),
@@ -1155,6 +1153,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       # :saved. Only pristine retained HTML belongs on the cast's base.
       # Pending replacements go through normal validation with other edits.
       {stored, edits} = Enum.split_with(values, fn {key, _} -> versions[key] == :stored end)
+      edits = edits |> Map.new() |> said(socket)
 
       collected = Map.reject(versions, fn {_, version} -> version in [:stored, :retired] end)
       local = protected_literals(member, source, purpose, targets, params) -- Map.keys(collected)
@@ -1487,7 +1486,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       member = %{member | operations: visible(member, operations)}
       remember(member)
       source = socket.assigns.form.source
-      values = over_stored(socket, values)
+      values = said(values, socket)
       values = if fields == :all, do: values, else: Map.filter(values, &(Entry.parent(elem(&1, 0)) in fields))
       Enum.reject(changes(socket, member, values, fields), &unchanged?(source, &1))
     else
@@ -1595,7 +1594,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   end
 
   defp deliver(socket, member, {:fields, keys}) when is_list(keys) do
-    values = over_stored(socket, receive_fields(member, keys))
+    values = member |> receive_fields(keys) |> said(socket)
     rows = for key when is_row_key(key) <- keys, uniq: true, do: Registers.field(key)
 
     {socket,
@@ -1677,6 +1676,19 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   defp send_update(socket, _payload, origin) when origin == self(), do: socket
   defp send_update(socket, payload, _), do: push_event(socket, "b:text", Map.drop(payload, [:value, :operation]))
+
+  # What a translation had from its source in `fields`, `version`, and nobody has saved, once it
+  # follows that no more. It is this editor's then, where nobody has done anything.
+  def keep_version(socket, saved, version, fields) do
+    with %{} = member <- membership(socket),
+         {:ok, member} <- authorized(socket, member),
+         true <- can_edit?(member) do
+      edits = Inputs.replacements(member, saved, version, fields, :action)
+      submit(member, Enum.map(edits, &Map.put(&1, :order, nil)))
+    end
+
+    socket
+  end
 
   def reset_fields(socket, fields, source, mode) do
     with %{} = member <- membership(socket),

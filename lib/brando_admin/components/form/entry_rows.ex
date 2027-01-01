@@ -53,8 +53,10 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   The entry is about to be read. What a save had settled by then is in the
   entry, or something else has been written over it (`Rows.context/4`).
   """
-  def read_at(socket),
-    do: if(lists(socket) == %{}, do: socket, else: put_state(socket, %{state(socket) | read_at: Rows.now()}))
+  def read_at(socket), do: put_state(socket, %{state(socket) | read_at: Rows.now()})
+
+  @doc "Whether the session's register `held` says something since the entry was read (`Rows.newer?/2`)."
+  def newer?(socket, held), do: Rows.newer?(state(socket), held)
 
   @doc "The rows as the form has them now. `registers` narrows the session's (a save's)."
   def context(socket, opts \\ []) do
@@ -192,6 +194,25 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
       layer = apply_edits(%{}, edits, client(socket), 0)
       put_state(socket, %{Rows.keep_records(ctx.state, changeset, lists(socket)) | layer: layer})
     end
+  end
+
+  @doc """
+  The rows that a form with the state `before` had from a pending version become this
+  editor's work, as the translation follows its source no more. Not where somebody has
+  changed them, or something else is stored since.
+  """
+  def keep_version(socket, %Rows{layer: layer}) do
+    read = read(socket, socket.assigns.entry)
+    held = context(socket).registers
+
+    edits =
+      for {{_kind, list, row, _name} = key, %{value: value, initial: initial}} <- layer,
+          not is_map_key(held, key),
+          stored = Brando.EditSession.Text.stored(read, key),
+          stored == initial or (stored == :unloaded and is_map_key(layer, Registers.member(list, row))),
+          do: %{key: key, value: value, initial: initial, source: :action, identity: nil, order: nil}
+
+    submit(socket, edits)
   end
 
   @doc """

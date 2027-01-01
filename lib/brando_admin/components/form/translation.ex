@@ -206,9 +206,15 @@ defmodule BrandoAdmin.Components.Form.Translation do
 
   defp item_digests(_version), do: %{}
 
-  @doc "This editor has saved the translation: nothing is reviewed in what they have next."
-  def saved(%{assigns: %{translation: %{} = state}} = socket),
-    do: assign(socket, :translation, %{state | acknowledged: [], told: [], moved?: false, before: %{}})
+  @doc """
+  This editor has saved the translation: nothing is reviewed in what they have next. What
+  came in after their page was last drawn they haven't been told of yet.
+  """
+  def saved(%{assigns: %{translation: %{} = state} = assigns} = socket) do
+    drawn? = match?(%{version_id: id} when id == state.applied_version_id, assigns[:translation_review])
+    state = if drawn?, do: %{state | told: [], moved?: false}, else: state
+    assign(socket, :translation, %{state | acknowledged: [], before: %{}})
+  end
 
   def saved(socket), do: socket
 

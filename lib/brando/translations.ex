@@ -32,6 +32,7 @@ defmodule Brando.Translations do
   alias Brando.Content.Identifier
   alias Brando.Content.Transfer.EntryCodec
   alias Brando.Drafts.Restore
+  alias Brando.EditSession
   alias Brando.EntryDocument
   alias Brando.Repo
   alias Brando.RichText.IdentifierLinks
@@ -701,6 +702,7 @@ defmodule Brando.Translations do
     case Repo.get(Member, member.id) do
       %Member{role: :target, synchronized: true} = member ->
         supersede_pending(member.id)
+        tell_detached(schema, member)
         split_or_rollback(schema, member, actor)
 
         member
@@ -716,6 +718,12 @@ defmodule Brando.Translations do
       nil ->
         Repo.rollback(:not_enrolled)
     end
+  end
+
+  # Whoever has it open keeps what it had from its source (`Form`)
+  defp tell_detached(schema, %Member{entry_id: id}) do
+    tell = fn -> EditSession.version_computed(struct(schema, id: id), :unset) end
+    Repo.after_commit(Brando.Tenant.capture_context(tell))
   end
 
   defp split_or_rollback(schema, member, actor) do
@@ -820,6 +828,7 @@ defmodule Brando.Translations do
         |> Repo.update_all(set: [baseline: baseline, baseline_texts: baseline_texts, updated_at: naive_now()])
 
         supersede_pending(new_source.id)
+        tell_detached(schema, new_source)
         forget_previous_texts(new_source.group_id)
 
         # A source keeps no baseline. The member was loaded without its texts,

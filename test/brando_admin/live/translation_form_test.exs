@@ -2228,8 +2228,9 @@ defmodule BrandoAdmin.TranslationFormTest do
 
       await(fn -> shown_year(view) == "2030" end)
       saved = load(c.target.id)
-      assert {saved.title, saved.year, length(saved.entry_blocks)} == {"Typed title", 2024, 3}
+      assert {saved.title, saved.year, length(saved.entry_blocks)} == {"Typed title", 2030, 3}
       assert view |> element("[data-testid=source-changes]") |> render() =~ "Year"
+      assert work(c, "year") == {:shared_update, nil}
     end
 
     # Both editors have unsaved text in a block, and one in a row
@@ -2327,6 +2328,23 @@ defmodule BrandoAdmin.TranslationFormTest do
       save_and_stay(other)
       await(fn -> load(c.target.id).title == "By other" end)
       assert Enum.map(load(c.target.id).quotes, & &1.text) == ["One", "To"]
+    end
+
+    # It is deleted from the listing, and nobody in the form has done anything
+    test "a form keeps what it has from a source that is deleted while its translations are kept", %{conn: conn} = c do
+      c = with_quotes(c, ["En"])
+      add_source_quote(c, "To")
+      view = open_version(conn, c.target.id, change_source(c))
+      type_title(view, "Typed title")
+      %{fingerprint: fingerprint} = Translations.source_group(Article, c.source.id)
+      {:ok, _} = Translations.delete_keeping_translations(Article, c.source.id, nil, fingerprint, c.current_user)
+      await(fn -> held_version(view) == nil end)
+      assert {shown_title(view), shown_year(view), shown_quotes(view)} == {"Typed title", "2024", ["En", "To"]}
+
+      save_and_stay(view)
+      await(fn -> load(c.target.id).year == 2024 end)
+      saved = load(c.target.id)
+      assert {length(saved.entry_blocks), Enum.map(saved.quotes, & &1.text)} == {2, ["En", "To"]}
     end
 
     # Typed, and typed back: the session has it still, as the save settled it

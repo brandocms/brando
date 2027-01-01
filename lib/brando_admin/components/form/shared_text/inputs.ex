@@ -364,9 +364,10 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
         do: Map.put(operation(member, key, value, :action, nil), :order, nil)
   end
 
-  defp read(source, {field, lang}), do: translations(Changeset.get_field(source, field))[lang] || ""
+  @doc "What the form `source` has in the field `key`."
+  def read(source, {field, lang}), do: translations(Changeset.get_field(source, field))[lang] || ""
 
-  defp read(source, field) do
+  def read(source, field) do
     case Keyword.has_key?(source.errors, field) && Map.fetch(source.params || %{}, to_string(field)) do
       {:ok, raw} -> raw
       _ -> Changeset.get_field(source, field)
