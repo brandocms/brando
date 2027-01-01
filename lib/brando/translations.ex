@@ -1349,7 +1349,7 @@ defmodule Brando.Translations do
 
     work = %{
       drawn: digests(reviewed),
-      typed: typed_texts(schema, member, saved, review[:typed] || %{}),
+      typed: typed_texts(schema, member, {current, saved}, review[:typed] || %{}),
       acknowledged: List.wrap(review[:acknowledged]),
       left: unapplied(saved, payload, schema, module_uids),
       saved: rows_by_path(saved, schema, module_uids)
@@ -1365,18 +1365,23 @@ defmodule Brando.Translations do
   end
 
   # What the version that each text was typed on had there: the digest of the source's text, and
-  # the text itself. Who typed that again has changed nothing.
-  defp typed_texts(schema, member, saved, typed) do
+  # the text itself. Who typed that again has changed nothing. Of one that isn't known nothing is
+  # said of the source's, and the text is compared with what there is now.
+  defp typed_texts(schema, member, {current, saved}, typed) do
     versions =
-      for id <- typed |> Map.values() |> Enum.uniq(),
-          %PendingVersion{} = version <- [held_version(schema, member, id)],
-          into: %{} do
+      for id <- typed |> Map.values() |> Enum.uniq(), into: %{} do
+        {version, digests} =
+          case held_version(schema, member, id) do
+            %PendingVersion{} = version -> {version, digests(version)}
+            _unknown -> {current, %{}}
+          end
+
         content = pending_content(version, saved)
-        {id, {digests(version), rows_by_path(content, schema, module_uids([content], schema))}}
+        {id, {digests, rows_by_path(content, schema, module_uids([content], schema))}}
       end
 
     Map.new(typed, fn {path, id} ->
-      {digests, texts} = Map.get(versions, id, {%{}, %{}})
+      {digests, texts} = versions[id]
       {path, {digests[path], texts[path]}}
     end)
   end

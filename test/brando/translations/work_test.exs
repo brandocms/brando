@@ -182,6 +182,23 @@ defmodule Brando.Translations.WorkTest do
                by_key(units(target))[body]
     end
 
+    # As a text that has come back from a draft
+    test "a text from nobody knows when is to review, and still to translate when it is the source's", c do
+      {:ok, target} = Translations.create_target(Article, c.source.id, :en, c.user)
+      body = "entry_blocks/#{c.block.uid}/refs/body/text"
+      version = Translations.get_pending_version(Article, target.id)
+
+      for unknown <- [nil, 0] do
+        review = %{version_id: version.id, typed: %{body => unknown}}
+        {:ok, _} = Translations.target_saved(Article, target.id, review)
+        assert by_key(units(target))[body].kind == "translate"
+      end
+
+      set_body(target.id, "<p>First paragraph</p>")
+      {:ok, _} = Translations.target_saved(Article, target.id, %{version_id: version.id, typed: %{body => nil}})
+      assert by_key(units(target))[body].kind == "review"
+    end
+
     test "a review unit carries the source's text before the change; a translate unit has none", c do
       {:ok, target} = Translations.create_target(Article, c.source.id, :en, c.user)
       version = Translations.get_pending_version(Article, target.id)
