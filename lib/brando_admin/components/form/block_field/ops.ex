@@ -2318,15 +2318,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   defp repeated?(identities), do: length(Enum.uniq(identities)) != length(identities)
 
-  @doc "Whether `op` changes a row that was saved in the block its editor changed."
-  @spec names_saved_row?(op()) :: boolean()
-  def names_saved_row?({:set_field, _uid, path, _value, _rev}), do: Enum.any?(path, &saved_step?/1)
-
-  def names_saved_row?({:set_fields, uid, changes, rev}),
-    do: Enum.any?(changes, fn {path, value} -> names_saved_row?({:set_field, uid, path, value, rev}) end)
-
-  def names_saved_row?(_op), do: false
-
   # Whether a step of a path is a saved row, as the names of its list say
   defp saved_step?({:at, _key, {"id", _}, _names}), do: true
   defp saved_step?({:at, _key, identity, names}), do: names |> find_item(identity) |> saved_row?()

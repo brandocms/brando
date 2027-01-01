@@ -897,6 +897,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> assign(:edit_session, nil)
     |> assign(:local_focus, nil)
     |> assign(:local_focus_field, nil)
+    |> assign(:form_numbers, %{})
     |> assign(:refused_blocks, [])
     |> assign(:deferred_roots, %{})
     |> assign(:remote_refresh, MapSet.new())
@@ -2243,10 +2244,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> Enum.reduce(socket, &replace_root_from_store(&2, &1, remount, Map.get(targets, &1, [&1])))
   end
 
-  # An edit made in the form a block had before the one it has now (`send_form/4`)
+  # An edit made in the form a block had before the one it has now (`number_forms/2`)
   defp former_form?(socket, op, number) when elem(op, 0) in [:set_field, :set_fields, :update] do
     latest = socket.assigns.form_numbers[elem(op, 1)]
-    latest != nil and (is_nil(number) or number < latest)
+    latest != nil and number < latest
   end
 
   defp former_form?(_socket, _op, _number), do: false
@@ -2876,8 +2877,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       moved = child |> moved_child_changeset(socket.assigns.current_user.id) |> as_shown(socket, errors?)
       show_child(shown, parent_uid, Block.build_form_from_changeset(moved, uid, :child), at)
 
+      {_number, moved_socket} = number_forms(moved_socket, [uid | Ops.descendants(shown, uid)])
+
       moved_socket
-      |> update(:form_numbers, &Map.drop(&1, [uid | Ops.descendants(shown, uid)]))
       |> refresh_live_preview()
       |> rebuild_outline_items()
     else
@@ -3443,20 +3445,26 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     send_form(socket, uid, form, remount_js: if(remount == :force, do: true, else: remount), cascade?: cascade?)
   end
 
-  # Every form a block gets after its first. What its editor did in the one before can
-  # get here once this one is made: an op has the number of the form it was made in. One
-  # that is drawn anew, back after a deletion or moved to another block, has its first again.
+  # Every form a block gets after the one it is drawn with
   defp send_form(socket, uid, form, opts) do
-    %{block_ops: ops, form_numbers: numbers} = socket.assigns
-    number = System.unique_integer([:monotonic])
+    ops = socket.assigns.block_ops
     uids = if opts[:cascade?] == false, do: [uid], else: [uid | Ops.descendants(ops, uid)]
+    {number, socket} = number_forms(socket, uids)
 
     send_update(
       Block,
       [id: component_id(ops, uid), event: "replace_form", form: form, form_number: number] ++ opts
     )
 
-    assign(socket, :form_numbers, Map.merge(numbers, Map.from_keys(uids, number)))
+    socket
+  end
+
+  # What an editor did in the form a block had before can get here once the next one is
+  # made, by the block field or by a block that is drawn: an op has the number of the form
+  # it was made in, and each has a higher one than those before it.
+  defp number_forms(socket, uids) do
+    number = System.unique_integer([:monotonic])
+    {number, update(socket, :form_numbers, &Map.merge(&1, Map.from_keys(uids, number)))}
   end
 
   # The op chokepoint for this editor's own mutations (structural or
@@ -3493,7 +3501,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
        do: refuse_structure(socket, elem(op, 0))
 
   defp apply_block_op(socket, op, mode) do
-    socket = refresh_moved(socket, op, mode)
     op = socket |> keyed(op) |> with_saved_ids(socket)
     shown = socket.assigns.block_ops
 
@@ -3520,21 +3527,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         socket
     end
   end
-
-  # An edit from a block's component as it was before the block moved to
-  # another parent can arrive after the move: an upload delivered to it, for
-  # one. It has the rows with their saved ids, which the moved block's form
-  # has not. That one, mounted from the store before the edit landed
-  # there, is shown from the store again.
-  defp refresh_moved(socket, op, mode) when mode in [:local, :recorded] do
-    ops = socket.assigns.block_ops
-
-    if Ops.names_saved_row?(op) and moved?(socket, elem(op, 1)),
-      do: queue_refresh(socket, [Ops.root_of(ops, elem(op, 1))]),
-      else: socket
-  end
-
-  defp refresh_moved(socket, _op, _mode), do: socket
 
   defp with_saved_ids(op, socket) do
     block = elem(op, 0) in [:set_field, :set_fields] && saved_block(socket, elem(op, 1))
@@ -3572,7 +3564,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> tell_gone_media_drops(ops_state)
     |> assign(:block_ops, ops_state)
     |> assign(:root_order, ops_state.order)
-    |> assign(:form_numbers, Map.filter(socket.assigns[:form_numbers] || %{}, &Ops.known?(ops_state, elem(&1, 0))))
     |> assign(:typed_in_gone, for(uid <- socket.assigns[:typed_in_gone] || [], not Ops.known?(ops_state, uid), do: uid))
     |> maybe_assign_starting_modules()
     |> notify_note_observers()

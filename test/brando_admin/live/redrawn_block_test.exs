@@ -22,13 +22,15 @@ defmodule BrandoAdmin.RedrawnBlockTest do
   @item_text ["child_block", "refs", "0", "data", "data", "text"]
 
   # The text typed in the form, and then ⌘Z
-  defp typed_before_undo(view, form, text) do
-    value = typed(view, form, @item_text, text)
+  defp typed_before_undo(view, form, text), do: typed_before(view, form, @item_text, text, "undo_structure", %{})
+
+  defp typed_before(view, form, path, text, event, params) do
+    value = typed(view, form, path, text)
     [cid, field] = for selector <- [form, "#block-field-blocks"], do: cid_of(view, selector)
 
     queue_events(view, fn push ->
       push.(cid, "form", "validate_block", value)
-      push.(field, "click", "undo_structure", %{})
+      push.(field, "hook", event, params)
     end)
   end
 
@@ -52,6 +54,21 @@ defmodule BrandoAdmin.RedrawnBlockTest do
 
     typed_before_undo(c.a, "#child_block_form-y", "<p>Typed</p>")
     for view <- [c.b, c.a], do: await(fn -> shown_row(view, "left") == [{"x", "<p>x</p>"}, {"y", "<p>Typed</p>"}] end)
+  end
+
+  @to_right %{"from" => %{"parentUid" => "left"}, "to" => %{"parentUid" => "right"}, "old" => 0, "new" => 0}
+
+  for {what, path} <- [text: @item_text, description: ~w(child_block description)] do
+    test "the #{what} typed right before its block is moved in the Outline stays on the screen", c do
+      c = two_rows(c)
+      form = "#child_block_form-x"
+      typed_before(c.a, form, unquote(path), "<p>Typed</p>", "outline_reposition", Map.put(@to_right, "uid", "x"))
+
+      for view <- [c.b, c.a] do
+        await(fn -> match?([{"x", _}, {"z", _}], shown_row(view, "right")) end)
+        await(fn -> view |> render() |> form_params(form) |> get_in(unquote(path)) == "<p>Typed</p>" end)
+      end
+    end
   end
 
   # A colleague has worked in it before, so it has been given a form since it opened. What is
