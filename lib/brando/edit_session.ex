@@ -625,6 +625,22 @@ defmodule Brando.EditSession do
   end
 
   @doc """
+  Puts every block field of a translation's session on the pending version there is now,
+  with what editors have unsaved over it. One that follows its source no more keeps what
+  it had from that.
+  """
+  @spec on_version(pid(), struct()) :: :ok
+  def on_version(session, %schema{id: id}) do
+    for {field, ground} <- Ground.read(schema, id, :all, true) do
+      if ground.version == :unset,
+        do: rebase(session, field, ground, :carry),
+        else: settle(session, field, ground, [], [])
+    end
+
+    :ok
+  end
+
+  @doc """
   The caller may change the entry from now on, or no more (`read_only`):
   another of the editor's tabs took over editing, or this one took it back
   (`BrandoAdmin.LiveView.Form.Tabs`). A read-only client's ops are rejected.

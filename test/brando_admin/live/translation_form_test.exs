@@ -1401,6 +1401,9 @@ defmodule BrandoAdmin.TranslationFormTest do
     def held_version(view),
       do: view |> render() |> form_params("#article_form_form") |> get_in(["translation_review", "version_id"])
 
+    defp shown_blocks(view),
+      do: view |> render() |> Floki.parse_document!() |> Floki.find("form[id^='entry_block_form-']")
+
     def shown_year(view), do: view |> render() |> form_params("#article_form_form") |> get_in(["article", "year"])
     def shown_title(view), do: view |> render() |> form_params("#article_form_form") |> get_in(["article", "title"])
 
@@ -1628,6 +1631,27 @@ defmodule BrandoAdmin.TranslationFormTest do
       save(other)
       saved = assert_follows_source(c, third)
       assert saved.year == 2030
+    end
+
+    # The session has one version, so a block field that only the second form has can't bring
+    # it another for itself alone
+    test "a form with another block field that opens after a second source save takes the others along",
+         %{conn: conn} = c do
+      view = open_version(conn, c.target.id, change_source(c))
+
+      [_first, added] = load(c.source.id).entry_blocks
+      drop_block(added)
+      {:ok, _} = SyncTest.update_article(c.source.id, %{year: 2030}, c.current_user)
+      second = Translations.get_pending_version(Article, c.target.id)
+
+      {_other, other_conn} = other_conn()
+      {notes, _html} = live_form(other_conn, "/admin/articles/update/#{c.target.id}/notes", "article_form")
+      held? = "input[name='translation_review[version_id]'][value='#{second.id}']"
+      for form <- [notes, view], do: await_selector(form, held?)
+      for form <- [notes, view], do: assert(length(shown_blocks(form)) == 1)
+
+      save(view)
+      assert assert_follows_source(c, second).year == 2030
     end
 
     # Typing in a focused field arrives just after the session moves

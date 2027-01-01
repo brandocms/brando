@@ -104,7 +104,8 @@ defmodule Brando.EditSession.Data do
     had.
   * Otherwise `:mismatch`: the editor's rows are older or newer than the
     session's, or the editor brings the pending version the field is without, and
-    the caller decides (see `Brando.EditSession.join/4`).
+    the caller decides (see `Brando.EditSession.join/4`). So does an unknown field that
+    comes with another version than the other fields have: a session has one.
 
   `opts` are that function's `:seen`, `:confirmed`, `:wrote` and `:over`.
   """
@@ -122,7 +123,9 @@ defmodule Brando.EditSession.Data do
         end
 
       _ ->
-        seed(data, field, base, {held, held_base}, opts)
+        if other_version?(data, opts[:over]),
+          do: {:mismatch, data},
+          else: seed(data, field, base, {held, held_base}, opts)
     end
   end
 
@@ -133,8 +136,13 @@ defmodule Brando.EditSession.Data do
       (version != :unset or is_nil(over))
   end
 
+  defp other_version?(%{version: :unset}, _over), do: false
+  defp other_version?(_data, nil), do: false
+  defp other_version?(%{version: version}, {another, _ops}), do: version != another
+
   # Over a version nothing is carried. Nobody has done anything here yet, so what
-  # is held is all there is.
+  # is held is all there is. A save that runs has read none of it, and has to ask what is
+  # unsaved (`:unmarked`).
   defp bring_whole(data, field, held, held_base, opts) do
     if nothing?(held, held_base) do
       merge_held(data, field, held, held_base, opts)

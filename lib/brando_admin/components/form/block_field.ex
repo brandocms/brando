@@ -993,22 +993,32 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   # Joins with what is `held`, built on the rows `base`, on what there is now. With
-  # `:rebase`, a pending version is put in a session that is on other rows, or is
-  # without one.
-  defp join_on(%{assigns: %{block_field: field}}, ref, %Ground{version: :unset, base: rows}, {base, held}, opts),
-    do: EditSession.join(ref, field, {rows, held}, [held_base: base] ++ opts)
-
-  defp join_on(%{assigns: %{block_field: field}}, ref, ground, {base, was}, opts) do
-    {rebase?, opts} = Keyword.pop(opts, :rebase)
-    {held, gone} = Settlement.again(was, base, ground)
-    opts = if opts[:late], do: put_in(opts, [:late, :gone], Map.take(was.authors, gone)), else: opts
-    opts = [held_base: ground.ops, over: Ground.over(ground)] ++ opts
+  # `:rebase`, the session goes there first when it is on other rows, or has another
+  # pending version or none.
+  defp join_on(%{assigns: %{block_field: field, entry: entry}}, ref, ground, {base, held}, opts) do
+    {held, opts} = held_on(ground, base, held, opts)
     join = fn -> EditSession.join(ref, field, {ground.base, held}, opts) end
 
-    with {:error, :base_mismatch} when rebase? <- join.(),
-         pid when is_pid(pid) <- EditSession.whereis(ref),
-         {:ok, _info} <- EditSession.rebase(pid, field, ground, :carry),
-         do: join.()
+    with {:error, :base_mismatch} = error <- join.(),
+         {true, _error} <- {opts[:rebase] == true, error},
+         pid when is_pid(pid) <- EditSession.whereis(ref) do
+      if EditSession.version(pid) in [:unset, ground.version],
+        do: EditSession.rebase(pid, field, ground, :carry),
+        else: EditSession.on_version(pid, entry)
+
+      join.()
+    else
+      {false, error} -> error
+      result -> result
+    end
+  end
+
+  defp held_on(%Ground{version: :unset}, base, held, opts), do: {held, [held_base: base] ++ opts}
+
+  defp held_on(ground, base, held, opts) do
+    {again, gone} = Settlement.again(held, base, ground)
+    opts = if opts[:late], do: put_in(opts, [:late, :gone], Map.take(held.authors, gone)), else: opts
+    {again, [held_base: ground.ops, over: Ground.over(ground)] ++ opts}
   end
 
   # What the rows `loaded` are with the pending version the form has
