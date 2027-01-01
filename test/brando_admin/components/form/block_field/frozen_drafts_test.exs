@@ -82,7 +82,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.FrozenDraftsTest do
 
   ## What Ann and Bob do
 
-  @heading {:at, "vars", {"key", "heading"}, []}
+  @heading {:at, "vars", {"key", "heading"}, [%{"id" => 1, "key" => "heading"}, %{"id" => 2, "key" => "lead"}]}
   @body {:map, "data", %{"type" => "text", "data" => %{}}}
 
   defp set(uid \\ "a", path, value), do: {:set_field, uid, ["block" | path], value, nil}
@@ -91,7 +91,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.FrozenDraftsTest do
   defp table(rows), do: Ops.block_params(block(10, "a", table_rows: rows))["table_rows"]
   # As the "Add row" button makes it, without what is empty in it
   defp new_row(uid, name), do: %{"sync_uid" => uid, "vars" => [%{"key" => "name", "type" => "string", "value" => name}]}
-  defp cell(uid), do: [{:at, "table_rows", {"sync_uid", uid}, []}, {:at, "vars", {"key", "name"}, []}, "value"]
+
+  defp cell(uid, cells \\ []),
+    do: [{:at, "table_rows", {"sync_uid", uid}, []}, {:at, "vars", {"key", "name"}, cells}, "value"]
+
   defp saved_rows, do: hd(rows()).block.table_rows
 
   # What an editor's form sends when it shows `now` where it showed `before`
@@ -113,7 +116,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.FrozenDraftsTest do
   end
 
   defp alt_text(picture, text) do
-    gallery = [{:at, "refs", {"id", "2"}, []}, {:map, "gallery", %{"id" => 9}}]
+    gallery = [{:at, "refs", {"uid", "it-1"}, []}, {:map, "gallery", %{"id" => 9}}]
     set(gallery ++ [{:at, "gallery_objects", picture, []}, "config"], %{"alt" => text})
   end
 
@@ -139,13 +142,22 @@ defmodule BrandoAdmin.Components.Form.BlockField.FrozenDraftsTest do
         ann: set(["description"], nil),
         ann: set(["active"], false),
         ann: set([@heading, "value"], "Ann's"),
-        ann: set("last", [{:at, "vars", {"id", "4"}, []}, "image_id"], 40),
-        ann: set([{:at, "refs", {"id", "1"}, []}, @body, "data", "text"], "<p>Ann's</p>"),
+        ann:
+          set(
+            "last",
+            [
+              {:at, "vars", {"twin_id", "4"},
+               for(id <- [3, 4], do: %{"id" => id, "key" => "photo", "twin_id" => "#{id}"})},
+              "image_id"
+            ],
+            40
+          ),
+        ann: set([{:at, "refs", {"uid", "body-1"}, []}, @body, "data", "text"], "<p>Ann's</p>"),
         bob: set("last", ["description"], "Bob's")
       ],
       "text both have typed in" => [
-        ann: set([{:at, "refs", {"id", "1"}, []}, @body, "data", "text"], "<p>Ann's</p>"),
-        both: set([{:at, "refs", {"id", "1"}, []}, @body, "data", "text"], "<p>Ann's and Bob's</p>")
+        ann: set([{:at, "refs", {"uid", "body-1"}, []}, @body, "data", "text"], "<p>Ann's</p>"),
+        both: set([{:at, "refs", {"uid", "body-1"}, []}, @body, "data", "text"], "<p>Ann's and Bob's</p>")
       ],
       "what a selection says of an entry" => [
         ann: set([{:merge, "identifier_metas"}, "70", "label"], "Ann's"),
@@ -171,7 +183,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.FrozenDraftsTest do
         bob: alt_text({"uid", "new"}, "Bob's")
       ],
       "what was in rows that somebody has taken out" => [
-        ann: set(cell("row-2"), "Ann's"),
+        ann: set(cell("row-2", [%{"id" => 200, "key" => "name"}]), "Ann's"),
         ann: set([@heading, "value"], "Ann's"),
         bob: list(["table_rows"], table(saved_rows()), table([hd(saved_rows())])),
         bob: list(["vars"], vars, tl(vars))

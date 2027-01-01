@@ -213,7 +213,7 @@ defmodule BrandoAdmin.Components.Form.TypedOver do
   # Of a list that is the rows that were taken out, when some were
   defp parts(%{"at" => at} = field) do
     {key, above} = at |> Recovery.load_address() |> List.pop_at(-1)
-    out = for row <- field["was"] || [], not Enum.any?(field["value"], &Ops.same_row?(&1, row)), do: row
+    out = for row <- field["was"] || [], not Enum.any?(field["value"], &Ops.same_row?(&1, row, key)), do: row
     if out == [], do: [above ++ [key]], else: for(row <- out, do: above ++ [{key, Ops.row_key(row, key)}])
   end
 

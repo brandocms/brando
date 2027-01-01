@@ -307,7 +307,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       end
     end
 
-    defp in_slot(path), do: ["block", {:at, "refs", {"id", 3}, [%{"id" => 3}]}, {:map, "data", %{}} | path]
+    defp in_slot(path),
+      do: ["block", {:at, "refs", {"uid", "r"}, [%{"id" => 3, "uid" => "r"}]}, {:map, "data", %{}} | path]
 
     test "a block or a variable that is gone is not made again" do
       rows = [entry_block("a", 1, vars: vars([{"title", "Old"}])), entry_block("b", 2)]
@@ -334,17 +335,58 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert state.diffs == %{}
     end
 
+    # What renames it keeps the row
+    test "a variable whose definition has given it another key since has it" do
+      rows = &[entry_block("a", 1, vars: vars([{"title", "Old"}, {&1, "Old"}]))]
+      names = [%{"id" => 1, "key" => "title"}, %{"id" => 2, "key" => "lead"}]
+      typed = {:set_field, "a", ["block", {:at, "vars", {"key", "lead"}, names}, "value"], "Ann", nil}
+      state = state(rows.("lead"), [{typed, by(@ann)}])
+      {back, []} = rows.("lead") |> stored(state, @ann) |> again(rows.("intro"))
+      assert {named(back, "a", 1), named(back, "a", 2)} == {nil, "Ann"}
+
+      # While its editor had the block open too
+      [then, now] = for key <- ["lead", "intro"], do: Ops.from_entry_blocks(rows.(key))
+      {state, []} = Ops.carry(state, then, now)
+      {back, []} = rows.("intro") |> stored(state, @ann) |> again(rows.("intro"))
+      assert named(back, "a", 2) == "Ann"
+    end
+
+    # What renames a key keeps the row, and a new variable can have the key since
+    test "a variable whose key another one has by now is the one it was" do
+      rows = &[entry_block("a", 1, vars: for({id, key} <- &1, do: %Var{id: id, key: key, type: :string}))]
+      names = [%{"id" => 1, "key" => "title"}]
+      typed = {:set_field, "a", ["block", {:at, "vars", {"key", "title"}, names}, "value"], "Ann", nil}
+      values = stored(rows.([{1, "title"}]), state(rows.([{1, "title"}]), [{typed, by(@ann)}]), @ann)
+
+      for unasked <- [true, false] do
+        {back, []} = again(values, rows.([{1, "heading"}, {2, "title"}]), [], account: @ann, unasked: unasked)
+        assert {named(back, "a", 1), named(back, "a", 2)} == {"Ann", nil}
+      end
+    end
+
+    # The op was made before the save that gave the row and its cell their IDs
+    test "a cell that was new to its editor has it, when its definition has given it another key since" do
+      cell = &%Var{id: 7, key: &1, type: :string}
+      rows = &[entry_block("a", 1, table_rows: [%TableRow{id: 1, sync_uid: "r1", vars: [cell.(&1)]}])]
+      at = [{:at, "table_rows", {"sync_uid", "r1"}, [%{"sync_uid" => "r1"}]}, {:at, "vars", {"key", "title"}, []}]
+      typed = {:set_field, "a", ["block" | at] ++ ["value"], "Ann", nil}
+      values = stored(rows.("title"), state(rows.("title"), [{typed, by(@ann)}]), @ann)
+      {back, []} = again(values, rows.("heading"))
+      assert [{1, "Ann"}] = cells(back)
+      assert [%{"vars" => [%{"key" => "heading"}]}] = back.diffs["a"]["block"]["table_rows"]
+    end
+
     test "two variables with one key are told apart by their ids" do
       rows = [entry_block("a", 1, vars: vars([{"photo", "One"}, {"photo", "Two"}]))]
-      set = {:set_field, "a", ["block", {:at, "vars", {"id", "2"}, []}, "value"], "Ann", nil}
+      set = {:set_field, "a", ["block", {:at, "vars", {"twin_id", "2"}, []}, "value"], "Ann", nil}
       {state, []} = rows |> stored(state(rows, [{set, by(@ann)}]), @ann) |> again(rows)
       assert {named(state, "a", 1), named(state, "a", 2)} == {nil, "Ann"}
     end
 
     test "typing in one of two variables with one key is never put in the other" do
-      params = %{"vars" => [%{"id" => 1, "key" => "photo"}, %{"id" => 2, "key" => "photo"}]}
+      params = Ops.snapshot(%{"vars" => [%{"id" => 1, "key" => "photo"}, %{"id" => 2, "key" => "photo"}]})
       path = ~w(block vars 1 value)
-      assert {:ok, [{"vars", {"id", "2"}}, "value"], _path} = PageInput.input_path(path, [%{"id" => "2"}], params)
+      assert {:ok, [{"vars", {"twin_id", "2"}}, "value"], _path} = PageInput.input_path(path, [%{"id" => "2"}], params)
 
       # Neither has an ID in a block that isn't saved
       unsaved = %{"vars" => [%{"key" => "photo"}, %{"key" => "photo"}]}
@@ -424,7 +466,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
     test "one that was added leaves the others in their order, whichever of them its author typed in" do
       saved = [nine, ten, eleven] = for id <- 9..11, do: {id, "r#{id}", "Saved"}
       rows = [entry_block("a", 1, table_rows: Enum.map(saved, &row/1))]
-      cell = &["block", {:at, "table_rows", {"id", &1}, []}, {:at, "vars", {"key", "name"}, []}, "value"]
+      cell = &["block", {:at, "table_rows", {"sync_uid", "r#{&1}"}, []}, {:at, "vars", {"key", "name"}, []}, "value"]
       added = [nine, ten, @new, eleven]
 
       for typed <- [[9, 10], [9, 11], [10, 11]], unasked <- [true, false] do
@@ -519,7 +561,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
 
     test "unasked, one that a colleague has typed in since is not taken out" do
       rows = [entry_block("a", 1, table_rows: [row(@one), row(@two)])]
-      cell = ["block", {:at, "table_rows", {"id", 1}, []}, {:at, "vars", {"key", "name"}, []}, "value"]
+      cell = ["block", {:at, "table_rows", {"sync_uid", "r1"}, []}, {:at, "vars", {"key", "name"}, []}, "value"]
       values = stored(rows, state(rows, [{list([@one, @two], [@two]), by(@ann)}]), @ann)
       bobs = [{{:set_field, "a", cell, "Bob's", nil}, by(@bob)}]
 
@@ -531,7 +573,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
 
     test "one that a colleague took out is back with what was typed in it, beside one that was added since" do
       rows = [entry_block("a", 1, table_rows: [row(@one), row(@two)])]
-      cell = ["block", {:at, "table_rows", {"id", 1}, []}, {:at, "vars", {"key", "name"}, []}, "value"]
+      cell = ["block", {:at, "table_rows", {"sync_uid", "r1"}, []}, {:at, "vars", {"key", "name"}, []}, "value"]
 
       ops = [
         {{:set_field, "a", cell, "Ann", nil}, by(@ann)},
@@ -548,7 +590,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       ref = %Ref{id: 1, uid: "it", name: "it", gallery_id: 9, gallery: gallery}
       rows = [entry_block("a", 1, refs: [ref], vars: vars([{"title", "Saved"}]), table_rows: [row(@one)])]
       saved = Ops.block_params(hd(rows).block)
-      in_gallery = [{:at, "refs", {"id", 1}, [%{"id" => 1}]}, {:map, "gallery", %{"id" => 9}}, "gallery_objects"]
+
+      in_gallery = [
+        {:at, "refs", {"uid", "it"}, [%{"id" => 1, "uid" => "it"}]},
+        {:map, "gallery", %{"id" => 9}},
+        "gallery_objects"
+      ]
 
       for {path, there, name, fields} <- [
             {in_gallery, hd(saved["refs"])["gallery"]["gallery_objects"], "uid", %{"config" => %{"alt" => "Ann's"}}},
@@ -741,7 +788,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
         entry_block("q", 2, type: :container)
       ]
 
-      move = {:move_to_parent, "k", "q", 0, Ops.saved_names(block("k", 30, []))}
+      move = {:move_to_parent, "k", "q", 0}
       state = state(rows, [{move, by(@bob)}, {{:delete, "p"}, by(@ann)}])
       [anns, bobs] = for account <- [@ann, @bob], do: stored(rows, state, account)
 
@@ -762,7 +809,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       child = block("k", 30, [])
       rows = [entry_block("p", 1, type: :container, children: [child]), entry_block("q", 2, type: :container)]
       values = stored(rows, state(rows, [{{:delete, "p"}, by(@ann)}]), @ann)
-      move = {:move_to_parent, "k", "q", 0, Ops.saved_names(child)}
+      move = {:move_to_parent, "k", "q", 0}
 
       saved = [
         entry_block("p", 1, type: :container),
@@ -1118,7 +1165,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       path =
         &[
           "block",
-          {:at, "refs", {"id", 1}, []},
+          {:at, "refs", {"uid", ref.uid}, []},
           {:map, "gallery", %{"id" => 9}},
           {:at, "gallery_objects", &1, []},
           "config"
@@ -1292,17 +1339,24 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       {:ok, rows: [entry_block("a", 1, vars: vars([{"title", "Old"}, {"lead", "Old"}]), refs: refs, table_rows: table)]}
     end
 
-    @cell [{:at, "vars", {"id", "200"}, []}, "value"]
+    @cell [{:at, "vars", {"key", "name"}, []}, "value"]
 
     # What Ann typed in a row of each list, and the list without the row
     defp typed_and_taken(rows) do
       block = Ops.block_params(hd(rows).block)
-      text = ["block", {:at, "refs", {"id", "2"}, []}, {:map, "data", %{"type" => "text", "data" => %{}}}, "data", "text"]
+
+      text = [
+        "block",
+        {:at, "refs", {"uid", "ref-aside"}, []},
+        {:map, "data", %{"type" => "text", "data" => %{}}},
+        "data",
+        "text"
+      ]
 
       for {list, path} <- [
-            {"vars", ["block", {:at, "vars", {"id", "2"}, []}, "value"]},
+            {"vars", ["block", {:at, "vars", {"key", "lead"}, []}, "value"]},
             {"refs", text},
-            {"table_rows", ["block", {:at, "table_rows", {"id", "2"}, []} | @cell]}
+            {"table_rows", ["block", {:at, "table_rows", {"sync_uid", "r2"}, []} | @cell]}
           ] do
         now = block[list]
         {{:set_field, "a", path, "Ann", nil}, {:set_field, "a", ["block", list], {:list, now, [hd(now)]}, nil}, list}
@@ -1355,11 +1409,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
     test "leave their author what they typed when one of the name is added and taken out again", %{rows: rows} do
       {typed, taken, "vars"} = hd(typed_and_taken(rows))
       {:set_field, "a", path, {:list, before, left}, nil} = taken
-      # Fetched from the module by its key. It has its id again, and not what was typed
+      # Fetched from the module by its key, without what was typed
       fetched = {:set_field, "a", path, {:list, left, left ++ [%{"key" => "lead", "value" => "Default"}]}, nil}
-      ids = %{{"vars", "title"} => 1, {"vars", "lead"} => 2}
-      base = put_in(Ops.from_entry_blocks(rows).rel_ids["a"], ids)
-      state = apply_all(base, [{typed, by(@ann)}, {taken, by(@bob)}, {fetched, by(@bob, 2)}])
+      state = apply_all(Ops.from_entry_blocks(rows), [{typed, by(@ann)}, {taken, by(@bob)}, {fetched, by(@bob, 2)}])
       assert [%{"value" => "Ann"}] = stored(rows, state, @ann)["a"]["fields"]
       state = apply_all(state, [{put_elem(taken, 3, {:list, before, left}), by(@bob, 3)}])
       assert [%{"value" => "Ann"}] = stored(rows, state, @ann)["a"]["fields"]
@@ -1528,7 +1580,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
         values = stored(rows, state(rows, Enum.take(ops, n)), @ann)
         refute inspect(values) =~ if(n == 5, do: "First", else: "Second")
         assert {back, []} = again(values, rows)
-        assert {:ok, ^text} = Ops.fetch_part(back.diffs["n"]["block"], [{"refs", {"id", "7"}}, "data", "data", "text"])
+        assert {:ok, ^text} = Ops.fetch_part(back.diffs["n"]["block"], [{"refs", {"uid", "r0"}}, "data", "data", "text"])
         # And where there is no such ref by now, it is for her to look at
         gone = c.rows ++ [entry_block("n", 2)]
         assert {_, ["n"]} = again(values, gone)

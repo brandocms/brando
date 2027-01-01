@@ -77,13 +77,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWork do
     list? = own?(marks[[key]], false, mine?)
     held? = if came_with == [], do: list?, else: mine?.(came_with)
 
-    # A new picture has no name but what it shows
-    names = for row <- was, name = Ops.row_key(row, key), name != :none, do: name
-
     rows =
       Enum.flat_map(rows, fn row ->
-        had? = Ops.row_key(row, key) in names or Enum.any?(was, &Ops.same_row?(&1, row))
-        if had?, do: [row], else: rows([row], key, marks, held?, mine?)
+        if Enum.any?(was, &Ops.same_row?(&1, row, key)), do: [row], else: rows([row], key, marks, held?, mine?)
       end)
 
     if list? or rows -- was != [], do: {:ok, {:list, was, rows}}, else: :error

@@ -101,21 +101,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.Authors do
     for {_part, operations} <- marks, %{author_id: id} when not is_nil(id) <- operations, into: MapSet.new(), do: id
   end
 
-  @doc "`marks` with every row named by `name`, a function of the list's key and the row's identity."
-  @spec rename(marks(), ([step()], String.t(), {String.t(), String.t()} -> {String.t(), String.t()})) :: marks()
-  def rename(marks, name) do
+  @doc "`marks` with each step to a row as `rename` gives it."
+  @spec rename(marks(), (step() -> step())) :: marks()
+  def rename(marks, rename) do
     Map.new(marks, fn
       {part, operations} when is_atom(part) -> {part, operations}
-      {address, operations} -> {rename_address(address, name), operations}
+      {address, operations} -> {Enum.map(address, &if(is_tuple(&1), do: rename.(&1), else: &1)), operations}
     end)
-  end
-
-  defp rename_address(address, name) do
-    address
-    |> Enum.reduce([], fn
-      {key, identity}, above -> [{key, name.(Enum.reverse(above), key, identity)} | above]
-      key, above -> [key | above]
-    end)
-    |> Enum.reverse()
   end
 end

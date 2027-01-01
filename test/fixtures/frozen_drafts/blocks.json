@@ -129,20 +129,6 @@
             "at": [
               [
                 "refs",
-                "id",
-                "2"
-              ],
-              "gallery",
-              [
-                "gallery_objects",
-                "uid",
-                "new"
-              ]
-            ],
-            "base": "150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd",
-            "names": [
-              [
-                "refs",
                 "uid",
                 "it-1"
               ],
@@ -153,6 +139,7 @@
                 "new"
               ]
             ],
+            "base": "150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd",
             "value": {
               "creator_id": null,
               "gallery_id": null,
@@ -167,22 +154,13 @@
             "at": [
               [
                 "refs",
-                "id",
-                "2"
-              ],
-              "gallery",
-              "gallery_objects"
-            ],
-            "base": "0df23e41bbe5d77e1428c1fd7071efc604ecbdbd05490171e733a6feb2c7a225",
-            "names": [
-              [
-                "refs",
                 "uid",
                 "it-1"
               ],
               "gallery",
               "gallery_objects"
             ],
+            "base": "011858e59a28831aa14b7c2a1079506910c3004c1712351b5605e8fa4e56725f",
             "value": [
               {
                 "id": 3,
@@ -193,7 +171,6 @@
                 "uid": "g4"
               },
               {
-                "id": null,
                 "uid": "new"
               }
             ],
@@ -222,21 +199,6 @@
             "at": [
               [
                 "refs",
-                "id",
-                "2"
-              ],
-              "gallery",
-              [
-                "gallery_objects",
-                "uid",
-                "new"
-              ],
-              "config"
-            ],
-            "base": "150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd",
-            "names": [
-              [
-                "refs",
                 "uid",
                 "it-1"
               ],
@@ -248,6 +210,7 @@
               ],
               "config"
             ],
+            "base": "150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd",
             "value": {
               "alt": "Bob's"
             }
@@ -352,22 +315,6 @@
             "at": [
               [
                 "refs",
-                "id",
-                "2"
-              ],
-              "data",
-              "data",
-              [
-                "gallery_object_overrides",
-                "uid",
-                "title-new"
-              ]
-            ],
-            "base": "150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd",
-            "kind": "gallery",
-            "names": [
-              [
-                "refs",
                 "uid",
                 "it-1"
               ],
@@ -379,6 +326,8 @@
                 "title-new"
               ]
             ],
+            "base": "150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd",
+            "kind": "gallery",
             "value": {
               "alt": null,
               "autoplay": null,
@@ -409,18 +358,6 @@
             "at": [
               [
                 "refs",
-                "id",
-                "2"
-              ],
-              "data",
-              "data",
-              "gallery_object_overrides"
-            ],
-            "base": "a324c7175fc2133dce0931a5bbaa96de9e46b9a8ac4d42326d756e0a09b7d2c9",
-            "kind": "gallery",
-            "names": [
-              [
-                "refs",
                 "uid",
                 "it-1"
               ],
@@ -428,6 +365,8 @@
               "data",
               "gallery_object_overrides"
             ],
+            "base": "a324c7175fc2133dce0931a5bbaa96de9e46b9a8ac4d42326d756e0a09b7d2c9",
+            "kind": "gallery",
             "value": [
               {
                 "uid": "title-1"
@@ -458,20 +397,6 @@
             "at": [
               [
                 "refs",
-                "id",
-                "2"
-              ],
-              "gallery",
-              [
-                "gallery_objects",
-                "uid",
-                "new"
-              ]
-            ],
-            "base": "150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd",
-            "names": [
-              [
-                "refs",
                 "uid",
                 "it-1"
               ],
@@ -482,6 +407,7 @@
                 "new"
               ]
             ],
+            "base": "150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd",
             "value": {
               "config": {},
               "creator_id": null,
@@ -497,29 +423,19 @@
             "at": [
               [
                 "refs",
-                "id",
-                "2"
-              ],
-              "gallery",
-              "gallery_objects"
-            ],
-            "base": "0df23e41bbe5d77e1428c1fd7071efc604ecbdbd05490171e733a6feb2c7a225",
-            "names": [
-              [
-                "refs",
                 "uid",
                 "it-1"
               ],
               "gallery",
               "gallery_objects"
             ],
+            "base": "011858e59a28831aa14b7c2a1079506910c3004c1712351b5605e8fa4e56725f",
             "value": [
               {
                 "id": 4,
                 "uid": "g4"
               },
               {
-                "id": null,
                 "uid": "new"
               }
             ],
@@ -548,21 +464,6 @@
             "at": [
               [
                 "refs",
-                "id",
-                "2"
-              ],
-              "gallery",
-              [
-                "gallery_objects",
-                "uid",
-                "g4"
-              ],
-              "config"
-            ],
-            "base": "4309bcba566dde47811c47fa17eda8251761909a39934d3ae48cb5fb2f90cb14",
-            "names": [
-              [
-                "refs",
                 "uid",
                 "it-1"
               ],
@@ -574,6 +475,7 @@
               ],
               "config"
             ],
+            "base": "4309bcba566dde47811c47fa17eda8251761909a39934d3ae48cb5fb2f90cb14",
             "value": {
               "alt": "Bob's"
             }
@@ -615,13 +517,14 @@
             "at": [
               "refs"
             ],
-            "base": "af7e168312fa87c7e2c580cad7569450ad9d60a5e8d0ea30601310ea1751de1c",
+            "base": "6d911b5c087c406495ef6de2f0883f6dec9cce2c2b6ed14b167a801911abf7d0",
             "value": [
               {
                 "uid": "body-3"
               },
               {
-                "id": 2
+                "id": 2,
+                "uid": "it-1"
               }
             ],
             "was": [
@@ -707,16 +610,18 @@
             "at": [
               "table_rows"
             ],
-            "base": "4fb7382e7ae87667ddab6154cea53c2b7a0e43ba8c5553efb84fb4722da28193",
+            "base": "cd2d79b5ba8202439a443c47568403d7770ed294491b8ed6a41deec558b1555c",
             "value": [
               {
                 "sync_uid": "new"
               },
               {
-                "id": 1
+                "id": 1,
+                "sync_uid": "row-1"
               },
               {
-                "id": 2
+                "id": 2,
+                "sync_uid": "row-2"
               }
             ],
             "was": [
@@ -734,10 +639,11 @@
             "at": [
               "vars"
             ],
-            "base": "ddd4710575f5077c7b3d407e1af3e6d820ffacee19f8f073781e1fc613411c0c",
+            "base": "fc71e233d22048f7b6209eb2dbbf0b6ff603c003df3ac25c33f906f3889e619e",
             "value": [
               {
-                "id": 1
+                "id": 1,
+                "key": "heading"
               }
             ],
             "was": [
@@ -796,7 +702,7 @@
             "at": [
               "block_identifiers"
             ],
-            "base": "ac2148a3a9330bc8b9b4abf73c0d7a1de001cb94a95e14c7b89bb8cf19f38c7c",
+            "base": "8c09dca28adea4bd1777317c7713b862e284287315c5cea3a149049303cacada",
             "value": [
               {
                 "identifier_id": 71
@@ -829,18 +735,6 @@
             "at": [
               [
                 "refs",
-                "id",
-                "1"
-              ],
-              "data",
-              "data",
-              "text"
-            ],
-            "base": "db0ae612fa9aecda2116244239a37767221b217fbc784e277151c85dfc2346e5",
-            "kind": "text",
-            "names": [
-              [
-                "refs",
                 "uid",
                 "body-1"
               ],
@@ -848,6 +742,8 @@
               "data",
               "text"
             ],
+            "base": "db0ae612fa9aecda2116244239a37767221b217fbc784e277151c85dfc2346e5",
+            "kind": "text",
             "value": "<p>Ann's and Bob's</p>"
           }
         ],
@@ -864,18 +760,6 @@
             "at": [
               [
                 "refs",
-                "id",
-                "1"
-              ],
-              "data",
-              "data",
-              "text"
-            ],
-            "base": "db0ae612fa9aecda2116244239a37767221b217fbc784e277151c85dfc2346e5",
-            "kind": "text",
-            "names": [
-              [
-                "refs",
                 "uid",
                 "body-1"
               ],
@@ -883,6 +767,8 @@
               "data",
               "text"
             ],
+            "base": "db0ae612fa9aecda2116244239a37767221b217fbc784e277151c85dfc2346e5",
+            "kind": "text",
             "value": "<p>Ann's and Bob's</p>"
           }
         ],
@@ -901,18 +787,6 @@
             "at": [
               [
                 "refs",
-                "id",
-                "1"
-              ],
-              "data",
-              "data",
-              "text"
-            ],
-            "base": "db0ae612fa9aecda2116244239a37767221b217fbc784e277151c85dfc2346e5",
-            "kind": "text",
-            "names": [
-              [
-                "refs",
                 "uid",
                 "body-1"
               ],
@@ -920,19 +794,12 @@
               "data",
               "text"
             ],
+            "base": "db0ae612fa9aecda2116244239a37767221b217fbc784e277151c85dfc2346e5",
+            "kind": "text",
             "value": "<p>Ann's</p>"
           },
           {
             "at": [
-              [
-                "vars",
-                "id",
-                "1"
-              ],
-              "value"
-            ],
-            "base": "a7c5428a6f0e4fdbc9492a2afe787bb60c2ba4eaab20145983baf6848f39d273",
-            "names": [
               [
                 "vars",
                 "key",
@@ -940,6 +807,8 @@
               ],
               "value"
             ],
+            "base": "a7c5428a6f0e4fdbc9492a2afe787bb60c2ba4eaab20145983baf6848f39d273",
+            "id": 1,
             "value": "Ann's"
           },
           {
@@ -968,12 +837,13 @@
             "at": [
               [
                 "vars",
-                "id",
+                "twin_id",
                 "4"
               ],
               "image_id"
             ],
             "base": "150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd",
+            "id": 4,
             "value": 40
           }
         ],
@@ -1053,20 +923,6 @@
             "at": [
               [
                 "table_rows",
-                "id",
-                "2"
-              ],
-              [
-                "vars",
-                "id",
-                "200"
-              ],
-              "value"
-            ],
-            "base": "a7c5428a6f0e4fdbc9492a2afe787bb60c2ba4eaab20145983baf6848f39d273",
-            "names": [
-              [
-                "table_rows",
                 "sync_uid",
                 "row-2"
               ],
@@ -1077,6 +933,8 @@
               ],
               "value"
             ],
+            "base": "a7c5428a6f0e4fdbc9492a2afe787bb60c2ba4eaab20145983baf6848f39d273",
+            "id": 200,
             "taken": true,
             "value": "Ann's"
           },
@@ -1084,20 +942,13 @@
             "at": [
               [
                 "vars",
-                "id",
-                "1"
-              ],
-              "value"
-            ],
-            "base": "a7c5428a6f0e4fdbc9492a2afe787bb60c2ba4eaab20145983baf6848f39d273",
-            "names": [
-              [
-                "vars",
                 "key",
                 "heading"
               ],
               "value"
             ],
+            "base": "a7c5428a6f0e4fdbc9492a2afe787bb60c2ba4eaab20145983baf6848f39d273",
+            "id": 1,
             "taken": true,
             "value": "Ann's"
           }
@@ -1115,10 +966,11 @@
             "at": [
               "table_rows"
             ],
-            "base": "4fb7382e7ae87667ddab6154cea53c2b7a0e43ba8c5553efb84fb4722da28193",
+            "base": "cd2d79b5ba8202439a443c47568403d7770ed294491b8ed6a41deec558b1555c",
             "value": [
               {
-                "id": 1
+                "id": 1,
+                "sync_uid": "row-1"
               }
             ],
             "was": [
@@ -1136,10 +988,11 @@
             "at": [
               "vars"
             ],
-            "base": "ddd4710575f5077c7b3d407e1af3e6d820ffacee19f8f073781e1fc613411c0c",
+            "base": "fc71e233d22048f7b6209eb2dbbf0b6ff603c003df3ac25c33f906f3889e619e",
             "value": [
               {
-                "id": 2
+                "id": 2,
+                "key": "lead"
               }
             ],
             "was": [

@@ -282,13 +282,11 @@ So params for a copy of a block have to leave it out (`rename_block/2`,
   mark: the drop param for a removal, indexes out of order for a drag. The rows
   and the event's `_target` get new indexes.
 - In the op store a removal wins (`Ops.put_table_rows/4`): `removed_rows` keeps
-  every name of a removed row, so a cell edit, a move or a browser's old list
+  the name of a removed row, so a cell edit, a move or a browser's old list
   that still has it changes nothing, in either arrival order, after a save and
   after a rejoin.
 - A list op merges table rows cell by cell, and a row's `"sequence"` is its place
   in the list, not a change to it.
-- After a save, `rel_ids` names the new rows' ids by sync uid and their cells' by
-  row and var key, for ops made before it.
 
 ### validate_block — Two Variants
 
@@ -421,11 +419,21 @@ A move to another parent carries the place and **nothing in the block**: what a 
 changed in it stays, whichever op the session gets first. Its diff stays one against its saved
 row, and `BlockField.fill_moved/3` makes it whole when a root's params are cast
 (`root_params/3`; `Ops.materialize_root/2` alone has only its changes), since under the new
-parent it is a new row (`moved_child_changeset/2`). So the moved block mounts as new rows,
-whose edits name them by uid, key or sync uid, while an edit from before the move names them by
-id. The op brings the names (`Ops.saved_names/1`), so both land on one row, also after a save
-gave the rows new ids. A picture has one name for life (`GalleryObject.name/1`): its `uid`, or
-`g<id>` for one stored without. Whatever writes a picture as a new row (a moved block, a copy, a
+parent it is a new row (`moved_child_changeset/2`). So the moved block mounts as new rows, without
+their ids.
+
+**A row has one name for life, and no other** (`Ops.identity/2`): a ref its `uid`, a variable or a
+cell its `key`, a table row its `sync_uid` (`TableRow.name/1`: `r<id>` for one stored without), a
+link its `identifier_id`, a picture its `uid` (`GalleryObject.name/1`: `g<id>` for one stored
+without). Ops, authors, drafts and what a page sends name rows so, and never by an id, which is
+another one once a block that moved is saved. So an edit from before a save or a move lands on the
+row, and nothing is renamed. The ids are put in when the params are cast (`Ops.with_saved_ids/2`, in
+`fill_moved/3`), through the one lookup there is (`Ops.saved_rows/3`): the row with the id, else the
+one of the name, and a saved row for one param alone. An id in an op (`Ops.identity_only/2`) says
+that the row is saved, and nothing else, so BlockField gives those of a moved block theirs
+(`Ops.with_ids_of/2`). Two saved ones with one name are each named by their id: a variable or a cell
+by a `twin_id` beside its key, a table row as one stored without a sync uid, and go on so when the
+other one is taken out. Whatever writes a picture as a new row (a moved block, a copy, a
 translation, a restore, a proposal) gives the row the name it had, before its id is dropped. A name
 counts within its gallery alone, as a copy keeps those of the original. A ref keeps its gallery,
 unless something in it changes, by `gallery_id`, which is all it has in the save's changeset. Its
@@ -721,7 +729,7 @@ after first mount, a parent re-render can never overwrite a block's form (`Block
 drops incoming `:form`/`:children` assigns once initialized). Forms never travel between
 components. The parent (`BlockField`) owns **order + structure + a uid-keyed param-diff
 store** (`BlockField.Ops` — a pure, unit-tested reducer over
-`{order, parents, child_order, diffs, statuses, db_ids, rel_ids, row_order, keys, deleted}`).
+`{order, parents, child_order, diffs, statuses, db_ids, row_order, keys, deleted}`).
 
 - **Every mutation is a named op applied by the reducer.** Children emit
   `{:update, uid, params_diff}`, `{:insert_child, parent, uid, at, params}`,
@@ -886,9 +894,7 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   value than the one asked for is the context's own, and settles it. Places are told as values
   are. A context that gives the entry back without its blocks says nothing: what the write asked
   for stands in for them. What stays pending is made
-  again as the ops an editor sends. A move is stored with new rows, so a moved block's changes are
-  looked for by the names its rows keep (`Ops.with_lasting_names/2`), not by the ids they had.
-  Variables of one block, or cells of one row, can share a key: `rel_ids` leaves such a name out,
+  again as the ops an editor sends. Variables of one block, or cells of one row, can share a key:
   they go by their ids alone, and without ids they are one value. Once the block's move is stored,
   a change to one of them that the save left out can't be placed, and is not made again.
   Whatever casts the state, a recovery copy too, fills a moved block from its saved row first
@@ -914,13 +920,11 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   block's form before and after (`Ops.field_op/5`) and emits `{:set_field, uid, path,
   value, rev}` for one changed leaf, `{:set_fields, uid, [{path, value}], rev}` for
   several, nothing for none — never the whole diff, so another editor's in-flight change
-  to a different field survives. List items are named by `id`/`uid`/`key`/`sync_uid`
+  to a different field survives. List items are named by `uid`/`key`/`sync_uid`
   (never by index). A list that gained, lost or reordered items goes as `{:list, before,
   after}`, which the reducer merges by identity with the list as it is now
   (`Ops.merge_list/3`), so two editors each adding an item both keep it; a list whose
-  items have no identity, or two items named alike, is set whole, last arrival wins. A
-  row's `id` comes first (`identity/2`), but for the two lists whose rows have one name from
-  the moment they are picked: a link by its `identifier_id`, a picture by its `uid`. A select
+  items have no identity, or two items named alike, is set whole, last arrival wins. A select
   var's option, which is no row, goes by its `value`. In a gallery, an editor who put in or took
   out pictures and moved none takes the order others gave them, and the first picture goes into
   the gallery there is by then (`key_changes/6` for `"gallery"`). Two who pick one image at once
@@ -945,16 +949,14 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   input of the block, and the page can still have what an input it doesn't name showed before
   (`BlockField.Behind`). Every form the page didn't post, a `replace_form` or an
   `assign_block_form/3` without `target:`, notes what each input it changes showed: prints, by
-  the names rows have through a save, the latest 100 for each. An input that has one of those
+  the names of the rows, the latest 100 for each. An input that has one of those
   is left out of the op (`Ops.field_op/5` answers `{:behind, op}`), as is a list in an order it
   had. The named input is always its editor's, a list's when its `sort_…_ids` or `drop_…_ids`
   is named, so the rows of a list have their sort input marked `data-sort-input`. The block's
   own form took what was left out: the field shows it from the store again (`"page_behind"`).
   An op says which form it was made in (`form_number`), and one from before the latest has the
   block shown again too. Neither goes by the time.
-  A field op made while its rows were new names them by uid; the reducer
-  matches uid- and id-named items through `rel_ids`, so both land on one row. `{:update,
-  ...}` remains only for forms that cannot be compared. Last arrival wins per field. The
+  `{:update, ...}` remains only for forms that cannot be compared. Last arrival wins per field. The
   replica's pending ops keep this editor's value until the session confirms it. Other
   editors' changes refresh a root even while it is in use (`remount_js: :skip_focused`);
   the input with the focus keeps its value (LiveView, and

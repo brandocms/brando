@@ -285,7 +285,7 @@ defmodule Brando.EditSession do
       with only what a pending version changed, which is nobody's: the session
       takes that until it has a version.
     * `:wrote` — the blocks the caller's first save wrote: what it does next
-      can still name their rows as when they were new (`Ops.keep_rel_ids/3`).
+      can still name their rows as when they were new (`Ops.keep_rows/2`).
   """
   @spec join(ref(), term(), {Ops.t(), Ops.t()}, keyword()) :: {:ok, map()} | {:error, term()}
   def join(ref, field, {%Ops{} = base, %Ops{} = state}, opts \\ []) do
@@ -1339,7 +1339,7 @@ defmodule Brando.EditSession do
       rev: entry.rev,
       # the names and order of every saved row stay in the session
       # (`Data.merge_held/4`); replicas compare rows by structure alone
-      base: Ops.keep_rel_ids(entry.base),
+      base: Ops.keep_rows(entry.base),
       state: entry.state,
       began: entry.began.seen,
       seqs: entry.seqs,

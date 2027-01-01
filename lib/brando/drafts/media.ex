@@ -17,6 +17,7 @@ defmodule Brando.Drafts.Media do
   alias Brando.Galleries.GalleryObject
   alias Brando.Repo
   alias Brando.Villain.Blocks.GalleryObjectOverride
+  alias BrandoAdmin.Components.Form.BlockField.Ops
 
   @media [Brando.Images.Image, Brando.Files.File, Brando.Videos.Video]
 
@@ -152,14 +153,11 @@ defmodule Brando.Drafts.Media do
         do: BlockIdentity.index(saved),
         else: blocks
 
-    by_id = for row <- saved, id = Map.get(row, :id), into: %{}, do: {to_string(id), row}
-    {key, index} = row_index(related, saved, blocks)
-
-    rows
+    [rows, saved_rows(rows, Enum.filter(saved, &is_struct(&1, related)), related, blocks)]
+    |> Enum.zip()
     |> Enum.with_index(1)
-    |> Enum.flat_map(fn {row, position} ->
-      base = by_id[to_string(row["id"])] || index[row[key]] || struct(related)
-      selections(base, row, path ++ [{field, position, row}], blocks)
+    |> Enum.flat_map(fn {{row, base}, position} ->
+      selections(base || struct(related), row, path ++ [{field, position, row}], blocks)
     end)
   end
 
@@ -170,18 +168,18 @@ defmodule Brando.Drafts.Media do
 
   defp children(_, _, _, _, _), do: []
 
-  # Reparenting a child drops the database ids of its entire subtree.
-  # Match it across this block field, then use each row's identity within
-  # that block, as the editor does (BlockField.Ops.moved_params/2).
-  defp row_index(Block, _, blocks) when map_size(blocks) > 0, do: {"uid", blocks}
+  # Reparenting a child drops the database ids of its entire subtree. Match it across
+  # this block field, then each row in that block as the save does (`Ops.saved_rows/3`).
+  defp saved_rows(rows, saved, related, blocks) do
+    key = %{Ref => "refs", Var => "vars", TableRow => "table_rows", GalleryObject => "gallery_objects"}[related]
 
-  defp row_index(related, saved, blocks) when map_size(blocks) > 0 and related in [Ref, Var, TableRow] do
-    key = %{Ref => :uid, Var => :key, TableRow => :sync_uid}[related]
-    index = for row <- saved, value = Map.get(row, key), into: %{}, do: {value, row}
-    {to_string(key), index}
+    if key && (map_size(blocks) > 0 or related == GalleryObject) do
+      Ops.saved_rows(rows, saved, key)
+    else
+      by_id = for row <- saved, id = Map.get(row, :id), into: %{}, do: {to_string(id), row}
+      for row <- rows, do: by_id[to_string(row["id"])] || (related == Block && blocks[row["uid"]]) || nil
+    end
   end
-
-  defp row_index(_, _, _), do: {"id", %{}}
 
   # Dropping a video on a mixed transformer's image clears the image key
   # and vice versa. If the replacement disappeared, undo both changes.

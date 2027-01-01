@@ -70,6 +70,36 @@ defmodule BrandoAdmin.BlockTableRowsTest do
     assert saved_names(c.page) == ["Alice", "Bob", "Charlie"]
   end
 
+  # As a site's own code can have copied one
+  test "two rows with one sync uid are each saved with what was typed in them, and one is taken out alone", c do
+    view = open(c)
+
+    for {name, n} <- Enum.with_index(~w(Alice Bob Carol)) do
+      add_row(view, c.uid)
+      set_name(view, c.uid, n, name)
+    end
+
+    save(view)
+    Repo.update_all(Brando.Content.TableRow, set: [sync_uid: "same"])
+
+    ids = fn ->
+      for %{block: block} <- EditSessionEditors.rows(c.page), row <- block.table_rows, do: {row.id, names([row])}
+    end
+
+    [{alice, _}, {bob, _}, {carol, _}] = ids.()
+
+    view = open(c)
+    set_name(view, c.uid, 0, "Alicia")
+    set_name(view, c.uid, 2, "Carola")
+    save(view)
+    assert ids.() == [{alice, ["Alicia"]}, {bob, ["Bob"]}, {carol, ["Carola"]}]
+
+    view = open(c)
+    EditSessionEditors.remove_row(view, c.uid, 1)
+    save(view)
+    assert ids.() == [{alice, ["Alicia"]}, {carol, ["Carola"]}]
+  end
+
   # The browser posts the table with every field of the block's form, and the
   # rows it posts are no change to it
   describe "typing in a variable of a block" do

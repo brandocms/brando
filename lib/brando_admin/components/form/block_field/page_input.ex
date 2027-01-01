@@ -39,9 +39,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
     if match?({_, ""}, Integer.parse(index)) do
       list = List.wrap(params[key])
 
-      case Enum.find(names_of(names), &match?([_], Ops.named(list, &1))) do
+      case Enum.find_value(names_of(names), &one_row(list, &1)) do
         nil -> :error
-        name -> named(rest, rows, Enum.find(list, &Ops.same_item?(&1, name)), [{key, name} | address])
+        row -> named(rest, rows, row, [{key, Ops.row_key(row, key)} | address])
       end
     else
       named([index | rest], [names | rows], step(params, key), [key | address])
@@ -51,8 +51,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
   defp named([key | rest], rows, params, address), do: named(rest, rows, step(params, key), [key | address])
   defp named([], _rows, _params, _address), do: :error
 
+  defp one_row(list, name) do
+    case Ops.named(list, name) do
+      [row] -> row
+      _none_or_more -> nil
+    end
+  end
+
   # What a page has for a row, the names that are never another's first
-  defp names_of(names), do: for(name <- ~w(id uid sync_uid key image_id video_id), value = names[name], do: {name, value})
+  defp names_of(names), do: for(name <- ~w(uid sync_uid id key), value = names[name], do: {name, value})
 
   defp step(%{} = params, key) when not is_struct(params), do: params[key]
   defp step(_params, _key), do: nil
@@ -75,7 +82,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
 
     case drawn -- left do
       [] -> {:list, now, Ops.merge_list(drawn, left, now, list)}
-      taken -> {:list, now, Enum.reject(now, fn row -> Enum.any?(taken, &Ops.same_row?(&1, row)) end)}
+      taken -> {:list, now, Enum.reject(now, fn row -> Enum.any?(taken, &Ops.same_row?(&1, row, list)) end)}
     end
   end
 

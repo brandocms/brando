@@ -889,18 +889,15 @@ defmodule BrandoAdmin.TableRowUploadTest do
     assert saved_portraits(c) == [{"Alicia", nil}, {"Bob", nil}, {"Carol", nil}]
   end
 
-  test "a row stored without a sync uid gets one, and an upload started before finds it", c do
+  test "a row stored without a sync uid has one of its id, also once it is saved", c do
     Repo.update_all(Brando.Content.TableRow, set: [sync_uid: nil])
     view = open(c)
-    assert [alice = "id-" <> _, "id-" <> _] = row_keys(view)
+    assert [alice = "row-r" <> _, "row-r" <> _] = keys = row_keys(view)
 
     set(view, c.uid, name_path(0), "Alicia")
-    [%{"sync_uid" => named}, _] = posted_rows(view, c)
     set(view, c.uid, name_path(1), "Bobby")
-    assert [%{"sync_uid" => ^named}, _] = posted_rows(view, c)
-
     save_and_stay(view)
-    assert ["row-" <> ^named, "row-" <> _] = row_keys(view)
+    assert row_keys(view) == keys
     deliver(view, c, alice)
     play_validate(view, c)
     save_and_stay(view)

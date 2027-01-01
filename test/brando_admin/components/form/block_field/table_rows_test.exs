@@ -1,7 +1,7 @@
 defmodule BrandoAdmin.Components.Form.BlockField.TableRowsTest do
   # A block's table rows in the op store and in the edit session: a row is
-  # one row from the moment it is added, named by its sync uid until a save
-  # gives it an id, and once it is removed nothing brings it back.
+  # one row from the moment it is added, named by its sync uid whatever id a
+  # save gives it, and once it is removed nothing brings it back.
   use ExUnit.Case, async: true
 
   alias Brando.EditSession.Data
@@ -61,13 +61,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.TableRowsTest do
   defp values(state), do: Enum.map(rows(state), &(&1["vars"] |> hd() |> Map.get("value")))
 
   @alice %{"id" => 1, "sync_uid" => "r1"}
+  @bob %{"id" => 2, "sync_uid" => "r2"}
   @carol %{"sync_uid" => "new"}
 
   describe "a removed row" do
     test "stays removed when an edit of one of its cells arrives late" do
       before = [row(@alice, "Alice"), row(@carol, "Carol", 1)]
       removal = rows_op(before, [row(@alice, "Alice")])
-      late = cell_op({"sync_uid", "new"}, [%{"id" => 1}, @carol], "Carla")
+      late = cell_op({"sync_uid", "new"}, [@alice, @carol], "Carla")
 
       state = [{1, "r1", 11}] |> loaded() |> apply!(rows_op([row(@alice, "Alice")], before))
 
@@ -78,8 +79,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.TableRowsTest do
 
     test "that was saved stays removed, before and after the save that deletes it" do
       base = loaded([{1, "r1", 11}, {2, "r2", 12}])
-      before = [row(@alice, "Alice"), row(%{"id" => 2, "sync_uid" => "r2"}, "Bob", 1)]
-      late = cell_op({"id", 2}, [%{"id" => 1}, %{"id" => 2}], "Bobby")
+      before = [row(@alice, "Alice"), row(@bob, "Bob", 1)]
+      late = cell_op({"sync_uid", "r2"}, [@alice, @bob], "Bobby")
 
       data = base |> session() |> submit!(rows_op(before, [hd(before)]))
       assert data |> submit!(late) |> names() == [1]
@@ -92,7 +93,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.TableRowsTest do
     test "that was never saved stays removed after a save" do
       base = loaded([{1, "r1", 11}])
       with_carol = [row(@alice, "Alice"), row(@carol, "Carol", 1)]
-      late = cell_op({"sync_uid", "new"}, [%{"id" => 1}, @carol], "Carla")
+      late = cell_op({"sync_uid", "new"}, [@alice, @carol], "Carla")
 
       data =
         base
@@ -108,12 +109,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.TableRowsTest do
     end
 
     test "is not brought back by another editor moving or adding rows meanwhile" do
-      bob = %{"id" => 2, "sync_uid" => "r2"}
       base = loaded([{1, "r1", 11}, {2, "r2", 12}])
-      before = [row(@alice, "Alice"), row(bob, "Bob", 1)]
-      removal = rows_op(before, [row(bob, "Bob")])
+      before = [row(@alice, "Alice"), row(@bob, "Bob", 1)]
+      removal = rows_op(before, [row(@bob, "Bob")])
       # every row's sequence follows its place, so moving one changes them all
-      added = rows_op(before, [row(@carol, "Carol"), row(@alice, "Alice", 1), row(bob, "Bob", 2)])
+      added = rows_op(before, [row(@carol, "Carol"), row(@alice, "Alice", 1), row(@bob, "Bob", 2)])
 
       for ops <- [[removal, added], [added, removal]] do
         assert ops |> Enum.reduce(base, &apply!(&2, &1)) |> names() == ["new", 2]
@@ -139,7 +139,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.TableRowsTest do
       with_carol = [row(@alice, "Alice"), row(@carol, "Carol", 1)]
       shared = apply!(base, rows_op([row(@alice, "Alice")], with_carol))
       removed = apply!(shared, rows_op(with_carol, [row(@alice, "Alice")]))
-      edited = apply!(shared, cell_op({"sync_uid", "new"}, [%{"id" => 1}, @carol], "Carla"))
+      edited = apply!(shared, cell_op({"sync_uid", "new"}, [@alice, @carol], "Carla"))
 
       for [first, second] <- [[removed, edited], [edited, removed]] do
         {:seeded, data} = Data.join(Data.new(1), @field, base, first)
@@ -150,7 +150,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.TableRowsTest do
 
     test "by a write outside the editor takes the unsaved edits in it along" do
       base = loaded([{1, "r1", 11}, {2, "r2", 12}])
-      late = cell_op({"id", 2}, [%{"id" => 1}, %{"id" => 2}], "Bobby")
+      late = cell_op({"sync_uid", "r2"}, [@alice, @bob], "Bobby")
 
       data = base |> session() |> submit!(late)
       {:ok, data, []} = Data.rebase(data, @field, loaded([{1, "r1", 11}]), :carry, 0)
@@ -160,7 +160,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.TableRowsTest do
 
     test "does not take the rows another write put in its place along" do
       base = loaded([{1, "r1", 11}, {2, "r2", 12}])
-      late = cell_op({"id", 2}, [%{"id" => 1}, %{"id" => 2}], "Bobby")
+      late = cell_op({"sync_uid", "r2"}, [@alice, @bob], "Bobby")
 
       for {rows, ids} <- [
             {[{1, "r1", 11}, {2, "r2", 12}, {3, "r3", 13}], [1, 2, 3]},
@@ -185,7 +185,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.TableRowsTest do
       state = apply!(state, {:carry, copy, base})
       assert values(state) == ["Alice", "Carol"]
 
-      assert state |> apply!(cell_op({"sync_uid", "new"}, [%{"id" => 1}, @carol], "Carla")) |> values() == [
+      assert state |> apply!(cell_op({"sync_uid", "new"}, [@alice, @carol], "Carla")) |> values() == [
                "Alice",
                "Carla"
              ]
@@ -193,7 +193,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.TableRowsTest do
   end
 
   describe "a new row" do
-    test "and its cells keep their ids when the first save replays what was typed meanwhile" do
+    test "and its cells are the same ones when the first save replays what was typed meanwhile" do
       # two new rows holding the same values
       one = %{"sync_uid" => "one"}
       two = %{"sync_uid" => "two"}
@@ -208,15 +208,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.TableRowsTest do
         |> submit!(cell_op({"sync_uid", "two"}, [one, two], "Changed"))
         |> saved([{5, "one", 51}, {6, "two", 61}])
 
-      assert [%{"id" => 5} = first, %{"id" => 6, "vars" => [%{"id" => 61, "value" => "Changed"}]}] = rows(data)
+      assert [%{"id" => 5} = first, %{"id" => 6, "vars" => [%{"key" => "name", "value" => "Changed"}]}] = rows(data)
       refute Map.has_key?(first, "vars")
 
       # an editor who has not seen the save yet
       data = submit!(data, cell_op({"sync_uid", "one"}, [one, two], "Also"))
-      assert [%{"id" => 5, "vars" => [%{"id" => 51, "value" => "Also"}]}, %{"id" => 6}] = rows(data)
+      assert [%{"id" => 5, "vars" => [%{"key" => "name", "value" => "Also"}]}, %{"id" => 6}] = rows(data)
     end
 
-    test "and its cells keep their ids when it is moved during the first save" do
+    test "and its cells are the same ones when it is moved during the first save" do
       one = %{"sync_uid" => "one"}
       two = %{"sync_uid" => "two"}
 
@@ -229,19 +229,19 @@ defmodule BrandoAdmin.Components.Form.BlockField.TableRowsTest do
         |> submit!(rows_op([row(one, "A"), row(two, "B", 1)], [row(two, "B"), row(one, "Ada", 1)]))
         |> saved([{5, "one", 51}, {6, "two", 61}])
 
-      assert [%{"id" => 6}, %{"id" => 5, "vars" => [%{"id" => 51, "value" => "Ada"}]}] = rows(data)
+      assert [%{"id" => 6}, %{"id" => 5, "vars" => [%{"key" => "name", "value" => "Ada"}]}] = rows(data)
     end
 
     # The page was new, so no session ran: its author joins with what the save
     # wrote, or a colleague has opened the page already
-    test "and its cells keep their ids when an edit made before the page's first save arrives after it" do
+    test "and its cells are the same ones when an edit made before the page's first save arrives after it" do
       base = loaded([{1, "r1", 11}, {2, "r2", 12}])
       late = cell_op({"sync_uid", "r1"}, [%{"sync_uid" => "r1"}, %{"sync_uid" => "r2"}], "Alicia")
 
       for data <- [Data.new(1), session(base)] do
         {_how, data} = Data.join(data, @field, base, base, nil, wrote: ["a"])
         data = submit!(data, late)
-        assert [%{"id" => 1, "vars" => [%{"id" => 11, "value" => "Alicia"}]}, %{"id" => 2}] = rows(data)
+        assert [%{"id" => 1, "vars" => [%{"key" => "name", "value" => "Alicia"}]}, %{"id" => 2}] = rows(data)
       end
     end
 
@@ -254,7 +254,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.TableRowsTest do
         |> submit!(rows_op([row(@alice, "Alice")], [row(@alice, "Alice"), row(@carol, "Carol", 1)]))
         |> Data.mark_save(@field, :a, 0)
         |> saved([{1, "r1", 11}, {2, "new", 21}])
-        |> submit!(cell_op({"id", 1}, [%{"id" => 1}], "Alicia"))
+        |> submit!(cell_op({"sync_uid", "r1"}, [@alice], "Alicia"))
 
       assert data |> names() == [1, 2]
     end
@@ -268,7 +268,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.TableRowsTest do
     data = all |> loaded() |> session() |> Data.mark_save(@field, :a, 0)
 
     {{:merged, []}, data} = Data.join(data, @field, loaded(all), stale, stale)
-    late = cell_op({"id", 1}, [%{"id" => 1}, %{"id" => 2}], "Alicia")
+    late = cell_op({"sync_uid", "r1"}, [@alice, @bob], "Alicia")
     assert data |> saved(all) |> submit!(late) |> names() == [1, 2, 3]
   end
 
@@ -284,16 +284,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.TableRowsTest do
   end
 
   test "moving a row keeps what another editor changed in it and the rows around it" do
-    bob = %{"id" => 2, "sync_uid" => "r2"}
     base = loaded([{1, "r1", 11}, {2, "r2", 12}])
-    before = [row(@alice, "Alice"), row(bob, "Bob", 1)]
-    names = [%{"id" => 1}, %{"id" => 2}]
+    before = [row(@alice, "Alice"), row(@bob, "Bob", 1)]
+    names = [@alice, @bob]
 
     state =
       base
-      |> apply!(cell_op({"id", 1}, names, "Alicia"))
-      |> apply!(cell_op({"id", 2}, names, "Bobby"))
-      |> apply!(rows_op(before, [row(bob, "Bob"), row(@alice, "Alice", 1)]))
+      |> apply!(cell_op({"sync_uid", "r1"}, names, "Alicia"))
+      |> apply!(cell_op({"sync_uid", "r2"}, names, "Bobby"))
+      |> apply!(rows_op(before, [row(@bob, "Bob"), row(@alice, "Alice", 1)]))
 
     assert values(state) == ["Bobby", "Alicia"]
   end
