@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV, awaitBlockShip } from '../../utils'
+import { caretTo, syncLV, awaitBlockShip } from '../../utils'
 
 // A block moved, by a drag or by Move up / Move down, shows a "Block moved"
 // notice whose Undo puts it back. ⌘Z (Ctrl+Z) outside a text field undoes the
@@ -148,7 +148,7 @@ test.describe('Undoing and redoing block moves', () => {
     // In a text field the keys undo and redo the typing, and no block moves
     const beta = headers(page).nth(0)
     await beta.click()
-    await beta.press('End')
+    await beta.press(caretTo.lineEnd)
     await page.keyboard.type(' to')
     await expect(beta).toHaveValue('Beta to')
     await page.keyboard.press('ControlOrMeta+z')

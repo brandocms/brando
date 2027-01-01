@@ -294,4 +294,44 @@ test.describe('Block Table Rows', () => {
     await syncLV(page)
     await expect.poll(names).toEqual(['Charlie', 'Bob'])
   })
+
+  // SortableJS takes hold of no row while it glides to its place, for 150 ms after a drop
+  test('a row that is grabbed while it glides to its place leaves its block alone', async ({ page }) => {
+    const rows = page.locator('.table-rows .table-row')
+    const names = () => rows.getByRole('textbox', { name: 'Name' }).evaluateAll(inputs => inputs.map(i => i.value))
+    const gliding = on => rows.evaluateAll((rows, on) => rows.forEach(row => { row.animated = on }), on)
+    const grab = async () => {
+      const handle = await rows.nth(1).locator('.sort-handle').boundingBox()
+      const over = await rows.nth(0).locator('.sort-handle').boundingBox()
+      await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(over.x + over.width / 2, over.y + over.height / 2, { steps: 20 })
+    }
+
+    await page.goto('/admin/pages/create')
+    await syncLV(page)
+    await page.getByRole('button', { name: 'Add block' }).click()
+    await page.getByRole('button', { name: 'TABLES' }).click()
+    await page.getByRole('button', { name: 'Person List' }).click()
+    for (const [index, name] of ['Alice', 'Bob'].entries()) {
+      await page.getByTestId('add-table-row').click()
+      await expect(rows).toHaveCount(index + 1)
+      await rows.nth(index).getByRole('textbox', { name: 'Name' }).fill(name)
+      await syncLV(page)
+    }
+
+    await gliding(true)
+    await grab()
+    await expect(page.locator('.entry-block.is-sorting')).toHaveCount(0)
+    await expect(page.locator('.sortable-fallback')).toHaveCount(0)
+    await page.mouse.up()
+    expect(await names()).toEqual(['Alice', 'Bob'])
+
+    await gliding(false)
+    await grab()
+    await expect(page.locator('.sortable-fallback')).toBeVisible()
+    await page.mouse.up()
+    await syncLV(page)
+    await expect.poll(names).toEqual(['Bob', 'Alice'])
+  })
 })

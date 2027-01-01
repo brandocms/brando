@@ -182,7 +182,9 @@ test('a menu editor selects a candidate page and inspects the comparison with th
   await review.getByRole('button', { name: 'Finn berørte sider' }).press('Enter')
   const chooser = review.getByRole('combobox', { name: /Sider å sjekke/ })
   await expect(chooser.getByRole('option', { name: /test-project-alpha/ })).toBeAttached()
-  await chooser.press('End')
+  // On macOS a closed select takes no keys but those that open it, in a menu of the system's
+  if (process.platform === 'darwin') await chooser.selectOption({ label: await chooser.getByRole('option').last().textContent() })
+  else await chooser.press('End')
   await expect(review.frameLocator('[data-side="after"] iframe').locator('h2')).toContainText('Test Project Gamma')
   await expect(review.frameLocator('[data-side="before"] iframe').locator('#menu')).toContainText('Brando CMS')
   await expect(review.frameLocator('[data-side="after"] iframe').locator('#menu')).toContainText('Brando dokumentasjon')

@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV, routeLiveSocket, dropConnection, restoreConnection } from '../../utils'
+import { caretTo, syncLV, routeLiveSocket, dropConnection, restoreConnection } from '../../utils'
 import { quoteRows, editorOf, inputOf } from '../../test-support/richTextRows'
 
 // A Norwegian source with an English translation (E2EFixtureController
@@ -234,7 +234,7 @@ test('an editor in a rich text when the other saves keeps typing, then loads wit
 
   const row = quoteRows(secondUserPage).first()
   await editorOf(row).click()
-  await secondUserPage.keyboard.press('ControlOrMeta+End')
+  await secondUserPage.keyboard.press(caretTo.end)
   await syncLV(secondUserPage)
 
   await saveAndContinue(page)

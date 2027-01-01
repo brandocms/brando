@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV, awaitBlockShip } from '../../utils'
+import { caretTo, syncLV, awaitBlockShip } from '../../utils'
 
 // ⌘Z (Ctrl+Z) outside a text field undoes the last block moved or deleted,
 // newest first: a delete comes back as with the notice's "Angre", a move goes
@@ -82,7 +82,7 @@ test.describe('Undoing block changes with the keyboard', () => {
     // In a text field ⌘Z undoes the typing, and no block comes back
     const beta = headers(page).nth(1)
     await beta.click()
-    await beta.press('End')
+    await beta.press(caretTo.lineEnd)
     await page.keyboard.type(' to')
     await expect(beta).toHaveValue('Beta to')
     await page.keyboard.press('ControlOrMeta+z')
