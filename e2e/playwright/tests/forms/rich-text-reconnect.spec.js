@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { entrySaved, syncLV, routeLiveSocket, dropConnection, restoreConnection } from '../../utils'
+import { caretTo, entrySaved, syncLV, routeLiveSocket, dropConnection, restoreConnection } from '../../utils'
 import { quoteRows, editorOf, inputOf, expectTexts, expectInputs, retype, append } from '../../test-support/richTextRows'
 
 // An entry's rich text with unsaved typing comes back from a lost connection
@@ -36,7 +36,7 @@ async function typeLoseConnectionAndResume(page, field, typed, nextValidate) {
   const editor = field.locator('.ProseMirror')
   const before = await editor.textContent()
   await editor.click()
-  await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.press(caretTo.end)
   const sent = nextValidate()
   await page.keyboard.type(typed, { delay: 15 })
   await sent
@@ -174,7 +174,7 @@ test('a row’s rich text typed in offline while another editor changed it shows
   await dropConnection(page)
   const row = quoteRows(page).nth(1)
   await editorOf(row).click()
-  await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.press(caretTo.end)
   await page.keyboard.type(' frakoblet')
   await expect(inputOf(row)).toHaveValue('<p>Andre frakoblet</p>')
   await retype(secondUserPage, quoteRows(secondUserPage).nth(1), 'Endret')

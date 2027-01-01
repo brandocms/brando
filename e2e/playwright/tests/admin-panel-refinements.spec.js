@@ -1,5 +1,5 @@
 import { test, expect } from '../test-support/setupAuth'
-import { syncLV } from '../utils'
+import { caretTo, syncLV } from '../utils'
 
 async function factory(page, schema, attributes) {
   const response = await page.request.post('/__e2e/db/factory', { data: { schema, attributes, creator_id: 1, fields: ['id'] } })
@@ -226,7 +226,7 @@ test('block rich text keeps its toolbar below the form controls', async ({ page 
   const editor = page.locator('.entry-block .ProseMirror').first()
   await page.locator('.entry-block .tiptap-activate').first().click()
   await editor.click()
-  await editor.press('Home')
+  await editor.press(caretTo.lineStart)
   await editor.pressSequentially('Toolbar after editing. ')
   await editor.blur()
   await syncLV(page)

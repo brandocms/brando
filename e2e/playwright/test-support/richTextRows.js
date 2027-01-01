@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test'
-import { syncLV } from '../utils'
+import { caretTo, syncLV } from '../utils'
 
 // Subform rows with a rich text each (rich-text-rows.spec.js,
 // translate-with-ai.spec.js): an article's quotes, and their editors
@@ -30,7 +30,7 @@ export async function retype(page, row, text) {
 // Types at the end of a row's text and leaves the field
 export async function append(page, row, text) {
   await editorOf(row).click()
-  await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.press(caretTo.end)
   await page.keyboard.type(text)
   await editorOf(row).blur()
   await syncLV(page)

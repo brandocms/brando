@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV } from '../../utils'
+import { caretTo, syncLV } from '../../utils'
 import { quoteRows, editorOf, inputOf, expectTexts, expectInputs, retype, append, drag } from '../../test-support/richTextRows'
 
 // A rich text in a subform's row follows a change the server makes to it
@@ -176,7 +176,7 @@ function watchValidates(page) {
 // index, with the editor still focused.
 async function typeWithPauses(page, editor, words, nextValidate, midway = {}) {
   await editor.click()
-  await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.press(caretTo.end)
   for (const [index, word] of words.entries()) {
     const sent = nextValidate()
     await page.keyboard.type(word, { delay: 15 })

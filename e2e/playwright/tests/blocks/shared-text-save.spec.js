@@ -1,6 +1,6 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { replies } from '../../test-support/latency'
-import { entrySaved, getPreviewFrame, setEntryStatus, syncLV, waitForPreviewDocument } from '../../utils'
+import { caretTo, entrySaved, getPreviewFrame, setEntryStatus, syncLV, waitForPreviewDocument } from '../../utils'
 
 const sharing = async (page, action) => {
   const response = await page.request.post('/e2e/collaborative-text/' + action)
@@ -500,10 +500,10 @@ test('a block edit survives blur and a peer change while the shared text module 
   const release = await holdModule(other, url)
   await headline(page).focus()
   await expect.poll(() => headline(page).evaluate(el => !!el.brandoText?.binding)).toBe(true)
-  await headline(page).press('Home')
+  await headline(page).press(caretTo.lineStart)
   await page.keyboard.insertText('New ')
   await expect(headline(other)).toHaveValue('New HEEx headline')
-  await headline(other).press('End')
+  await headline(other).press(caretTo.lineEnd)
   await other.keyboard.insertText(' at sea')
   await headline(other).blur()
   await other.getByTestId('submit').click()
@@ -524,7 +524,7 @@ test('saving retries a failed module import without overwriting an intervening p
   const errors = []
   other.on('pageerror', error => errors.push(error.message))
   const fail = await holdModule(other, url)
-  await headline(other).press('End')
+  await headline(other).press(caretTo.lineEnd)
   await other.keyboard.insertText(' at sea')
   const failed = other.waitForEvent('requestfailed', request => request.url().includes('__sharedText-'))
   fail(true)
@@ -532,7 +532,7 @@ test('saving retries a failed module import without overwriting an intervening p
   await other.locator('.brando-form').evaluate(async el => { await el.brandoSession.ready })
   await headline(page).focus()
   await expect.poll(() => headline(page).evaluate(el => !!el.brandoText?.binding)).toBe(true)
-  await headline(page).press('Home')
+  await headline(page).press(caretTo.lineStart)
   await page.keyboard.insertText('New ')
   await other.keyboard.press('ControlOrMeta+Shift+s')
   await expect(other).toHaveURL(/\/admin\/pages$/)

@@ -1,5 +1,5 @@
 import { test, expect } from '../test-support/setupAuth'
-import { awaitBlockDebounce, syncLV, toggleLivePreview, waitForPreviewReady } from '../utils'
+import { caretTo, awaitBlockDebounce, syncLV, toggleLivePreview, waitForPreviewReady } from '../utils'
 import fs from 'fs'
 import path from 'path'
 
@@ -220,7 +220,7 @@ const measureEntry = async (page, size) => {
   // Entry-field keystrokes trigger a full preview render each.
   const title = page.getByLabel('Title', { exact: true })
   await title.click()
-  await title.press('End')
+  await title.press(caretTo.lineEnd)
   row.burstTitle = await step(async () => {
     for (const ch of 'abcde') {
       await title.pressSequentially(ch, { delay: 0 })
