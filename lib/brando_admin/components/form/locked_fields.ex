@@ -288,8 +288,10 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   # The fields that the params of rows have: each with its type, or with the fields in it
   # for a gallery, a record or a list of them
   defp fields_in(rows, related) do
+    # A record that isn't there is an empty text
+    rows = Enum.filter(rows, &is_map/1)
     keys = related.__schema__(:fields) ++ related.__schema__(:associations)
-    names = rows |> Enum.filter(&is_map/1) |> Enum.flat_map(&Map.keys/1) |> Enum.uniq() |> Enum.sort()
+    names = rows |> Enum.flat_map(&Map.keys/1) |> Enum.uniq() |> Enum.sort()
 
     for name <- names, key = Enum.find(keys, &(to_string(&1) == name)) do
       case row_key(related, key) != key && (related.__schema__(:association, key) || related.__schema__(:embed, key)) do
