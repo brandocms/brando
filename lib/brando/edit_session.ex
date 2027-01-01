@@ -2093,9 +2093,10 @@ defmodule Brando.EditSession do
 
   defp do_join(session, pid, field, base, held, opts) do
     late? = late?(session.data, field, opts)
-    {brought, held_base} = brought(session.data, field, {base, held}, late?, opts)
+    looks? = looks?(session.data, field, opts)
+    {brought, held_base} = brought({base, held}, {looks?, late?}, opts)
     # Only what is brought whole says what the field begins with
-    data_opts = if late?, do: Keyword.delete(opts, :seen), else: opts
+    data_opts = if late? or looks?, do: Keyword.delete(opts, :seen), else: opts
 
     case Data.join(session.data, field, base, brought, held_base, data_opts) do
       {:mismatch, data} ->
@@ -2165,12 +2166,8 @@ defmodule Brando.EditSession do
 
   # Someone who may not change the entry brings nothing into the session,
   # not even through a rejoin with work it holds.
-  defp brought(data, field, {base, held}, late?, opts) do
+  defp brought({base, held}, {looks?, late?}, opts) do
     {_version, clean} = opts[:over] || {:unset, base}
-
-    # A working copy is its editor's alone, and a tab that only shows it can be the
-    # one that has it
-    looks? = opts[:read_only] == true and (opts[:private] != true or Data.begun?(data, field))
 
     cond do
       looks? -> {clean, clean}
@@ -2179,6 +2176,11 @@ defmodule Brando.EditSession do
       true -> {held, opts[:held_base] || base}
     end
   end
+
+  # A working copy is its editor's alone, and a tab that only shows it can be the
+  # one that has it
+  defp looks?(data, field, opts),
+    do: opts[:read_only] == true and (opts[:private] != true or Data.begun?(data, field))
 
   defp remove_client(session, pid) do
     session = clear_cursor(session, pid)

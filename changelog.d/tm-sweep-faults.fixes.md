@@ -3,3 +3,5 @@
 - What you have in a new block that a colleague takes out is still offered to you when the editing session is lost just then, before it was stored.
 
 - When you come back to an entry after a lost connection, a change you made to a table's rows no longer takes out a row that a colleague has written in meanwhile. Your change is offered to you instead.
+
+- After a server restart, your unsaved text in a block is back in the block also when a tab that only shows the entry is the first to return. It could stay in a draft.

@@ -771,6 +771,13 @@ defmodule Brando.EditSessionTest do
       # nor is anything told apart once the entry has been saved
       assert {%{seen: [_], began: %{known: []}}, []} = rejoin.(new_ref(), true)
 
+      # One that only shows the entry brings nothing of what it has seen, which the session
+      # hasn't had then
+      ref = new_ref()
+      opts = [read_only: true, seen: [{1, 5}], confirmed: ["ann:1"], late: %{base: rows(), saved?: true}]
+      {:ok, _} = EditSession.join(ref, @field, {rows(), all}, opts)
+      assert {%{seen: [_], began: %{seen: [], known: []}}, []} = rejoin.(ref, true)
+
       ref = new_ref()
       {:ok, info} = EditSession.join(ref, @field, {rows(), rows()})
       EditSession.submit(info.session, @field, anchor("a", "begun"), 1)
