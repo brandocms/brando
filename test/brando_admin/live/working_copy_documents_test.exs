@@ -59,6 +59,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   alias Brando.RichTextDefaultFormTest.Note
   alias Brando.SyncTest
   alias Brando.SyncTest.Article
+  alias Brando.Test.EditorSequences, as: Sequences
   alias Brando.Test.EditorTab
   alias Brando.Test.EditSessionFlushes
   alias Brando.Translations
@@ -71,10 +72,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
   # How many of each kind a run plays when it isn't asked for more
   @played %{article: 3, long: 1, note: 3, translation: 3}
-  @runs (case System.get_env("SWEEP", "") |> String.split("..") |> Enum.map(&Integer.parse/1) do
-           [{first, ""}, {last, ""}] -> first..last
-           _ -> 1..3
-         end)
+  @runs Sequences.runs(1..3)
   @steps 25
   @claim ~s([data-testid="tab-notice"] button[phx-click="brando_tab_claim"])
   @offers "button[phx-click=draft_open]"
@@ -388,24 +386,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
   ## Sequences
 
-  defp sound(c, steps) do
-    with problem when problem != nil <- play(c, steps) do
-      steps = Process.get(:steps)
-      {steps, problem} = if System.get_env("SHRINK"), do: shrink(c, steps, problem), else: {steps, problem}
-      flunk("#{inspect(steps, limit: :infinity, width: 110)}\n\n#{problem}")
-    end
-  end
-
-  # Fewer steps that still fail in the same way, or as few as there was time for before
-  # the test's database is taken away
-  defp shrink(c, steps, problem, until \\ System.monotonic_time(:second) + 90) do
-    Enum.find_value(Enum.with_index(steps), {steps, problem}, fn {_step, at} ->
-      found = if System.monotonic_time(:second) < until, do: play(c, List.delete_at(steps, at))
-      if found && like(found) == like(problem), do: shrink(c, Process.get(:steps), found, until)
-    end)
-  end
-
-  defp like(problem), do: Enum.find(["crashed", "says", "saved", "sees", "nowhere", "not on offer"], &(problem =~ &1))
+  defp sound(c, steps),
+    do: Sequences.sound(steps, &play(c, &1), ["crashed", "says", "saved", "sees", "nowhere", "not on offer"])
 
   # Plays the steps, or so many that are drawn, and gives the first problem
   defp play(c, steps) do
@@ -423,15 +405,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   after
     for view <- Process.get(:tabs), Process.alive?(view.pid), do: kill_live(view)
     EditSessionFlushes.stop(self())
-    drop_messages()
-  end
-
-  defp drop_messages do
-    receive do
-      _ -> drop_messages()
-    after
-      0 -> :ok
-    end
+    Sequences.drop_messages()
   end
 
   defp draw(w, 0), do: w
@@ -446,12 +420,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   # What somebody does next, by where they are
   defp next(w) do
     who = if w.tabs.ann2 && :rand.uniform(2) == 1, do: :ann2, else: :ann
-    steps = next(w, who, w.tabs[who], :rand.uniform(4)) ++ others(w, :rand.uniform(4))
-    at = steps |> Enum.map(&elem(&1, 0)) |> Enum.sum() |> :rand.uniform()
-
-    Enum.reduce_while(steps, at, fn {weight, step}, at ->
-      if at <= weight, do: {:halt, step}, else: {:cont, at - weight}
-    end)
+    Sequences.pick(next(w, who, w.tabs[who], :rand.uniform(4)) ++ others(w, :rand.uniform(4)))
   end
 
   defp next(_w, who, nil, _n), do: [{9, {who, :open}}, {3, {who, :beside}}]

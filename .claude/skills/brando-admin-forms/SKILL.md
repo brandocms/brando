@@ -100,7 +100,8 @@ area in [the section map](form-map.md) and grep for the names it lists.
   finds that its copy is. The names of the rows it added go along to the entry's
   session, as a new entry's do, so what is open on them stays open. See
   `working_copy_session_test.exs`, `working_copy_documents_test.exs` (random sequences
-  over the entry and a copy side by side) and `creation_session_test.exs`.
+  over the entry and a copy side by side) and `creation_session_test.exs`. Two editors
+  in every place of one entry, in any order, are in `entry_places_sweep_test.exs`.
 - A working copy is written over the entry once. Its ID is in its drafts
   (`RecoveryDraft.copy_id`) and in the address. The save, or
   the activation of a revision from it, ends it in its own transaction

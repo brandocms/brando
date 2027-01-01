@@ -52,9 +52,12 @@ defmodule Brando.Test.FormRows do
     |> Map.put("_target", target)
   end
 
-  # A control beside the rows, as a component of the site's own can have it,
-  # sends them all
-  defp one_input(params, [root | path]) do
+  @doc """
+  `params` with the one row of each list that the input at `path`, as the inputs are
+  named, is in. A control beside the rows, as a component of the site's own can have it,
+  sends them all.
+  """
+  def one_input(params, [root | path]) do
     if String.starts_with?(List.last(path), ["sort_", "drop_"]),
       do: params,
       else: Map.update!(params, root, &rows_around(&1, path))

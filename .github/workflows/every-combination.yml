@@ -24,8 +24,8 @@ jobs:
     timeout-minutes: 30
     env:
       MIX_ENV: test
-      # Random sequences over working copies that no earlier run had
-      # (working_copy_documents_test.exs)
+      # Random sequences that no earlier run had, over working copies and over the
+      # places of an entry (working_copy_documents_test.exs, entry_places_sweep_test.exs)
       SWEEP: ${{ github.run_number }}00..${{ github.run_number }}19
     steps:
       # As in ci.yml's unit test shards, which say why.
@@ -78,5 +78,5 @@ jobs:
             echo "${failed:-No test failed: see the log.}"
             echo
             echo "Run one with mix test FILE:LINE, which runs every combination of the test there."
-            echo "A sequence over working copies is drawn by its number: SWEEP=117..117 mix test FILE:LINE."
+            echo "A random sequence is drawn by its number: SWEEP=117..117 mix test FILE:LINE."
           } | tee -a "$GITHUB_STEP_SUMMARY"
