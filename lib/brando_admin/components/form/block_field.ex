@@ -200,7 +200,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     fields = MapSet.new(uids, &{:field, &1})
 
     socket =
-      socket |> assign(:refused, uids) |> update(:remote_refresh, &MapSet.union(&1, fields)) |> flush_remote_refresh()
+      socket
+      |> assign(:refused_blocks, uids)
+      |> update(:remote_refresh, &MapSet.union(&1, fields))
+      |> flush_remote_refresh()
 
     send_update(__MODULE__, id: socket.assigns.id, event: "refused_shown")
     {:ok, socket}
@@ -887,7 +890,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> assign(:local_focus, nil)
     |> assign(:local_focus_field, nil)
     |> assign(:form_numbers, %{})
-    |> assign(:refused, [])
+    |> assign(:refused_blocks, [])
     |> assign(:deferred_roots, %{})
     |> assign(:remote_refresh, MapSet.new())
     |> assign(:remote_refresh_scheduled?, false)
@@ -2178,7 +2181,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     # A moved child mounts with the identity a save would write.
     socket
     |> root_changeset(ops, root_uid, BlockIdentity.index(socket.assigns.entry_blocks))
-    |> as_shown(socket, Enum.any?(socket.assigns.refused, &(Ops.known?(ops, &1) and Ops.root_of(ops, &1) == root_uid)))
+    |> as_shown(socket, refused_in?(socket, ops, root_uid))
     |> to_form(as: "entry_block", id: "entry_block_form-#{root_uid}")
   end
 
@@ -2198,6 +2201,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   defp invalid_params(_changeset), do: nil
+
+  defp refused_in?(%{assigns: %{refused_blocks: refused}}, ops, uid),
+    do: refused != [] and Enum.any?([uid | Ops.descendants(ops, uid)], &(&1 in refused))
 
   # A ref of a block moved to another parent has only the id of a gallery that
   # was not changed (`Ops.moved_params/2`). In a form it also has what the
