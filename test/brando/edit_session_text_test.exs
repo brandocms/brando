@@ -249,6 +249,20 @@ defmodule Brando.EditSessionTextTest do
     refute other == name
   end
 
+  test "a text in a row that was taken out is bound by nobody" do
+    block = %{id: 2, uid: "a", vars: for(name <- ~w(intro lead), do: %{key: name, type: :text, value: name})}
+    base = Ops.from_entry_blocks([%{id: 1, block: block}])
+    ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate(), :en)
+    {:ok, %{session: pid}} = EditSession.join(ref, :blocks, {base, base})
+    {:ok, ^pid, _, _} = EditSession.join_text(ref, [])
+    bind = fn name -> EditSession.text(pid, {:bind, {:block, :blocks, "a", [{"vars", name}, "value"]}, :plain, name}) end
+    assert {:ok, %{value: "lead"}} = bind.("lead")
+    left = [%{"key" => "intro", "type" => "text", "value" => "intro"}]
+    EditSession.submit(pid, :blocks, {:set_fields, "a", [{~w(block vars), left}], 0}, 1)
+    assert bind.("lead") == :error
+    assert {:ok, %{value: "intro"}} = bind.("intro")
+  end
+
   test "a toggle validation collected before the last text update keeps the accepted value" do
     {pid, _, _} = block_session()
     changes = [{~w(block description), "one"}, {~w(block active), false}]

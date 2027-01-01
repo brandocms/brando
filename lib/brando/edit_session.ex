@@ -1988,9 +1988,13 @@ defmodule Brando.EditSession do
   defp text_target?(_session, _pid, nil), do: false
   defp text_target?(_session, _pid, {:entry, _}), do: true
 
-  defp text_target?(session, pid, {:block, field, uid, _}) do
+  # A form that is behind can have a row that is gone, as when a colleague has just reset a
+  # reference: its text would be in a document that nobody else has
+  defp text_target?(session, pid, {:block, field, uid, path}) do
     state = Data.state(session.data, field)
-    MapSet.member?(session.clients[pid].fields, field) and is_struct(state, Ops) and Ops.known?(state, uid)
+
+    MapSet.member?(session.clients[pid].fields, field) and is_struct(state, Ops) and
+      Ops.text_value(state, uid, path) != :removed
   end
 
   defp put_text(session, {:entry, _}, _, _, _), do: {:ok, session}
