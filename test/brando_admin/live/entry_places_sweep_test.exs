@@ -68,7 +68,6 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   end
 
   # What is known to go wrong, and isn't drawn until it is mended
-  @lists "a block's list takes what a page posts that is behind"
   @gone "a page that is behind sends what is typed to a block that is gone"
 
   @found [
@@ -110,9 +109,11 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
        {:bob, :late, {:ann, :take_out, :block_picture, 1}, {:type, :block_picture, 1}}
      ]},
     {"what is typed in a table's row that a colleague has just taken out is kept",
-     [{:bob, :late, {:ann, :take_out, :cell, 2}, {:type, :cell, 2}}], skip: @lists},
+     [{:bob, :late, {:ann, :take_out, :cell, 2}, {:type, :cell, 2}}]},
+    {"what is typed in a table's row that a colleague had just added and has taken out is kept",
+     [{:ann, :add, :cell}, {:bob, :late, {:ann, :take_out, :cell, 3}, {:type, :cell, 3}}]},
     {"a picture that a colleague has just taken out of a block stays out when another goes",
-     [{:ann, :late, {:bob, :take_out, :block_picture, 2}, {:take_out, :block_picture, 0}}], skip: @lists},
+     [{:ann, :late, {:bob, :take_out, :block_picture, 2}, {:take_out, :block_picture, 0}}]},
     {"what is typed in a block that a colleague has just taken out is kept",
      [{:bob, :late, {:ann, :take_out, :block, 0}, {:type, :block, 0}}], skip: @gone}
   ]
@@ -165,9 +166,8 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
     end
   end
 
-  # As those that are left out in `@found`
-  defp waiting?({_, :late, {_, :take_out, place, _}, {:type, place, _}}), do: place in [:cell, :block]
-  defp waiting?({_, :late, {_, :take_out, place, _}, {:take_out, place, _}}), do: place == :block_picture
+  # As the one that is left out in `@found`
+  defp waiting?({_, :late, {_, :take_out, :block, _}, {:type, :block, _}}), do: true
   defp waiting?(_step), do: false
 
   ## What somebody does next

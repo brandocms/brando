@@ -113,11 +113,12 @@ defmodule BrandoAdmin.Components.Form.Block.TableRows do
   # A row goes by its place in `rows`
   defp settle_rows(params, target, rows) do
     places = places(rows)
+    typed_in = target |> List.wrap() |> Enum.drop_while(&(&1 != "table_rows")) |> Enum.at(1)
 
     posted =
       for {index, row} <- PostedList.rows(params, "table_rows") do
         at = place(row, places)
-        {index, row, if(at, do: to_string(at), else: not_there(row, index))}
+        {index, row, if(at, do: to_string(at), else: not_there(row, index, typed_in))}
       end
 
     shown = for {_index, row, at} <- posted, into: %{}, do: {at, posted_row(row, at, rows)}
@@ -128,9 +129,11 @@ defmodule BrandoAdmin.Components.Form.Block.TableRows do
     {put_rows(params, order, shown, rows), put_target(target, posted, order)}
   end
 
-  # One that was saved is deleted, and any other is new
-  defp not_there(%{"id" => id}, index) when id not in [nil, ""], do: "gone-#{index}"
-  defp not_there(_row, index), do: "new-#{index}"
+  # One that was saved is deleted, and so is one that somebody types in: the form has a row
+  # before the page does. Any other is new, as in the form of a page that is back.
+  defp not_there(%{"id" => id}, index, _typed_in) when id not in [nil, ""], do: "gone-#{index}"
+  defp not_there(_row, index, index), do: "gone-#{index}"
+  defp not_there(_row, index, _typed_in), do: "new-#{index}"
 
   defp put_rows(params, order, shown, rows) do
     table_rows =
