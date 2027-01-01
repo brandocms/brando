@@ -16,6 +16,7 @@ defmodule Brando.Test.EditorTab do
   import Phoenix.ConnTest, only: [get: 2]
   import Phoenix.LiveViewTest, except: [form: 2, form: 3]
 
+  alias Brando.Test.FormRows
   alias BrandoAdmin.Components.Form.WorkingCopy
   alias Phoenix.LiveViewTest.View
 
@@ -146,21 +147,31 @@ defmodule Brando.Test.EditorTab do
   @doc """
   Types `value` in the input at `path` (as the form's params have it) of the form with
   the ID `form`. LiveView sends the form, as it is drawn with the one value changed.
+  With `behind: true` the page hasn't drawn what came since `hear/1`.
   """
-  def type(tab, form, path, value) do
+  def type(tab, form, path, value, opts \\ []) do
     input = [form: form, name: name(path)]
-    if tab.port && tab.online?, do: tab |> draw() |> typed(input, path, value), else: typed(tab, input, path, value)
+    tab = if tab.port && tab.online? && !opts[:behind], do: draw(tab), else: tab
+    document = if tab.online? && !opts[:behind], do: document(tab), else: tab.html
+    typed(tab, input, path, value, document, opts[:behind])
   end
 
-  defp typed(%{online?: false} = tab, input, _path, value), do: script(tab, :type, [value: value] ++ input)
+  defp typed(%{online?: false} = tab, input, _path, value, _document, _behind?),
+    do: script(tab, :type, [value: value] ++ input)
 
-  defp typed(tab, [form: form, name: _name] = input, path, value) do
-    params = tab |> document() |> form_params("##{form}") |> put_in(path, value) |> Map.put("_target", path)
+  defp typed(tab, [form: form, name: _name] = input, path, value, document, behind?) do
+    params = document |> form_params("##{form}") |> put_in(path, value)
+    # Of an entry's rows, the one that is typed in (`assets/src/hooks/Form/oneInput.js`)
+    params = if form == tab.form <> "_form", do: FormRows.one_input(params, path), else: params
+    params = Map.put(params, "_target", path)
 
     {added, tab} =
       if tab.port, do: tab |> script(:type, [value: value] ++ input) |> command(:push, input), else: {%{}, tab}
 
-    tab.view |> element("##{form}") |> render_change(Map.merge(params, added["form"] || %{}))
+    # Nobody hears what is sent to a block that the page doesn't know is gone
+    if !behind? or has_element?(tab.view, "##{form}"),
+      do: tab.view |> element("##{form}") |> render_change(Map.merge(params, added["form"] || %{}))
+
     tab
   end
 
@@ -271,11 +282,18 @@ defmodule Brando.Test.EditorTab do
   end
 
   defp form({_, attrs, _} = form, field) do
+    rows =
+      for {_, attrs, _} = row <- Floki.find(form, "[data-row-key]"),
+          name <- row |> Floki.find("[name]") |> Floki.attribute("name") |> Enum.uniq(),
+          reduce: %{},
+          do: (rows -> Map.update(rows, name, [Map.new(attrs)], &(&1 ++ [Map.new(attrs)])))
+
     inputs =
       for {tag, attrs, children} <- Floki.find(form, "input[name], textarea[name]"),
-          do: input(tag, Map.new(attrs), children)
+          input = input(tag, Map.new(attrs), children),
+          do: Map.merge(input, %{field: field, rows: rows[input.name] || []})
 
-    %{attrs: Map.new(attrs), inputs: Enum.map(inputs, &Map.put(&1, :field, field))}
+    %{attrs: Map.new(attrs), inputs: inputs}
   end
 
   defp input(tag, attrs, children) do

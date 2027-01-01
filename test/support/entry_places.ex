@@ -5,7 +5,9 @@ defmodule Brando.Test.EntryPlaces do
   pictures in a gallery, and in its blocks a table with three rows (`:cell`), a
   gallery with three pictures (`:block_picture`) and three blocks. What holds in
   one of these places has to hold in the others, so a test does the same in all of
-  them, through real LiveViews and what the browser sends.
+  them, through real LiveViews and what the browser sends. With the tag `card: true`
+  there is a block with a text, and a string, a toggle and a select for its variables
+  (`card/0`).
 
   A place's things are told by their text: a row's label, a picture's alt text or
   title, a cell, a block's description.
@@ -39,11 +41,21 @@ defmodule Brando.Test.EntryPlaces do
   @gallery ~w(refs 0 gallery)
   @rows %{item: {"items", "label"}, quote: {"quotes", "text"}}
   @lists [:item, :quote, :picture, :cell, :block_picture, :block]
+  @card %{
+    card_text: ~w(refs 0 data data text),
+    name: ~w(vars 0 value),
+    wide: ~w(vars 1 value_boolean),
+    size: ~w(vars 2 value)
+  }
+  @in_card Map.keys(@card)
 
   @doc "The places that hold a list of things. `:field` is the other one."
   def lists, do: @lists
 
   def places, do: [:field | @lists]
+
+  @doc "The places in the block that the tag `card: true` gives, with one thing in each."
+  def card, do: @in_card
 
   @doc """
   The setup: `ann` and `bob`, their connections, and the `article`, whose things are
@@ -68,6 +80,7 @@ defmodule Brando.Test.EntryPlaces do
 
     insert_block!(c, 3, table(c, names))
     insert_block!(c, 4, album(c, names))
+    if tags[:card], do: insert_block!(c, 5, card(c))
     conns = for {who, user} <- [ann: ann, bob: bob], into: %{}, do: {who, log_in_user(admin_conn(), user)}
     Map.put(c, :conns, conns)
   end
@@ -145,6 +158,19 @@ defmodule Brando.Test.EntryPlaces do
     }
   end
 
+  defp card(c) do
+    vars = [
+      %{type: "string", key: "name", label: "Name", value: "one"},
+      %{type: "boolean", key: "wide", label: "Wide", value_boolean: false},
+      %{type: "select", key: "size", label: "Size", value: "50", options: for(n <- ~w(50 100), do: %{label: n, value: n})}
+    ]
+
+    refs = [Fixtures.ref("body", %{type: "text", data: %{text: "<p>one</p>"}})]
+    module = Fixtures.module!(c.user, "Card", "{% ref refs.body %}{{ name }}", refs: refs, vars: vars)
+    vars = for {var, n} <- Enum.with_index(vars), do: var |> Map.put(:sequence, n) |> Jason.encode!() |> Jason.decode!()
+    %{"uid" => "card", "module_id" => module.id, "refs" => [%{body("one") | "uid" => "card-ref"}], "vars" => vars}
+  end
+
   ## The browser
 
   @doc "The entry's page, or with `query` that of a revision, for one of the two."
@@ -159,7 +185,7 @@ defmodule Brando.Test.EntryPlaces do
   def shown(%{} = view, places), do: view |> render() |> shown(places)
 
   def shown(html, places) when is_binary(html) do
-    main = if places -- [:cell, :block_picture, :block] != [], do: form_params(html, @form)["article"]
+    main = if places -- [:cell, :block_picture, :block | @in_card] != [], do: form_params(html, @form)["article"]
     Map.new(places, &{&1, texts(&1, html, main)})
   end
 
@@ -183,6 +209,7 @@ defmodule Brando.Test.EntryPlaces do
         do: picture |> LazyHTML.query(~s(input[name$="[title]"])) |> LazyHTML.attribute("value") |> List.first()
   end
 
+  defp texts(place, html, _main) when place in @in_card, do: [get_in(block_params(html, "card"), @card[place])]
   defp texts(:block, html, _main), do: for(uid <- uids(html), do: block_params(html, uid)["description"])
 
   defp ordered(%{} = rows), do: Enum.sort_by(rows, &String.to_integer(elem(&1, 0)))
@@ -193,7 +220,7 @@ defmodule Brando.Test.EntryPlaces do
   # Of the blocks that are nothing but a block
   defp uids(html) do
     ids = html |> find("form[id^=entry_block_form-]") |> LazyHTML.attribute("id")
-    Enum.map(ids, &String.replace_prefix(&1, "entry_block_form-", "")) -- ~w(table album)
+    Enum.map(ids, &String.replace_prefix(&1, "entry_block_form-", "")) -- ~w(table album card)
   end
 
   defp block_uid(html, index), do: html |> uids() |> Enum.at(index)
@@ -227,9 +254,27 @@ defmodule Brando.Test.EntryPlaces do
 
   defp send_text(view, :block, index, text, html), do: post(view, block_uid(html, index), ["description"], text, html)
 
+  defp send_text(view, place, _index, text, html) when place in @in_card, do: post(view, "card", @card[place], text, html)
+
   # Another input of the same block
   defp send_text(view, :text, index, text, html),
     do: post(view, block_uid(html, index), ~w(refs 0 data data text), text, html)
+
+  @doc "The form and the path of the input of the thing at `index` of `place`, for `EditorTab.type/5`. A picture has none."
+  def input(_html, :field, _index), do: {"article_form_form", ~w(article title)}
+
+  def input(html, place, index) when place in [:item, :quote] do
+    {list, column} = @rows[place]
+    path = html |> form_params(@form) |> FormRows.input_path(["article", list, to_string(index), column])
+    {"article_form_form", path}
+  end
+
+  def input(_html, :cell, index), do: in_form("table", ["table_rows", to_string(index), "vars", "0", "value"])
+  def input(html, :block_picture, index), do: in_form("album", title_path(html, index))
+  def input(html, :block, index), do: in_form(block_uid(html, index), ["description"])
+  def input(_html, place, _index) when place in @in_card, do: in_form("card", @card[place])
+
+  defp in_form(uid, path), do: {"entry_block_form-#{uid}", ["entry_block", "block" | path]}
 
   @doc "What the page of `html` typed offline in the thing at `index` of `place`, for `page_returns/4`."
   def typed_offline(html, place, index, text)
@@ -399,9 +444,15 @@ defmodule Brando.Test.EntryPlaces do
       picture: article.photos.gallery_objects |> Enum.sort_by(&{&1.sequence, &1.id}) |> Enum.map(& &1.config["alt"]),
       cell: for(row <- (by_uid["table"] || %{table_rows: []}).table_rows, do: hd(row.vars).value),
       block_picture: album_titles(by_uid["album"]),
-      block: for(%{uid: uid} = block <- blocks, uid not in ~w(table album), do: block.description)
+      block: for(%{uid: uid} = block <- blocks, uid not in ~w(table album card), do: block.description)
     }
+    |> Map.merge(in_card(by_uid["card"]))
   end
+
+  defp in_card(nil), do: %{}
+
+  defp in_card(%{refs: [ref], vars: [name, wide, size]}),
+    do: %{card_text: [ref.data.data.text], name: [name.value], wide: [to_string(wide.value_boolean)], size: [size.value]}
 
   @doc "The titles that are stored in the block's gallery for pictures it doesn't have."
   def titles_of_nothing(%{article: %{id: id}}) do

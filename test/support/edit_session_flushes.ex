@@ -15,24 +15,28 @@ defmodule Brando.Test.EditSessionFlushes do
     stored_edits(owner)
   end
 
-  @doc "The same without waiting for a session."
-  def stored_edits(%{id: owner_id}) do
-    import Ecto.Query, only: [from: 2]
-
-    from(e in Brando.Drafts.RecoveryEdit,
-      join: d in assoc(e, :draft),
-      where: d.owner_id == ^owner_id and d.status == :open and not is_nil(e.value),
-      select: {e.address, e.value}
-    )
-    |> Repo.all()
-    |> Map.new()
+  @doc """
+  The same without waiting for a session. One address in two of their drafts, as when a
+  session has died, has no one value: ask for each draft then (`stored_drafts/1`).
+  """
+  def stored_edits(owner) do
+    for draft <- stored_drafts(owner), reduce: %{} do
+      edits ->
+        Map.merge(edits, edits(draft), fn address, _value, _other ->
+          raise "#{inspect(address)} is in two open drafts of user #{owner.id}"
+        end)
+    end
   end
 
   @doc "The open drafts of `owner`, once the sessions of the test have stored what they hold."
-  def drafts(%{id: owner_id}, test \\ self()) do
-    import Ecto.Query, only: [from: 2]
-
+  def drafts(owner, test \\ self()) do
     :ok = flush_all(test)
+    stored_drafts(owner)
+  end
+
+  @doc "The same without waiting for a session."
+  def stored_drafts(%{id: owner_id}) do
+    import Ecto.Query, only: [from: 2]
 
     from(d in Brando.Drafts.RecoveryDraft,
       where: d.owner_id == ^owner_id and d.status == :open,

@@ -38,6 +38,10 @@ const dataset = attrs => Object.fromEntries(Object.entries(attrs)
   .filter(([name]) => name.startsWith('data-'))
   .map(([name, value]) => [name.slice(5).replace(/-(.)/g, (_, letter) => letter.toUpperCase()), value]))
 
+// The row an input is in, with those around it: `rows` has them from the outside in
+const rowOf = rows => rows.reduce((around, attrs) =>
+  ({ dataset: dataset(attrs), parentElement: { closest: () => around } }), null)
+
 function drawForm(form, { attrs, inputs }) {
   Object.assign(form, { attrs, dataset: dataset(attrs) })
   const drawn = inputs.map(({ value, ...input }) => {
@@ -51,7 +55,10 @@ function drawForm(form, { attrs, inputs }) {
     if (element !== focused) drawInput(element, value)
     return Object.assign(element, {
       hasAttribute: name => name === 'phx-change' && input.own,
-      closest: selector => selector === '[data-block-field]' && input.field ? { dataset: { blockField: input.field } } : null,
+      closest(selector) {
+        if (selector === '[data-row-key]') return rowOf(input.rows)
+        return selector === '[data-block-field]' && input.field ? { dataset: { blockField: input.field } } : null
+      },
     })
   })
   for (const input of form.elements) if (!drawn.includes(input)) input.isConnected = false
