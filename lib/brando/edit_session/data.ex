@@ -113,32 +113,28 @@ defmodule Brando.EditSession.Data do
           {:seeded | :joined | {:merged, [String.t()]} | :mismatch, t()}
   def join(%__MODULE__{} = data, field, %Ops{} = base, %Ops{} = held, held_base \\ nil, opts \\ []) do
     held_base = held_base || base
+    entry = data.fields[field]
 
-    case data.fields do
-      %{^field => entry} ->
-        cond do
-          not on_same?(entry, base) -> {:mismatch, data}
-          not one_version?(data, entry.version, opts[:over]) -> {:mismatch, data}
-          opts[:over] && not entry.begun? -> bring_whole(data, field, held, held_base, opts)
-          true -> merge_held(data, field, held, held_base, opts)
-        end
-
-      _ ->
-        if one_version?(data, opts[:over] && elem(opts[:over], 0), opts[:over]),
-          do: seed(data, field, base, {held, held_base}, opts),
-          else: {:mismatch, data}
+    cond do
+      not fits?(data, entry, base, opts[:over]) -> {:mismatch, data}
+      is_nil(entry) -> seed(data, field, base, {held, held_base}, opts)
+      opts[:over] && not entry.begun? -> bring_whole(data, field, held, held_base, opts)
+      true -> merge_held(data, field, held, held_base, opts)
     end
   end
+
+  # Who brings no version, as a page on the website, takes what there is
+  defp fits?(data, entry, base, over),
+    do: (is_nil(entry) or on_same?(entry, base)) and (is_nil(over) or one_version?(data, entry, over))
 
   # the blocks and their rows: an editor that did not read a save's
   # new row would merge, and later seed, against rows without it
   defp on_same?(%{base: known}, base),
     do: Ops.signature(known) == Ops.signature(base) and known.row_order == base.row_order
 
-  # A session has one version: a field's, or the one a field begins with, is that of the
-  # others. Who brings none, as a page on the website, takes what there is.
-  defp one_version?(_data, _version, nil), do: true
-  defp one_version?(data, version, _over), do: version != :unset and data.version in [:unset, version]
+  # A session has one version: a field is on that, or begins with it
+  defp one_version?(data, nil, {version, _ops}), do: data.version in [:unset, version]
+  defp one_version?(data, %{version: version}, _over), do: version != :unset and version == data.version
 
   # Over a version nothing is carried. Nobody has done anything here yet, so what
   # is held is all there is. A save that runs has read none of it, and has to ask what is
