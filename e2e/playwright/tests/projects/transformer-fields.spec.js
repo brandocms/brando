@@ -494,10 +494,10 @@ test('a transformer string list row inserted above a value keeps every value thr
 })
 
 // A card's texts aren't locked while a colleague is in them: who comes last is stored
-for (const [name, was] of [['title', 'First'], ['label][en', 'First label']]) {
+for (const [name, was] of [['title', 'First'], ['label][en', 'First label'], ['phone', '55 55 55 55']]) {
   test(`two in the ${name.split(']')[0]} of one card both see what is stored when they have left it`, async ({ page: ann, secondUserPage: bo }) => {
     const socket = await replies(ann)
-    const url = await createClient(ann)
+    const url = await createClient(ann, { phone: '55 55 55 55' })
     await bo.goto(url)
     await syncLV(bo)
     const [anns, bos] = [ann, bo].map(page => field(rows(page).first(), name))

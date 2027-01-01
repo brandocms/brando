@@ -1,5 +1,6 @@
 import { draw } from '../../Presence/drawn.js'
 import pendingInputs from '../../Presence/pending.js'
+import { TEXTS } from '../../Presence/plainText.js'
 import { giveBack } from '../../Presence/theirs.js'
 import { forget, moved, unstoredOn } from '../../Presence/unstored.js'
 import { flushChanges } from './saveForm.js'
@@ -25,7 +26,7 @@ export const showIn = (input, value) => {
     input.closest('[phx-hook="Brando.TipTap"]')?.dispatchEvent(new CustomEvent('brando:tiptap:sync'))
     return
   }
-  if (!input.matches?.('input[type=text], input[type=tel], input[type=url], input[type=email], input[type=number], textarea')) return
+  if (!input.matches?.(`${TEXTS}, input[type=number]`)) return
   const { selectionStart, selectionEnd, selectionDirection } = input
   delete input.dataset.entryRetained
   draw(input, value)

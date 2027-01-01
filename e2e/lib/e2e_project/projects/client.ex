@@ -177,6 +177,7 @@ defmodule E2eProject.Projects.Client do
             input :slug, :text, label: "Card address"
             input :label, :i18n_text
             input :description, :i18n_textarea
+            input :phone, :phone, label: "Phone"
             input :notes, :code, debounce: "blur"
             input :aliases, :string_list
 
