@@ -4173,6 +4173,7 @@ defmodule BrandoAdmin.Components.Form do
     |> then(&apply_remote(&1, SharedText.after_save(&1)))
     |> Drafts.saved_elsewhere()
     |> broadcast_dirty_fields()
+    |> Translation.tell(before)
     |> stand_on(:version)
   end
 
@@ -5799,7 +5800,7 @@ defmodule BrandoAdmin.Components.Form do
   # the field.
   def handle_event("focus", %{"field" => field}, socket) do
     if entry_field?(socket, field),
-      do: {:noreply, socket |> focus_field(field) |> Translation.seen(field)},
+      do: {:noreply, socket |> focus_field(field) |> Translation.seen(EntryRows.shared_name(socket, field))},
       else: {:noreply, socket}
   end
 
@@ -9590,7 +9591,11 @@ defmodule BrandoAdmin.Components.Form do
           %{changeset | params: drop_param(changeset.params, field)}
       end
 
-    socket |> put_form(to_form(put_row_lists(socket, changeset), [])) |> rebuild_preview_relations() |> stand_on(:version)
+    socket
+    |> put_form(to_form(put_row_lists(socket, changeset), []))
+    |> rebuild_preview_relations()
+    |> Translation.tell(before)
+    |> stand_on(:version)
   end
 
   @doc """

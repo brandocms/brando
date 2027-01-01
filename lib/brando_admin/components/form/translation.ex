@@ -34,6 +34,7 @@ defmodule BrandoAdmin.Components.Form.Translation do
   alias Brando.Translations.Sync
   alias BrandoAdmin.Components.AIAction
   alias BrandoAdmin.Components.Form.DraftRecovery
+  alias BrandoAdmin.Components.Form.EntryRows
   alias BrandoAdmin.Components.Form.FrontendEditor
   alias BrandoAdmin.Components.Form.TranslationFill
   alias BrandoAdmin.Components.Form.TypedOn
@@ -102,7 +103,6 @@ defmodule BrandoAdmin.Components.Form.Translation do
     previous = if assigned?(%{translation: assigns[:translation], entry: entry}), do: assigns.translation
     holds? = is_nil(assigns[:copy]) and not FrontendEditor.frontend?(socket)
     state = build(schema, entry, state, previous, {user, holds?})
-    state = if previous && holds?, do: since(state, previous, assigns.singular), else: state
     if state.acknowledged == [], do: %{state | acknowledged: assigns[:translation_acknowledged] || []}, else: state
   end
 
@@ -145,30 +145,47 @@ defmodule BrandoAdmin.Components.Form.Translation do
     }
   end
 
-  # What came in while the form was open: the items of the work list that are new, each place
-  # once
-  defp since(state, previous, form_name) do
-    [then, now] = for version <- [previous.pending, state.pending], do: item_digests(version)
-    fresh = for item <- state.items, then[item.path] != now[item.path], do: item
-    [was, is] = for %{shown: shown} <- [previous, state], do: structure(shown, state.schema)
-    told = Enum.uniq_by(previous.told ++ Enum.map(fresh, &place(&1, form_name)), & &1.to)
-    %{state | told: told, moved?: previous.moved? or was != is}
+  @doc """
+  The form that was `before` has been made again: what has come in since it opened are the
+  items of the work list that are new, for as long as they are on it.
+  """
+  def tell(%{assigns: %{translation: %{applied_version_id: id} = state} = assigns} = socket, before) when id != nil do
+    if assigned?(%{translation: before.assigns[:translation], entry: assigns.entry}) do
+      previous = before.assigns.translation
+      [then, now] = for version <- [previous.pending, state.pending], do: item_digests(version)
+      [was, is] = for %{shown: shown} <- [previous, state], do: structure(shown, state.schema)
+      told = for place <- previous.told, do: place.path
+
+      told =
+        for %{path: path} = item <- state.items,
+            path in told or then[path] != now[path],
+            to = to(socket, item.target),
+            do: %{path: path, label: item.base_label, place: nil, to: to}
+
+      assign(socket, :translation, %{state | told: told, moved?: previous.moved? or was != is})
+    else
+      socket
+    end
   end
 
-  # As the other notices name one (`Form.TypedOver`)
-  defp place(%{base_label: label, target: {:block, uid, _module, _rest}}, _form_name),
-    do: %{label: label, place: nil, to: %{uid: uid}}
+  def tell(socket, _before), do: socket
 
-  defp place(%{base_label: label, target: target}, form_name),
-    do: %{label: label, place: nil, to: %{name: field_name(target, form_name), row: nil}}
+  # As the other notices have a place (`Form.TypedOver`)
+  defp to(_socket, {:block, uid, _module, _rest}), do: %{uid: uid}
+  defp to(socket, {:row, subform, name, field}), do: EntryRows.input(socket, subform, name, field)
+  defp to(%{assigns: %{singular: name}}, target), do: %{name: field_name(target, name), row: nil}
 
-  @doc "The editor has come to `place`, a block by its uid or an input by its name: they have seen what is told of it."
+  @doc """
+  The editor has come to `place`, a block by its uid or an input by its name
+  (`EntryRows.shared_name/2`): they have seen what is told of it.
+  """
   def seen(%{assigns: %{translation: %{told: [_ | _] = told} = state}} = socket, place),
     do: assign(socket, :translation, %{state | told: Enum.reject(told, &String.starts_with?(place, at(&1)))})
 
   def seen(socket, _place), do: socket
 
-  defp at(%{to: to}), do: to[:uid] || to[:name]
+  defp at(%{to: %{uid: uid}}), do: uid
+  defp at(%{to: %{name: name, row: row}}), do: String.replace(name, "[]", "[#{row}]")
 
   # A tick stays on an item that is the same in the version there is now: the same path,
   # raised against the same source text. One on a text that the source has changed again
@@ -531,7 +548,7 @@ defmodule BrandoAdmin.Components.Form.Translation do
             <h2 :if={@state.told != []}>
               <DraftRecovery.names
                 sentence={gettext("The source has changed: %{places}", places: "\0")}
-                items={@state.told}
+                items={Enum.uniq_by(@state.told, & &1.to)}
                 visited={&JS.push(&1, "source_change_seen", value: %{place: at(&2)}, target: @target)}
                 more={JS.focus(to: "#translation-panel")}
               />

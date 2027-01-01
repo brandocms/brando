@@ -707,19 +707,32 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   """
   def operation(socket, list, name, column) do
     ctx = context(socket)
-    list = [String.to_existing_atom(list)]
-    spec = Rows.spec(ctx, list)
 
-    {named_by, column} =
-      if spec.schema == Var, do: {:key, if(column == "url", do: "value", else: column)}, else: {:uid, column}
-
-    with {row, _stored} <- Enum.find(Rows.rows(ctx, list), &(to_string(Rows.value(ctx, list, &1, named_by)) == name)),
-         %{pending?: true, operation: operation} <-
-           ctx.registers[Registers.leaf(list, row, String.to_existing_atom(column))] do
+    with {list, row, column} when column != nil <- named(ctx, list, name, column),
+         %{pending?: true, operation: operation} <- ctx.registers[Registers.leaf(list, row, column)] do
       operation
     else
       _ -> nil
     end
+  end
+
+  @doc """
+  The input of what is named the same way, as the notices have it (`TypedOver`): the row, for a
+  variable's media. Nil when the form has no such row.
+  """
+  def input(%{assigns: %{singular: singular}} = socket, list, name, column) do
+    with {[list], row, column} <- socket |> context() |> named(list, name, column),
+         do: %{name: "#{singular}[#{list}][]" <> if(column, do: "[#{column}]", else: ""), row: row}
+  end
+
+  defp named(ctx, list, name, column) do
+    list = [String.to_existing_atom(list)]
+    var? = Rows.spec(ctx, list).schema == Var
+    column = if var?, do: Map.get(%{"url" => "value", "media" => nil}, column, column), else: column
+    row? = &(to_string(Rows.value(ctx, list, &1, if(var?, do: :key, else: :uid))) == name)
+
+    with {row, _stored} <- Enum.find(Rows.rows(ctx, list), row?),
+         do: {list, row, column && String.to_existing_atom(column)}
   end
 
   @doc "The register of the input at `address`, a row's. Nil when it has none."

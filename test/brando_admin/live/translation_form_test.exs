@@ -2126,6 +2126,39 @@ defmodule BrandoAdmin.TranslationFormTest do
       await(fn -> not has_element?(view, line) end)
     end
 
+    defp told_places(view) do
+      for link <- view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query("[data-testid=source-changes] a"),
+          [click] = LazyHTML.attribute(link, "phx-click"),
+          ["dispatch", %{"detail" => place}] <- Jason.decode!(click),
+          do: place
+    end
+
+    test "each changed quote is a place of its own, and a block that is taken out again is none", %{conn: conn} = c do
+      c = with_quotes(c, ["En", "To", "Tre"], [])
+      view = open_version(conn, c.target.id, change_year(c, 2024))
+      [one, two, three] = for %{id: id} <- load(c.source.id).quotes, do: %{id: id}
+      quotes = [one, Map.put(two, :text, "2"), Map.put(three, :text, "3")]
+      {:ok, _} = SyncTest.update_article(c.source.id, %{quotes: quotes}, c.current_user)
+      await(fn -> shown_quotes(view) == ["En", "2", "3"] end)
+
+      name = "article[quotes][][text]"
+      assert [%{"name" => ^name, "row" => two}, %{"name" => ^name, "row" => three}] = told_places(view)
+
+      for {row, text} <- [{two, "2"}, {three, "3"}],
+          do: assert(has_element?(view, "[data-row-key='#{row}'] [value='#{text}']"))
+
+      type_quote(view, 1, "Two")
+      assert [%{"row" => ^three}] = told_places(view)
+
+      TranslationFixtures.add_block(c.source, c.module, c.current_user, "Nytt", 1)
+      change_year(c, 2025)
+      await(fn -> match?([%{"uid" => _} | _], told_places(view)) end)
+      c.source.id |> load() |> Map.fetch!(:entry_blocks) |> List.last() |> drop_block()
+      change_year(c, 2026)
+      await(fn -> shown_year(view) == "2026" end)
+      assert [%{"row" => ^three}, %{"name" => "article[year]"}] = told_places(view)
+    end
+
     test "a translation that is made independent keeps what it has from the source, until it is saved",
          %{conn: conn} = c do
       c = with_quotes(c, ["En"])
