@@ -42,7 +42,6 @@ defmodule BrandoAdmin.Components.Form.Block.GalleryPictures do
     objects = for {{_name, picture}, index} <- Enum.with_index(left), into: %{}, do: {to_string(index), picture}
     posted = Map.drop(posted, ~w(sort_gallery_object_ids drop_gallery_object_ids))
 
-    # One whose last picture was taken out is none
     gallery = if gallery, do: Map.put(posted, "gallery_objects", objects)
     params = Map.put(params, "gallery", gallery)
 
@@ -50,6 +49,13 @@ defmodule BrandoAdmin.Components.Form.Block.GalleryPictures do
       %{} = data -> settle_captions(params, target, PostedList.rows(data, @captions), {ref, shown, pictures, left})
       _ -> {params, target}
     end
+  end
+
+  # One whose last picture was taken out is none. The page has no input that says so, and the
+  # cast would find the saved one.
+  def settle(params, target, %{gallery: nil, data: %{} = data}) do
+    type = data |> Changeset.change() |> Changeset.get_field(:type)
+    {if(type == "gallery", do: Map.put(params, "gallery", nil), else: params), target}
   end
 
   def settle(params, target, _ref), do: {params, target}
@@ -108,7 +114,7 @@ defmodule BrandoAdmin.Components.Form.Block.GalleryPictures do
   defp placements(pictures),
     do: pictures |> Enum.map(fn {_name, picture} -> media(picture) end) |> GalleryObjectOverride.placements()
 
-  defp media(picture), do: GalleryObjectOverride.param_media_key(picture)
+  defp media(picture), do: GalleryObjectOverride.object_key(picture)
   defp names(pictures), do: Enum.map(pictures, &elem(&1, 0))
 
   # The input the event names, by the index its caption has now. There is none when it is

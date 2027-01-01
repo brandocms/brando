@@ -191,12 +191,7 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
     end
   end
 
-  defp media_name(object) do
-    Enum.find_value([image: :image_id, video: :video_id], fn {type, key} ->
-      id = Map.get(object, key) || Map.get(object, to_string(key))
-      if id not in [nil, ""], do: "#{type}-#{id}"
-    end)
-  end
+  defp media_name(object), do: with({type, id} <- object_key(object), do: "#{type}-#{id}")
 
   @doc """
   Returns the override's `uid`, given as a struct, a plain map or a changeset.
@@ -263,7 +258,7 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
     |> Enum.zip(kept)
     |> Enum.map_reduce(taken, fn {{obj, _index, found, override}, uid}, taken ->
       uid = uid || unique_uid(obj, taken)
-      {{put_uid(override, uid), Map.get(positions, found)}, MapSet.put(taken, uid)}
+      {{Map.put(override, :uid, uid), Map.get(positions, found)}, MapSet.put(taken, uid)}
     end)
     |> elem(0)
     |> in_stored_order()
@@ -280,19 +275,10 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
     {Enum.map(stored, &elem(&1, 0)), Enum.map(made, &elem(&1, 0))}
   end
 
-  defp put_uid(%Ecto.Changeset{} = override, uid), do: Ecto.Changeset.put_change(override, :uid, uid)
-  defp put_uid(override, uid), do: Map.put(override, :uid, uid)
-
   # An override stored without a type takes the type of the media it is found
   # for, so image N and video N never end up sharing one override entry.
   defp placed_override(nil, object_type, object_id_str, placement),
     do: struct(__MODULE__, object_id: object_id_str, object_type: object_type, placement: placement)
-
-  defp placed_override(%Ecto.Changeset{} = override, object_type, _object_id_str, placement) do
-    override
-    |> Ecto.Changeset.put_change(:object_type, object_type)
-    |> Ecto.Changeset.put_change(:placement, placement)
-  end
 
   defp placed_override(override, object_type, _object_id_str, placement),
     do: Map.merge(override, %{object_type: object_type, placement: placement})
@@ -317,7 +303,7 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
   defp gallery_objects(_ref), do: []
 
   defp named(overrides, objects) do
-    placed = objects |> Enum.zip(objects |> Enum.map(&param_media_key/1) |> placements())
+    placed = objects |> Enum.zip(objects |> Enum.map(&object_key/1) |> placements())
     taken = overrides |> Enum.filter(&named?/1) |> MapSet.new(&uid/1)
 
     {overrides, _taken} =
@@ -467,8 +453,8 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
     case form_indexes(objects) do
       {:ok, indexes} ->
         order = form_order(indexes, gallery["sort_gallery_object_ids"], gallery["drop_gallery_object_ids"])
-        before = Enum.map(indexes, &{&1, param_media_key(objects[&1])})
-        after_order = Enum.map(order, &{&1 || make_ref(), &1 && param_media_key(objects[&1])})
+        before = Enum.map(indexes, &{&1, object_key(objects[&1])})
+        after_order = Enum.map(order, &{&1 || make_ref(), &1 && object_key(objects[&1])})
         put_in(params, ["data", "data", "gallery_object_overrides"], follow_objects(overrides, before, after_order))
 
       :error ->
@@ -534,7 +520,7 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
   defp final_objects(_gallery), do: :error
 
   defp place_by_uid(overrides, objects) do
-    keys = objects |> Enum.map(&param_media_key/1) |> placements()
+    keys = objects |> Enum.map(&object_key/1) |> placements()
 
     # A uid two objects give names neither
     by_uid =
@@ -567,7 +553,7 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
   end
 
   defp close_gaps(overrides, objects) do
-    copies = objects |> Enum.map(&param_media_key/1) |> Enum.frequencies()
+    copies = objects |> Enum.map(&object_key/1) |> Enum.frequencies()
     rows = if is_list(overrides), do: overrides, else: Map.values(overrides)
 
     moves =
@@ -715,18 +701,15 @@ defmodule Brando.Villain.Blocks.GalleryObjectOverride do
   defp put_param(%{placement: _} = override, _key, value), do: %{override | placement: to_placement(value)}
   defp put_param(override, key, value), do: Map.put(override, key, value)
 
-  @doc "What a gallery object is of, `{type, id}`, given as params; nil without media."
-  def param_media_key(%{} = object) do
-    cond do
-      present_id?(object["image_id"]) -> {:image, to_string(object["image_id"])}
-      present_id?(object["video_id"]) -> {:video, to_string(object["video_id"])}
-      true -> nil
-    end
+  @doc "What a gallery object is of, `{type, id}`, given as a struct or as params; nil without media."
+  def object_key(%{} = object) do
+    Enum.find_value([image: :image_id, video: :video_id], fn {type, key} ->
+      id = Map.get(object, key) || Map.get(object, to_string(key))
+      if id not in [nil, ""], do: {type, to_string(id)}
+    end)
   end
 
-  def param_media_key(_object), do: nil
-
-  defp present_id?(id), do: not is_nil(id) and id != ""
+  def object_key(_object), do: nil
 
   defp media_type(type) when type in [:image, :video], do: type
   defp media_type("image"), do: :image

@@ -3232,7 +3232,7 @@ defmodule BrandoAdmin.Components.Form.Block do
   defp replace_gallery_object_image({ref_changeset, block_changeset}, old_image_id, new_image, name, current_user) do
     gallery = Changeset.get_field(ref_changeset, :gallery)
     objects = (gallery && gallery.gallery_objects) || []
-    media_keys = Enum.map(objects, &gallery_object_media_key/1)
+    media_keys = Enum.map(objects, &GalleryObjectOverride.object_key/1)
 
     index = Enum.find_index(objects, &(&1.image_id == old_image_id and GalleryObject.name(&1) == name))
 
@@ -3254,14 +3254,6 @@ defmodule BrandoAdmin.Components.Form.Block do
        replace_gallery_object_override(block_changeset, media_keys, index, {:image, new_image.id})}
     else
       {ref_changeset, block_changeset}
-    end
-  end
-
-  defp gallery_object_media_key(obj) do
-    cond do
-      Map.get(obj, :image_id) -> {:image, to_string(obj.image_id)}
-      Map.get(obj, :video_id) -> {:video, to_string(obj.video_id)}
-      true -> nil
     end
   end
 

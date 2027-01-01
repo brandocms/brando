@@ -907,7 +907,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   end
 
   defp settle_galleries(%{"refs" => %{} = posted} = params, target, block) do
-    for {key, %{"gallery" => _} = ref_params} <- posted,
+    for {key, %{} = ref_params} <- posted,
         {ref, _index} <- [form_ref(block, {key, ref_params})],
         reduce: {params, target} do
       {params, target} ->
@@ -1106,21 +1106,10 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
         # put_new: params already carrying the FK are newer and must win
         @ref_media_fk_params
         |> Enum.reduce(ref_params, &Map.put_new(&2, &1, Map.get(applied, String.to_existing_atom(&1))))
-        |> restore_emptied(applied)
     end
   end
 
   defp restore_ref_media_params(ref_params, _applied_by_id), do: ref_params
-
-  # A gallery whose last picture was taken out is none. The page has no input that says so,
-  # and the cast would find the saved one.
-  defp restore_emptied(ref_params, %{gallery: nil, data: %{} = data}) do
-    if data |> Changeset.change() |> Changeset.get_field(:type) == "gallery",
-      do: Map.put(ref_params, "gallery", nil),
-      else: ref_params
-  end
-
-  defp restore_emptied(ref_params, _applied), do: ref_params
 
   # The cast finds a saved ref by its id and leaves what the page did not post
   # of it. One without an id, in a block that is new, a copy or moved to

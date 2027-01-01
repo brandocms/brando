@@ -62,7 +62,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
     refs =
       for ref <- List.wrap(params["refs"]) do
         with %{"gallery" => %{"gallery_objects" => [_ | _] = pictures}, "data" => %{"data" => %{} = data}} <- ref do
-          places = pictures |> Enum.map(&GalleryObjectOverride.param_media_key/1) |> GalleryObjectOverride.placements()
+          places = pictures |> Enum.map(&GalleryObjectOverride.object_key/1) |> GalleryObjectOverride.placements()
           {_stored, made} = GalleryObjectOverride.for_objects(data[@captions], pictures, places)
           put_in(ref, ["data", "data", @captions], List.wrap(data[@captions]) ++ Enum.map(made, &Ops.row_params/1))
         end
@@ -171,7 +171,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
   defp captions([{"refs", _name} = ref, "gallery", list], there, rows, params) do
     address = [ref, "data", "data", @captions]
     named = &Ops.row_key(&1, list)
-    media = Map.new(there, &{named.(&1), GalleryObjectOverride.param_media_key(&1)})
+    media = Map.new(there, &{named.(&1), GalleryObjectOverride.object_key(&1)})
     [before, after_it] = for rows <- [there, rows], do: Enum.map(rows, &{named.(&1), media[named.(&1)]})
     captions = rows_at(params, address)
     moved = GalleryObjectOverride.follow_objects(captions, before, after_it)

@@ -1664,12 +1664,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
          ref,
          {%{"gallery" => %{"gallery_objects" => was}}, %{"gallery" => %{"gallery_objects" => is}}}
        ) do
-    media = for picture <- was ++ is, into: %{}, do: {picture["uid"], GalleryObjectOverride.param_media_key(picture)}
+    media = for picture <- was ++ is, into: %{}, do: {picture["uid"], GalleryObjectOverride.object_key(picture)}
     pictures = &(get_in(&1, ["gallery", "gallery_objects"]) || &2)
 
     [before, there] =
       for pictures <- [pictures.(ref, was), pictures.(merged, is)] do
-        for %{"uid" => uid} = one <- pictures, do: {uid, media[uid] || GalleryObjectOverride.param_media_key(one)}
+        for %{"uid" => uid} = one <- pictures, do: {uid, media[uid] || GalleryObjectOverride.object_key(one)}
       end
 
     captions = GalleryObjectOverride.follow_objects(captions, before, there)
