@@ -264,6 +264,21 @@ test('typing in an element that another row has now is held in that row', () => 
   assert.deepEqual(again(buffer).map(({ rows, value }) => [rows, value]), [[['id-1'], 'In A'], [['id-2'], 'In B']])
 })
 
+// The parameters of an HTML block have no name but the key that is typed in them
+test('typing in a row of a block that has only a key is sent for that row when another has its element', () => {
+  const block = form({ block: 'b1' })
+  const buffer = unstored(() => form())
+  const param = 'entry_block[block][refs][0][data][data][params][1]'
+  const key = input(block, `${param}[key]`, 'b')
+  const label = input(block, `${param}[label]`, 'In b')
+  buffer.typed(label, 's:1')
+  key.value = 'c'
+  assert.deepEqual(buffer.left().inputs.map(({ rows, value }) => [rows.at(-1).key, value]), [['b', 'In b']])
+  label.value = 'In c'
+  buffer.typed(label, 's:2')
+  assert.deepEqual(again(buffer).map(({ rows, value }) => [rows.at(-1).key, value]), [['b', 'In b'], ['c', 'In c']])
+})
+
 test('a push of an element that another row has got meanwhile carries nothing of the first', () => {
   const main = form()
   const buffer = unstored(() => main)

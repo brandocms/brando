@@ -23,6 +23,12 @@ const NAMES = ['id', 'uid', 'key', 'sync_uid']
 
 const segments = name => name.match(/[^[\]]+/g) || []
 
+// An input of a block stays in its row, which gets more names when it is saved. A row that
+// has only a key, as a parameter of an HTML block, is drawn by its place: its element can be
+// another's.
+const sameRows = (a, b) => a.length === b.length &&
+  a.every((item, i) => item.id || item.uid || item.sync_uid || item.key === b[i].key)
+
 // The keys of the rows an input is in, from the outside in, but for the `own`
 // innermost ones. Null when one of them has no key (`data-row-key`).
 export function rowKeys(input, key = row => row.dataset.rowKey, own = 0) {
@@ -230,8 +236,8 @@ export default function unstored(main, number = counter()) {
     const found = input.name ? place(input, main()) : null
     if (!found) return null
     const known = places.get(input)
-    // An input of a block stays in its row, which gets more names when it is saved
-    const at = { name: input.name, ...found, key: known?.items && found.items ? known.key : JSON.stringify(found.key) }
+    const stays = known?.items && found.items && sameRows(known.items, found.items)
+    const at = { name: input.name, ...found, key: stays ? known.key : JSON.stringify(found.key) }
     places.set(input, at)
     return at
   }
