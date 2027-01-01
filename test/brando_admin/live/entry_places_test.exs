@@ -247,11 +247,21 @@ defmodule BrandoAdmin.EntryPlacesTest do
         @tag behind: behind, place: place
         test "is offered what they type in a #{place} that is gone at once (behind: the #{behind})", c do
           {a, b} = editors(c)
-          type_in_gone(c, {a, b}, c.place, [by("Bob", c.place)])
+          type_in_gone(c, {a, b}, c.place, ["begun", by("Bob", c.place)])
           settle(b)
           b |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
           panel = b |> element("[data-testid=draft-panel]") |> render()
           assert panel =~ by("Bob", c.place)
+          # Once, as it was in the end
+          refute panel =~ "begun"
+
+          assert [_offer] =
+                   b
+                   |> render()
+                   |> LazyHTML.from_document()
+                   |> LazyHTML.query("button[phx-click=draft_review]")
+                   |> Enum.to_list()
+
           refute offered?(a)
         end
       end

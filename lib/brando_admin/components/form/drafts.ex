@@ -1130,11 +1130,12 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     end
   end
 
-  # What was asked about before of the same says nothing any more
-  defp typed_again(%{assigns: %{draft: %{offers: offers}}}, edits) do
+  # What was asked about before of the same says nothing any more, nor does what was typed
+  # in the same place that is gone
+  defp typed_again(%{assigns: %{draft: %{offers: offers}}}, edits, over?) do
     again = Map.new(edits, &{&1.address, &1.value})
 
-    for %{over?: true, original: draft} <- offers do
+    for %{apart?: true, over?: ^over?, original: draft} <- offers do
       left = for edit <- draft.edits, now = again[edit.address], do: %{edit | value: TypedOver.beside(edit.value, now)}
       if left != [], do: Drafts.leave(draft, left)
     end
@@ -1170,8 +1171,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   defp header_of(header, {:replaced, content, id}), do: %{header | content_id: content, entry_id: id}
   defp header_of(header, nil), do: header
 
-  defp noted_again(socket, edits, %{"over" => true}) do
-    typed_again(socket, edits)
+  defp noted_again(socket, edits, %{"over" => over?}) do
+    typed_again(socket, edits, over?)
     :ok
   end
 

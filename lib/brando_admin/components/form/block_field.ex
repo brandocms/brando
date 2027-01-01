@@ -1149,11 +1149,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   # What this editor typed in a row, or for a picture, that a colleague had taken out: as far
   # as the form knew when the page sent it, or before the session had it
-  defp keep_typed_in_gone(socket, _uid, []), do: socket
-
   defp keep_typed_in_gone(socket, uid, typed) do
-    fields = for {address, value} <- typed, do: address |> Recovery.typed_field(value, %{}) |> elem(0)
-    offer(socket, %{uid => %{"fields" => fields, "module" => %{}}}, false)
+    fields =
+      for {address, value} <- typed, value not in [nil, ""], do: address |> Recovery.typed_field(value, %{}) |> elem(0)
+
+    if fields == [], do: socket, else: offer(socket, %{uid => %{"fields" => fields, "module" => %{}}}, false)
   end
 
   # Work of this editor's without a place, by block: the form keeps it as a draft, and offers
