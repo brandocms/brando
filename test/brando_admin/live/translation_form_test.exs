@@ -2159,6 +2159,38 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert [%{"row" => ^three}, %{"name" => "article[year]"}] = told_places(view)
     end
 
+    # A page opens a long entry with its first blocks (`BlockField`, "Drawn in turn")
+    test "a block that waits goes on waiting when a version comes, and is drawn with what that has", %{conn: conn} = c do
+      c = untranslated(c)
+      add_block = &TranslationFixtures.add_block(c.source, c.module, c.current_user, &1, &2)
+      for {text, at} <- [{"Annet", 1}, {"Tredje", 2}], do: add_block.(text, at)
+      put_test_env(:blocks_in_turn, {1, 1})
+      conn = put_connect_params(conn, %{"brando_asks_for_blocks" => true})
+      view = open_version(conn, c.target.id, change_year(c, 2024))
+      [first, second, third] = for join <- load(c.source.id).entry_blocks, do: shown_uid(c, join)
+      waits? = &has_element?(view, "[data-uid='#{&1}'] [data-block-waits]")
+      assert Enum.map([first, second, third], waits?) == [false, true, true]
+
+      Brando.EditSessionEditors.type(view, first, "<p>Typed</p>")
+      c.source.id |> load() |> Map.fetch!(:entry_blocks) |> Enum.at(1) |> then(&set_text(&1.block, "Annet, endret"))
+      add_block.("Fjerde", 3)
+      change_year(c, 2030)
+      await(fn -> shown_year(view) == "2030" end)
+      assert Enum.map([first, second, third], waits?) == [false, true, true]
+
+      view |> with_target("[phx-hook='Brando.BlockField']") |> render_hook("more_blocks", %{"to" => third})
+
+      text =
+        &(view |> render() |> form_params("#entry_block_form-#{&1}") |> get_in(Brando.EditSessionEditors.text_path()))
+
+      await(fn -> not waits?.(third) end)
+      assert Enum.map([first, second, third], text) == ["<p>Typed</p>", "Annet, endret", "Tredje"]
+
+      save_and_stay(view)
+      await(fn -> load(c.target.id).year == 2030 end)
+      assert texts(load(c.target.id)) == ["<p>Typed</p>", "Annet, endret", "Tredje", "Fjerde"]
+    end
+
     test "a translation that is made independent keeps what it has from the source, until it is saved",
          %{conn: conn} = c do
       c = with_quotes(c, ["En"])
