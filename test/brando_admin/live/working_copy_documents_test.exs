@@ -1236,7 +1236,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   end
 
   # What a colleague has saved meanwhile is in the save too. Of a version that came then, or
-  # that their save told of, each place can be, but for those that somebody has typed in (`had`).
+  # that their save told of, each place can be, but for those that somebody has typed in (`had`). A row goes
+  # with what was typed in it, which is in the draft then.
   defp came(shown, stored, w, had) do
     version = if moved?(List.last(Process.get(:steps))), do: w.version || w.saved
     theirs = for {value, %{n: n, part: part}} when n == w.n <- w.texts, value in w.ever, do: {part, value}
@@ -1244,7 +1245,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     source =
       for {part, value} <- diff(shown, stored),
           version,
-          part == :order or (part not in had and value(version, part) == value),
+          part == :order or ((part not in had or is_nil(value)) and value(version, part) == value),
           do: {part, value}
 
     theirs ++ source
