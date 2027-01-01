@@ -90,11 +90,22 @@ export default () => ({
     this.observer.disconnect()
     this.el.removeEventListener('click', this.onClick)
     this.el.removeEventListener('b:row-remove', this.onRemove)
-    this.finishRemove()
+    this.finishRemove(false)
   },
 
-  finishRemove() {
+  finishRemove(settleHover = true) {
     clearTimeout(this.removeTimer)
+    cancelAnimationFrame(this.settleFrame)
+    // The next row comes under a pointer that is still, and has the hover as this one is
+    // gone: its background and tools don't fade in from zero for that.
+    if (this.removing && settleHover && this.el.isConnected) {
+      this.el.dataset.rowsSettling = ''
+      this.settleFrame = requestAnimationFrame(() => {
+        this.settleFrame = requestAnimationFrame(() => delete this.el.dataset.rowsSettling)
+      })
+    } else {
+      delete this.el.dataset.rowsSettling
+    }
     this.removing?.animation.cancel()
     this.removing?.drop?.remove()
     this.removing = null
