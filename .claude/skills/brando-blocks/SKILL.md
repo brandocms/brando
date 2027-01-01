@@ -880,8 +880,10 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   the version with the rows when the session has one (`EditSession.version/1`). So a write that
   skips `sync_saved/2` leaves an old version on old rows. A block the source has added keeps its
   uid from version to version (`Sync.keep_new_uids/3`), or what somebody has typed in it would
-  lose its place. Work in a block that is gone goes to its author's draft: a translation has the
-  blocks of its source, so nothing is brought back as a new one. A working copy, and an editor on
+  lose its place. Whatever has an author is made again with `Settlement.make_again/4`, which
+  keeps what was in a row that is gone (`Ops.rows_out/1`) and gives back the blocks that are:
+  never pass over the `:error` of an operation yourself. Work in a block that is gone goes to its
+  author's draft: a translation has the blocks of its source, so nothing is brought back as a new one. A working copy, and an editor on
   the website alone, has no version.
 - **Every change has an author.** `Ops.authors` holds, per block, who last changed each
   field, its place, its insertion or its removal, and with which operation
