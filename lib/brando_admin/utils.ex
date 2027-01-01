@@ -181,6 +181,22 @@ defmodule BrandoAdmin.Utils do
     |> Kernel.<>("_form")
   end
 
+  @doc """
+  The name of a row as a part of the DOM IDs in it, which selectors have to take. What a
+  site's own code named it can be anything: with other characters it is encoded.
+
+      iex> BrandoAdmin.Utils.id_part("row-28saXY")
+      "row-28saXY"
+      iex> BrandoAdmin.Utils.id_part("hero.jpg")
+      "aGVyby5qcGc"
+
+  """
+  @spec id_part(term()) :: String.t()
+  def id_part(name) do
+    name = to_string(name)
+    if name =~ ~r/\A[\w-]+\z/, do: name, else: Base.url_encode64(name, padding: false)
+  end
+
   def make_id(entry) do
     slugged_struct =
       entry.__struct__

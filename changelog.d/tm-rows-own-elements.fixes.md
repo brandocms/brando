@@ -1,0 +1,1 @@
+- What an editor types in a table row in a block, or in the texts of a gallery's picture, stays in it when a colleague drags, adds or removes another at the same time. The text could be stored in another row, and the cells of that one were emptied.

@@ -18,7 +18,7 @@ const handlers = new Map()
 let sent = []
 let forms = new Map()
 let recovery = null
-// The input its editor was in last, which LiveView leaves alone
+// The input its editor was in last, whose text LiveView leaves alone
 let focused = null
 let el = null
 
@@ -45,7 +45,7 @@ const rowOf = rows => rows.reduce((around, attrs) =>
 function drawForm(form, { attrs, inputs }) {
   Object.assign(form, { attrs, dataset: dataset(attrs) })
   const drawn = inputs.map(({ value, ...input }) => {
-    const known = form.elements.find(({ name, type }) => name === input.name && type === input.type)
+    const known = form.elements.find(({ element, type }) => element === input.element && type === input.type)
     const element = known || { form, isConnected: true, dataset: {}, dispatchEvent() {} }
     Object.assign(element, input, {
       matches: () => TEXTS.includes(input.type),
@@ -143,6 +143,11 @@ const commands = {
     return { form: { __entry_operation: stamp(), ...Object.fromEntries(data) } }
   },
   blur() { focused = null },
+  // The input that is typed in, with the name it has by now
+  focused() {
+    const input = focused?.isConnected ? { form: focused.form.attrs.id, name: focused.name, value: focused.value } : null
+    return { input }
+  },
   tell({ event }) { handlers.get('b:recovery')(event) },
   offline() { recovery.disconnected() },
   online() { recovery.reconnected() },
