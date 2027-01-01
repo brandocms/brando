@@ -29,7 +29,8 @@ defmodule BrandoAdmin.ShownFromStoreTest do
 
     options = [%{label: "Half", value: "half"}, %{label: "Full", value: "full"}]
     size = %{type: "select", key: "size", label: "Size", value: "half", options: options}
-    sized = Fixtures.module!(user, "Sized", "{{ size }}", vars: [size])
+    note = %{type: "string", key: "note", label: "Note", value: ""}
+    sized = Fixtures.module!(user, "Sized", "{{ size }} {{ note }}", vars: [size, note])
     team = Fixtures.module!(user, "Team", "<section>{{ content }}</section>", multi: true)
     page = Factory.insert(:page, creator: user, title: "Blocks", uri: "blocks-#{System.unique_integer([:positive])}")
     {:ok, page: page, text: text, sized: sized, team: team}
@@ -178,7 +179,7 @@ defmodule BrandoAdmin.ShownFromStoreTest do
       save(view)
 
       sizes =
-        from(v in Brando.Content.Var, join: b in assoc(v, :block), where: not is_nil(b.source), select: {b.uid, v.value})
+        from(v in Brando.Content.Var, join: b in assoc(v, :block), where: v.key == "size", select: {b.uid, v.value})
 
       assert sizes |> Repo.all() |> Enum.sort() == [{"deep", "full"}, {"one", "half"}, {"root", "full"}, {"two", "full"}]
     end
@@ -209,6 +210,40 @@ defmodule BrandoAdmin.ShownFromStoreTest do
       set(view, "two", @size, "full")
       assert errors(view) == []
       save(view)
+    end
+  end
+
+  # What a save refused is refused until it is mended, wherever the block goes.
+  describe "a block that a save refused" do
+    test "says why when it is drawn again", c do
+      put_test_env(Brando.FrontendEdit, enabled: true)
+      roots!(c, [container("box", [sized(c, "one"), sized(c, "two")])])
+      view = focused(c, "one")
+      set(view, "one", @size, "gone")
+      select(view, "two")
+      refuse_save(view)
+      select(view, "one")
+      assert errors(view) == ["one"]
+    end
+
+    test "says why when it is put back with its container, and when it is moved to another", c do
+      roots!(c, [container("box", [sized(c, "one")]), container("other", [sized(c, "two")])])
+      view = open(c)
+      colleague = c |> colleague() |> open()
+      set(colleague, "one", @size, "gone")
+      await(fn -> shown(view, "one", @size) == "gone" end)
+      refuse_save(view)
+      click(view, "box", "delete_block")
+      assert errors(view) == []
+      view |> element("[data-testid=block-bin] .block-bin-undo") |> render_click()
+      settle(view)
+      assert errors(view) == ["one"]
+
+      to = %{"from" => %{"parentUid" => "box"}, "to" => %{"parentUid" => "other"}, "uid" => "one", "old" => 0, "new" => 1}
+      view |> with_target(cid_of(view, "#block-field-blocks")) |> render_hook("outline_reposition", to)
+      settle(view)
+      assert drawn(view) |> Enum.sort() == ~w(box one other two)
+      assert errors(view) == ["one"]
     end
   end
 
@@ -301,7 +336,8 @@ defmodule BrandoAdmin.ShownFromStoreTest do
   defp sized(c, uid) do
     options = [%{"label" => "Half", "value" => "half"}, %{"label" => "Full", "value" => "full"}]
     size = %{"type" => "select", "key" => "size", "label" => "Size", "value" => "half", "options" => options}
-    %{"uid" => uid, "module_id" => c.sized.id, "vars" => [size]}
+    note = %{"type" => "string", "key" => "note", "label" => "Note", "value" => "", "sequence" => 1}
+    %{"uid" => uid, "module_id" => c.sized.id, "vars" => [Map.put(size, "sequence", 0), note]}
   end
 
   defp note(c) do

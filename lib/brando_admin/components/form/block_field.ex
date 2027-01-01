@@ -2781,7 +2781,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       end
 
       {:ok, child} = build_child_changeset(moved_socket, uid)
-      moved = child |> moved_child_changeset(socket.assigns.current_user.id) |> as_shown(socket)
+      errors? = refused_in?(moved_socket, moved_socket.assigns.block_ops, uid)
+      moved = child |> moved_child_changeset(socket.assigns.current_user.id) |> as_shown(socket, errors?)
       show_child(shown, parent_uid, Block.build_form_from_changeset(moved, uid, :child), at)
 
       moved_socket

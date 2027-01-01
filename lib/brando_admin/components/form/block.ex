@@ -1758,7 +1758,7 @@ defmodule BrandoAdmin.Components.Form.Block do
   defp follow_focus(socket, _assigns), do: socket
 
   defp child_seeds(%{assigns: %{current_user_id: user_id}}, children),
-    do: Map.new(children, &{extract_uid(&1), to_change_form(&1, %{}, user_id)})
+    do: Map.new(children, &{extract_uid(&1), to_change_form(&1, %{}, user_id, error_action(&1))})
 
   defp extract_uid(%{uid: uid}), do: uid
 
@@ -2757,9 +2757,12 @@ defmodule BrandoAdmin.Components.Form.Block do
   The form a child gets from its root's: of its row with the changes made, or of the
   changes when they are refused, for they have the errors.
   """
-  def child_form(%Changeset{valid?: false} = child, user_id), do: to_change_form(child, %{}, user_id, :validate)
-  def child_form(%Changeset{} = child, user_id), do: child |> Changeset.apply_changes() |> child_form(user_id)
-  def child_form(child, user_id), do: to_change_form(child, %{}, user_id)
+  def child_form(%Changeset{valid?: true} = child, user_id), do: child |> Changeset.apply_changes() |> child_form(user_id)
+  def child_form(child, user_id), do: to_change_form(child, %{}, user_id, error_action(child))
+
+  # A form without an action shows no errors, nor do those in it.
+  defp error_action(%Changeset{valid?: false}), do: :validate
+  defp error_action(_child), do: nil
 
   @doc "Builds a child block form for a direct update or a replacement of its whole tree."
   def to_change_form(child_block_or_cs, params, user, action \\ nil) do
