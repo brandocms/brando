@@ -540,6 +540,7 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
   defp row_name(_socket), do: nil
 
   attr :block_identifier, :any
+  attr :list_id, :string, required: true
   attr :draggable, :boolean, default: true
   attr :available_identifiers, :list, default: []
   attr :select, :any, default: false
@@ -559,8 +560,14 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
         _ -> Enum.find(assigns.available_identifiers, &(&1.id == identifier_id))
       end
 
+    # Every id in the row goes by the entry, and not by its place: what one types in
+    # is never another one's
+    id = "#{assigns.list_id}-#{identifier_id}"
+
     assigns =
       assigns
+      |> assign(:id, id)
+      |> assign(:block_identifier, %{block_identifier | id: id})
       |> assign(:identifier, identifier)
       |> assign(:identifier_id, identifier_id)
       |> assign(:has_cover?, identifier && Map.has_key?(identifier, :cover))
@@ -568,6 +575,7 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
     ~H"""
     <article
       :if={@identifier}
+      id={@id}
       data-id={@identifier.id}
       data-list-row-key={@identifier_id}
       data-label={Brando.Content.Identifier.title_text(@identifier)}
@@ -593,7 +601,7 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
       </div>
     </article>
     <%!-- Not found: the row keeps its values, so a save can't blank its id. --%>
-    <div :if={!@identifier} hidden data-list-row-key={@identifier_id}>
+    <div :if={!@identifier} id={@id} hidden data-list-row-key={@identifier_id}>
       <Input.hidden field={@block_identifier[:id]} />
       <Input.hidden field={@block_identifier[:block_id]} />
       <Input.hidden field={@block_identifier[:identifier_id]} />

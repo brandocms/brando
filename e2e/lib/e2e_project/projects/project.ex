@@ -383,8 +383,8 @@ defmodule E2eProject.Projects.Project do
       get &__MODULE__.in_selection_order/1
     end
 
-    # The featured projects, each with a day and a start time for its
-    # placement: the meta types with a date picker.
+    # The featured projects, each with a day, a start time and a note for its
+    # placement: the meta types with a date picker, and a text.
     datasource :dated do
       type :selection
 
@@ -393,6 +393,7 @@ defmodule E2eProject.Projects.Project do
 
       meta :day, :date, label: "Day"
       meta :starts_at, :datetime, label: "Starts"
+      meta :note, :text, label: "Note"
     end
   end
 

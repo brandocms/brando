@@ -173,8 +173,8 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       html = render_component(&render_objects/1, socket.assigns)
 
       [image_object, video_object] = ctx.gallery.gallery_objects
-      assert html =~ ~s(id="gallery-object-galleryref-#{image_object.id}")
-      assert html =~ ~s(id="gallery-object-galleryref-#{video_object.id}")
+      assert html =~ ~s(id="gallery-object-galleryref-g#{image_object.id}")
+      assert html =~ ~s(id="gallery-object-galleryref-g#{video_object.id}")
       assert html =~ "Image caption"
       assert html =~ "Video caption"
       assert length(Regex.scan(~r/name="[^"]*\[object_type\]"[^>]*value="image"/, html)) == 1
@@ -370,9 +370,10 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryBlockTest do
       full = Jason.encode!(full)
       patch = Jason.encode!(patch)
 
-      assert patch =~ "gallery-tile-galleryref-0-alt-editor"
+      [image, video] = Enum.map(socket.assigns.gallery_objects, &"gallery-tile-galleryref-g#{&1.id}")
+      assert patch =~ "#{image}-alt-editor"
 
-      for marker <- ["gallery-tile-galleryref-1", "Video caption", "[gallery_objects][1][creator_id]"] do
+      for marker <- [video, "Video caption", "[gallery_objects][1][creator_id]"] do
         assert full =~ marker
         refute patch =~ marker
       end

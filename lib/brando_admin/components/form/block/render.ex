@@ -3072,7 +3072,9 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
   row it was started in (`Block`, `"table_row_upload"`), as does a pick from
   a picker opened in it.
   """
-  def table_row_var_id(uid, row_key, var_key), do: "block-#{uid}-table-row-#{row_key}-#{var_key}"
+  def table_row_var_id(uid, row_key, var_key), do: "#{table_row_id(uid, row_key)}-#{var_key}"
+
+  defp table_row_id(uid, row_key), do: "block-#{uid}-table-row-#{row_key}"
 
   attr :block_data, :any, required: true
   attr :uid, :string, required: true
@@ -3151,7 +3153,10 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
                   data-sortable-dispatch-event="true"
                 >
                   <.inputs_for :let={table_row} field={@block_data[:table_rows]} skip_hidden>
+                    <%!-- Every id in a row has the row's key. By its number, which changes when one comes
+                          in above it, LiveView would give what one types in to another row. --%>
                     <div
+                      id={table_row_id(@uid, Enum.at(@row_keys, table_row.index))}
                       class="table-row draggable"
                       data-id={table_row.index}
                       data-table-row-key={Enum.at(@row_keys, table_row.index)}
@@ -3181,7 +3186,11 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
                         </button>
                       </div>
 
-                      <.inputs_for :let={var} field={table_row[:vars]}>
+                      <.inputs_for
+                        :let={var}
+                        field={table_row[:vars]}
+                        id={table_row_id(@uid, Enum.at(@row_keys, table_row.index))}
+                      >
                         <.live_component
                           module={RenderVar}
                           id={table_row_var_id(@uid, Enum.at(@row_keys, table_row.index), var[:key].value)}
@@ -3319,9 +3328,10 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
             data-sortable-selector=".identifier"
             data-sortable-dispatch-event="true"
           >
-            <.inputs_for :let={block_identifier} field={@block_identifiers}>
+            <.inputs_for :let={block_identifier} field={@block_identifiers} skip_hidden>
               <Entries.block_identifier
                 block_identifier={block_identifier}
+                list_id={"block-#{@uid}-entry"}
                 available_identifiers={@available_identifiers}
                 draggable={@module_datasource_type == :selection}
               >
