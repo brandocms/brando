@@ -346,23 +346,42 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   @doc """
   What is stored in the locked inputs of the rows that `changeset`, one of a writer past
   the form, takes out of its entry: `{{relation, number of the row, input}, value}`, without
-  the number for a relation of one record. A value that an empty row has too is none, a
-  picked record is `{:record, id}`, and what may not be shown (`Brando.Blueprint.Sensitive`)
-  is `:secret`.
+  the number for a relation of one record. Not a value that an empty row has too, nor one
+  that a new row has: a default. A picked record is `{:record, id}`, and what may not be
+  shown (`Brando.Blueprint.Sensitive`) is `:secret`.
   """
   @spec lost_values(Changeset.t()) :: [{{atom(), pos_integer() | nil, atom()}, term()}]
   def lost_values(%Changeset{data: %schema{} = entry} = changeset) do
     written = Changeset.apply_changes(changeset)
+    Enum.flat_map(held_subforms(schema, nil), &lost_in(&1, rows_of(entry, &1), rows_of(written, &1)))
+  end
 
-    for %{subform: %{name: name}, kind: kind, related: related, locked: inputs} <- held_subforms(schema, nil),
-        kept = for(%{__struct__: ^related} = row <- List.wrap(Map.get(written, name)), do: row_id(row, related)),
-        {%{__struct__: ^related} = row, number} <- entry |> Map.get(name) |> List.wrap() |> Enum.with_index(1),
-        row_id(row, related) not in kept,
-        %{name: input} <- inputs,
-        key = row_key(related, input) || input,
+  defp rows_of(entry, %{subform: %{name: name}, related: related}),
+    do: for(%{__struct__: ^related} = row <- List.wrap(Map.get(entry, name)), do: row)
+
+  defp lost_in(%{subform: %{name: name}, kind: kind, related: related, locked: inputs}, stored, written) do
+    [before, now] = for rows <- [stored, written], do: MapSet.new(rows, &row_id(&1, related))
+    added = Enum.reject(written, &(row_id(&1, related) in before))
+
+    inputs =
+      for %{name: input} <- inputs, key = row_key(related, input) || input, do: {input, key, given(key, added, related)}
+
+    for {row, number} <- Enum.with_index(stored, 1),
+        row_id(row, related) not in now,
+        {input, key, given} <- inputs,
         value <- [Map.get(row, key)],
-        value not in ["", [], Map.get(struct(related), key)],
+        value not in given,
         do: {{name, if(kind == :many, do: number), input}, lost_value(value, input, key, related)}
+  end
+
+  defp given(key, added, related), do: MapSet.new(["", [] | Enum.map([struct(related) | added], &Map.get(&1, key))])
+
+  defp lost_value(value, input, key, related) do
+    cond do
+      Sensitive.field?(related, key) -> :secret
+      key != input -> {:record, value}
+      true -> value
+    end
   end
 
   @doc """
@@ -381,14 +400,6 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
           do: {{name, key}, entry |> Map.get(name) |> List.wrap() |> Enum.map(&Map.get(&1, key))}
 
     Enum.sort(own ++ in_rows)
-  end
-
-  defp lost_value(value, input, key, related) do
-    cond do
-      Sensitive.field?(related, key) -> :secret
-      key != input -> {:record, value}
-      true -> value
-    end
   end
 
   @doc "Where `written_rows/4` looks without a form: the relations and embeds of `schema` with a locked input in their rows."

@@ -275,6 +275,20 @@ defmodule Brando.Content.TransferLockedFieldsTest do
                  [{one.id, "Ann", "Archive"}, {two.id, "Bob", "Desk"}]
       end
 
+      # "Desk" doesn't go when the row in its place has it too
+      test "a default that a new row has too isn't named, and one that goes with its row is" do
+        user = user(:editor, unquote(mode))
+        quotes = for text <- ~w(One Two), do: %Quote{text: text, credit: "Desk"}
+        note = note([%Quote{text: "Three", credit: "Ann"} | quotes])
+        target = &%{&1 => %{"mode" => "update", "id" => note.id}}
+
+        {archive, key} = rows_bundle(note, user, "quotes", [{0, %{"text" => "New"}}, {1, %{}}, {2, %{"text" => "Newer"}}])
+        assert lost(plan(archive, target.(key), user)) == [{{:quotes, 1, :credit}, "Ann"}]
+
+        {archive, key} = rows_bundle(note, user, "quotes", [{0, %{}}, {1, %{}}])
+        assert lost(plan(archive, target.(key), user)) == [{{:quotes, 3, :credit}, "Desk"}]
+      end
+
       # As the form asks: of the entry as it is written
       test "a new row's locked input has what the entry gives a new row, or else its default" do
         user = user(:editor, unquote(mode))

@@ -85,7 +85,8 @@ not deploy application code or service credentials.
    wherever it stands; of several alike, each is used once, in order. Any other is
    a new row. When a saved row is in none of the bundle's, the review names what it
    has in its locked inputs under **Review fields & content** ("Quotes, row 2 ›
-   Credit"), and the import takes it out with the row. Recovering the import puts
+   Credit"), but for a default that a new row has too, and the import takes it out
+   with the row. Recovering the import puts
    it back. The record of a one-to-one subform is always the saved one. A new entry
    that needs such a value, as an image needs its `path`, is refused; images
    come over as media dependencies instead. A module put in the trash since
