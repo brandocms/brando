@@ -27,7 +27,6 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
   alias BrandoAdmin.Components.FilePicker
   alias BrandoAdmin.Components.Form.Agents
   alias BrandoAdmin.Components.Form.BlockField
-  alias BrandoAdmin.Components.Form.EntrySkeleton
   alias BrandoAdmin.Components.Form.Fieldset
   alias BrandoAdmin.Components.Form.FileDrawer
   alias BrandoAdmin.Components.Form.ImageDrawer
@@ -228,7 +227,6 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
             data-save-event="save_form"
             phx-change="validate"
             phx-auto-recover="recover_form"
-            inert={!@blocks_ready?}
           >
             <input type="hidden" name={"#{@form.name}[#{:__force_change}]"} phx-debounce="0" />
             <input :if={@draft_token} type="hidden" name="__entry_draft" value={@draft_token} />
@@ -263,13 +261,8 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
             changes={@editing_drawer_changes}
           />
 
-          <%!-- A heavy entry's blocks load after the form (`Form.open_entry/1`) --%>
-          <div :if={@has_blocks? && !@blocks_ready?} class="frontend-edit-loading">
-            <EntrySkeleton.load_state label={EntrySkeleton.loading_blocks_label(@block_counts |> Map.values() |> Enum.sum())} />
-            <EntrySkeleton.blocks count={2} label?={false} site={@site_key} />
-          </div>
           <.live_component
-            :for={{block_field, block_module, entry_blocks, field_opts} <- (@blocks_ready? && @block_map) || []}
+            :for={{block_field, block_module, entry_blocks, field_opts} <- @block_map || []}
             :if={@has_blocks?}
             :key={block_field}
             module={BlockField}
@@ -308,7 +301,6 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
           </p>
           <Primitives.submit_button
             processing={@processing}
-            disabled={!@blocks_ready?}
             form_id={@id}
             label={gettext("Save")}
             shortcut={%{key: "S"}}

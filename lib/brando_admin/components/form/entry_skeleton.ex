@@ -1,36 +1,21 @@
 defmodule BrandoAdmin.Components.Form.EntrySkeleton do
   @moduledoc """
-  What the entry editor shows while an entry opens (approved October 2026).
+  The whole entry editor as an outline (approved October 2026): the layout's
+  render on a reload or a direct link, before LiveView connects, when nothing of
+  the entry is known yet. From a listing the entry arrives complete
+  (`Form.open_entry/1`).
 
-  The form reads the entry before its first render (`Form.open_entry/1`), so
-  the heading, tabs and fields are normally real from the start. What is left
-  to show:
-
-    * `blocks/1`: a heavy entry's block fields as outlines while its blocks
-      load, beside its real fields, which are read-only until then. The
-      toolbar says "Loading 115 blocks" (`load_state/1`) where the save state
-      goes, over a 2px line (`progress/1`), and Save is disabled.
-    * `form/1`: the whole form as a skeleton, when nothing of the entry is
-      known yet: the layout's render on a reload or a direct link, before
-      LiveView connects, and a blueprint with its own form query loading a
-      heavy entry in one piece. The breadcrumb and tools are real; neutral
-      bars stand where the title, status, tabs, fields and blocks go, and the
-      save state reads "Opening".
-
-  The shimmer and the line move by `transform` only, so they keep moving
-  while the browser applies a large patch, and stand still under
-  `prefers-reduced-motion` (`Opening.css`). The loading state is a class the
-  server puts on the form root (`is-loading-blocks`), never a `:has()` above
-  the block editor.
+  The breadcrumb and tools are real; neutral bars stand where the title, status,
+  tabs, fields and blocks go, and the save state reads "Opening". The shimmer and
+  the line move by `transform` only, so they keep moving while the browser
+  applies a large patch, and stand still under `prefers-reduced-motion`
+  (`Opening.css`).
   """
   use BrandoAdmin, :component
   use BrandoAdmin.Translator
   use Gettext, backend: Brando.Gettext
 
   alias BrandoAdmin.Components.Form.EntryHeader
-
-  # Outlines a block field shows at most: they fill a screen.
-  @max_outlines 4
 
   @doc """
   What `form/1` shows of a blueprint's entry editor, from the schema alone:
@@ -70,15 +55,14 @@ defmodule BrandoAdmin.Components.Form.EntrySkeleton do
 
   attr :id, :string, required: true
   attr :skeleton, :map, required: true, doc: "from `describe/2`"
-  attr :header?, :boolean, default: true
   attr :site, :string, default: nil, doc: "the selected site's key, for the block field's `data-site`"
 
   @doc "The whole entry editor as a skeleton: nothing of the entry is known yet."
   def form(assigns) do
     ~H"""
-    <div id={@id} class="brando-form form-loading is-loading-blocks" aria-busy="true">
+    <div id={@id} class="brando-form form-loading" aria-busy="true">
       <div class="form-content">
-        <EntryHeader.header :if={@header?} crumbs={@skeleton.crumbs}>
+        <EntryHeader.header crumbs={@skeleton.crumbs}>
           <span class="sk sk-title" aria-hidden="true"></span>
           <span class="sk-pill" aria-hidden="true"><span class="sk sk-dot"></span><span class="sk sk-text"></span></span>
         </EntryHeader.header>
@@ -135,7 +119,7 @@ defmodule BrandoAdmin.Components.Form.EntrySkeleton do
             <span class="sk-input"><span class="sk sk-value" style={"width: #{value}%"}></span></span>
           </div>
         </div>
-        <.blocks :if={@skeleton.blocks?} count={4} label?={false} site={@site} />
+        <.blocks :if={@skeleton.blocks?} site={@site} />
       </div>
     </div>
     """
@@ -145,24 +129,21 @@ defmodule BrandoAdmin.Components.Form.EntrySkeleton do
   defp tab_width({:safe, label}), do: tab_width(IO.iodata_to_binary(label))
   defp tab_width(label), do: round(String.length(to_string(label)) * 6.2)
 
-  attr :count, :integer, required: true, doc: "the field's blocks; at most #{@max_outlines} outlines are drawn"
-  attr :label?, :boolean, default: true
-
   attr :site, :string,
     default: nil,
     doc: "the selected site's key: `data-site`, as on `BlockField`'s wrapper, which modules are previewed in"
 
-  @doc "A block field's outlines while its blocks load."
-  def blocks(assigns) do
-    assigns = assign(assigns, :outlines, Enum.take(outline_shapes(), min(assigns.count, @max_outlines)))
+  # A block field's outlines: a heading, then paragraphs of a few lengths
+  defp blocks(assigns) do
+    assigns =
+      assign(assigns, :outlines, [{true, [55]}, {false, [92, 88, 95, 60]}, {false, [70, 40]}, {false, [90, 85, 50]}])
 
     ~H"""
     <div class="blocks-wrapper blocks-loading" data-site={@site} aria-hidden="true">
       <div class="label-wrapper">
-        <label :if={@label?} class="control-label"><span>{gettext("Blocks")}</span></label>
-        <span :if={!@label?} class="sk sk-label" style="width: 44px"></span>
+        <span class="sk sk-label" style="width: 44px"></span>
       </div>
-      <div :if={@outlines != []} class="blocks-content">
+      <div class="blocks-content">
         <div class="sk-blocks">
           <div :for={{heading?, lines} <- @outlines} class="sk-block">
             <div class="sk-block-head"><span class="sk sk-toggle"></span><span class="sk sk-name"></span></div>
@@ -176,13 +157,10 @@ defmodule BrandoAdmin.Components.Form.EntrySkeleton do
     """
   end
 
-  # A heading, then paragraphs of a few lengths
-  defp outline_shapes, do: [{true, [55]}, {false, [92, 88, 95, 60]}, {false, [70, 40]}, {false, [90, 85, 50]}]
-
   attr :label, :string, required: true
 
-  @doc "The toolbar's status while the entry opens, where the save state goes."
-  def load_state(assigns) do
+  # The toolbar's status, where the save state goes
+  defp load_state(assigns) do
     ~H"""
     <span class="form-load-state" role="status">{@label}</span>
     """
@@ -190,15 +168,10 @@ defmodule BrandoAdmin.Components.Form.EntrySkeleton do
 
   attr :label, :string, required: true
 
-  @doc "The 2px line under the toolbar, moving while the entry opens."
-  def progress(assigns) do
+  # The 2px line under the toolbar
+  defp progress(assigns) do
     ~H"""
     <div class="form-load-progress" role="progressbar" aria-label={@label}></div>
     """
-  end
-
-  @doc "The status text while a heavy entry's blocks load."
-  def loading_blocks_label(count) do
-    ngettext("Loading %{count} block", "Loading %{count} blocks", count)
   end
 end

@@ -63,7 +63,6 @@ defmodule BrandoAdmin.Components.Form do
   alias BrandoAdmin.Components.Form.Drafts
   alias BrandoAdmin.Components.Form.EntryHeader
   alias BrandoAdmin.Components.Form.EntryRows
-  alias BrandoAdmin.Components.Form.EntrySkeleton
   alias BrandoAdmin.Components.Form.FieldActions
   alias BrandoAdmin.Components.Form.Fields
   alias BrandoAdmin.Components.Form.Fieldset
@@ -139,9 +138,7 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:initial_update, true)
      |> assign(:creation_token, nil)
      |> assign(:tiptap_epoch, Ecto.UUID.generate())
-     |> assign(:entry_loading?, false)
-     |> assign(:blocks_ready?, true)
-     |> assign(:block_counts, %{})
+     |> assign(:missing?, false)
      |> assign(:all_blocks_received?, false)
      |> assign(:dirty_fields, [])
      |> assign(:rows, %Rows{})
@@ -187,7 +184,6 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:editing_video?, false)
      |> assign(:presences, %{})
      |> assign(:notes_open_count, 0)
-     |> assign(:has_meta?, false)
      |> assign(:status_revisions, :closed)
      |> assign(:processing, false)
      |> assign(:save_redirect_target, :listing)
@@ -1168,19 +1164,6 @@ defmodule BrandoAdmin.Components.Form do
     {:ok, assign(socket, :notes_open_count, count)}
   end
 
-  # A heavy entry loaded with a custom query: its fields went out with the
-  # previous render, so they are on screen while the block tree renders.
-  def update(%{action: :render_blocks}, socket) do
-    {:ok, socket |> assign(:blocks_ready?, true) |> Preview.resume() |> Drafts.joined()}
-  end
-
-  # `run_load/3` on a sandboxed E2E server: the load runs here, in the
-  # LiveView, after the render that went out before it.
-  def update(%{action: :run_load, key: key, load: load}, socket) do
-    {:noreply, socket} = handle_async(key, {:ok, load.()}, socket)
-    {:ok, socket}
-  end
-
   # Translate with AI (`Form.TranslationFill`): a batch of the run is done.
   def update(%{action: :translation_fill_progress, run: run, step: step}, socket),
     do: {:ok, TranslationFill.progress(socket, run, step)}
@@ -1212,8 +1195,7 @@ defmodule BrandoAdmin.Components.Form do
       tries > 100 ->
         {:ok, socket}
 
-      socket.assigns.entry_loading? or not socket.assigns.blocks_ready? or Translation.apply?(socket.assigns) or
-          socket.assigns[:translation] == nil ->
+      socket.assigns.missing? or Translation.apply?(socket.assigns) or socket.assigns[:translation] == nil ->
         send_update_after(__MODULE__, [id: socket.assigns.id, event: "translate_with_ai_on_open", tries: tries + 1], 100)
         {:ok, socket}
 
@@ -1227,17 +1209,9 @@ defmodule BrandoAdmin.Components.Form do
   # joined the edit session by then, with the version their blocks are built
   # on.
   def update(%{action: :apply_translation}, socket) do
-    cond do
-      not Translation.apply?(socket.assigns) ->
-        {:ok, socket}
-
-      not socket.assigns.blocks_ready? or socket.assigns.entry_loading? ->
-        send_update_after(__MODULE__, [id: socket.assigns.id, action: :apply_translation], 100)
-        {:ok, socket}
-
-      true ->
-        {:ok, socket |> Translation.decide(translation_session(socket)) |> load_translation(:opening)}
-    end
+    if Translation.apply?(socket.assigns),
+      do: {:ok, socket |> Translation.decide(translation_session(socket)) |> load_translation(:opening)},
+      else: {:ok, socket}
   end
 
   def update(%{event: "take_along", fields: fields}, %{assigns: %{entry: entry}} = socket) do
@@ -1293,10 +1267,8 @@ defmodule BrandoAdmin.Components.Form do
 
   defp update_entry(socket) do
     cond do
-      # The entry or its blocks are still loading and the parent re-rendered
-      # (presence etc.): the new props are assigned above, and the rest of the
-      # pipeline runs when the load lands.
-      socket.assigns.entry_loading? or not socket.assigns.blocks_ready? ->
+      # There is none: the page is on its way back to the listing.
+      socket.assigns.missing? ->
         {:ok, socket}
 
       socket.assigns.initial_update && socket.assigns.entry_id ->
@@ -1362,19 +1334,12 @@ defmodule BrandoAdmin.Components.Form do
 
   # The tail of the update pipeline — expects :entry to be assigned. Runs
   # for create forms and subsequent parent updates, and when an existing
-  # entry has loaded (`open_entry/1`). A heavy entry runs the first half
-  # before its blocks are loaded and the second once they are.
-  defp finish_form_update(socket) do
-    socket
-    |> finish_form_fields()
-    |> finish_form_blocks()
-  end
-
-  @decorate span("brando.form.finish_fields",
+  # entry has loaded (`open_entry/1`).
+  @decorate span("brando.form.finish_update",
               schema: [:socket, :assigns, :schema],
               entry_id: [:socket, :assigns, :entry_id]
             )
-  defp finish_form_fields(socket) do
+  defp finish_form_update(socket) do
     socket
     |> assign_addon_statuses()
     |> assign_default_params()
@@ -1382,15 +1347,6 @@ defmodule BrandoAdmin.Components.Form do
     |> assign_form()
     |> maybe_assign_uploads()
     |> assign(:initial_update, false)
-  end
-
-  # Everything that reads the entry's blocks.
-  @decorate span("brando.form.finish_blocks",
-              schema: [:socket, :assigns, :schema],
-              entry_id: [:socket, :assigns, :entry_id]
-            )
-  defp finish_form_blocks(socket) do
-    socket
     |> maybe_assign_block_map()
     |> maybe_assign_entry_for_blocks()
     |> Translation.assign_state()
@@ -1572,44 +1528,11 @@ defmodule BrandoAdmin.Components.Form do
     |> TranslationFill.fields_written(written, failed)
   end
 
-  # Opening an existing entry. The entry is read before the form's first
-  # render, so its heading, tabs and fields arrive real rather than as a
-  # skeleton, and LiveView keeps the page the user came from on screen until
-  # then (a listing marks the row they clicked: `openingRow.js`). Its blocks
-  # decide the rest:
-  #
-  #   * at most `@light_block_limit` (every level counted) load and render in
-  #     the same step, so a light entry goes straight to the complete form;
-  #   * more, and the form renders without them: read-only, block outlines
-  #     where they go, "Loading N blocks" in the toolbar. The blocks follow
-  #     (`run_load/3`); Save and recovery copies wait for them.
-  #
-  # A blueprint with its own form query loads in one piece, so a heavy one
-  # shows the full skeleton (`EntrySkeleton.form/1`) until it has.
-  #
-  # The limit, measured from the Pages listing on the flat bench entries
-  # (`e2e/priv/repo/e2e_seeds_large.exs`, with 10, 20 and 30 built the same
-  # way), from the click:
-  #
-  #   blocks                      5     10     20     30     40
-  #   in one step                112    154    221    288    367 ms
-  #     at 4x CPU                390    472    757  1 030  1 338 ms
-  #   fields first: the fields    59     67     69     70     58 ms
-  #     at 4x CPU                211    210    215    208    236 ms
-  #   fields first: the blocks   114    140    178    239    280 ms
-  #     at 4x CPU                415    521    673    828  1 078 ms
-  #
-  # Up to 20 blocks the complete form arrives in about 0.2 s (0.75 s on a
-  # slow machine), and the fields-first frame would be on screen for only
-  # ~0.1 s before it: a flash of outlines rather than a step. Past that the
-  # wait on the listing grows by ~30 ms a block (4x CPU) while showing the
-  # fields first stays at ~0.2 s, and gets to the whole form sooner.
-  @light_block_limit 20
-
-  # Events that wait for a heavy entry's blocks (`handle_event/3`)
-  @wait_for_blocks ~w(save save_form
-                      open_live_preview open_live_preview_standalone select_preview_target
-                      share_link store_revision review_entry)
+  # Opening an existing entry. It is read before the form's first render, and
+  # LiveView keeps the page the user came from on screen until then (a listing
+  # marks the row they clicked: `openingRow.js`). So the entry arrives complete,
+  # whatever its length: its fields, and its first blocks. The others follow a
+  # few at a time (`BlockField`, "Drawn in turn").
 
   # Events a tab that edits no more still takes (`handle_event/3`)
   @read_only_events ~w(blur noop draft_capture recover_form unstored select_tab open_live_preview open_live_preview_standalone
@@ -1619,79 +1542,16 @@ defmodule BrandoAdmin.Components.Form do
   @doc "What the page asks when an editor leaves it with typing that isn't stored."
   def leave_message, do: gettext("Your latest edits have not reached recovery storage. Leave this editor anyway?")
 
-  @doc "The most blocks an entry opens with in one step, see `open_entry/1`."
-  def light_block_limit, do: @light_block_limit
-
   @decorate span("brando.form.open_entry",
               schema: [:socket, :assigns, :schema],
               entry_id: [:socket, :assigns, :entry_id]
             )
   defp open_entry(socket) do
-    %{schema: schema, form_blueprint: form_blueprint} = socket.assigns
     socket = EntryRows.read_at(socket)
 
-    cond do
-      not schema.has_trait(Brando.Trait.Blocks) -> open_in_one_step(socket)
-      is_nil(form_blueprint.query) -> open_fields_first(socket)
-      true -> open_with_custom_query(socket)
-    end
-  end
-
-  defp open_in_one_step(socket) do
     case fetch_entry(entry_source(socket), []) do
       {:ok, entry} -> entry_opened(socket, entry)
       :not_found -> not_found_on_open(socket)
-    end
-  end
-
-  defp open_fields_first(socket) do
-    case fetch_entry(entry_source(socket), skip_blocks: true) do
-      {:ok, entry} -> open_with_blocks_counted(socket, entry)
-      :not_found -> not_found_on_open(socket)
-    end
-  end
-
-  defp open_with_blocks_counted(%{assigns: %{schema: schema}} = socket, entry) do
-    counts = Blocks.count_entry_blocks_by_field(schema, entry.id)
-    attributes = %{"brando.schema": schema, "brando.entry_id": entry.id, "brando.block_count": block_total(counts)}
-
-    load_blocks = fn ->
-      Tracing.span("brando.form.load_blocks", attributes, fn ->
-        Brando.Repo.preload(entry, Blocks.preloads_for(schema))
-      end)
-    end
-
-    Tracing.set_attributes(%{"brando.block_count": block_total(counts), "brando.form.light": light_entry?(counts)})
-
-    if light_entry?(counts) do
-      entry_opened(socket, load_blocks.())
-    else
-      socket
-      |> assign(:entry, entry)
-      |> assign(:blocks_ready?, false)
-      |> assign(:block_counts, counts)
-      |> find_copy()
-      |> finish_form_fields()
-      # A copy's fields go out before its blocks are read
-      |> then(&if(&1.assigns.seed, do: join_text(&1), else: &1))
-      |> run_load(:blocks_load, load_blocks)
-    end
-  end
-
-  defp open_with_custom_query(socket) do
-    %{schema: schema, entry_id: entry_id} = socket.assigns
-    counts = Blocks.count_entry_blocks_by_field(schema, entry_id)
-
-    if light_entry?(counts) do
-      open_in_one_step(socket)
-    else
-      source = entry_source(socket)
-
-      socket
-      |> assign(:entry_loading?, true)
-      |> assign(:blocks_ready?, false)
-      |> assign(:block_counts, counts)
-      |> run_load(:entry_load, fn -> fetch_entry(source, []) end)
     end
   end
 
@@ -1699,13 +1559,9 @@ defmodule BrandoAdmin.Components.Form do
   # `handle_async/3`, which can (`entry_not_found/1`).
   defp not_found_on_open(socket) do
     socket
-    |> assign(:entry_loading?, true)
-    |> start_async(:entry_load, fn -> :not_found end)
+    |> assign(:missing?, true)
+    |> start_async(:entry_missing, fn -> :ok end)
   end
-
-  defp light_entry?(counts), do: block_total(counts) <= @light_block_limit
-
-  defp block_total(counts), do: counts |> Map.values() |> Enum.sum()
 
   defp entry_opened(socket, entry) do
     socket
@@ -1893,71 +1749,9 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  # Runs a slow load off the LiveView, whose result arrives in
-  # `handle_async/3` after the render that went out before it. A sandboxed
-  # E2E server runs it in-process instead, in the next update cycle: there
-  # an async task's fresh connection escapes the per-test sandbox
-  # transaction and cannot see test-created entries (the same problem as
-  # `:sql_sandbox_serial_preloads`).
-  defp run_load(socket, key, load) do
-    if Application.get_env(Brando.config(:otp_app), :sql_sandbox) do
-      send_update(__MODULE__, id: socket.assigns.id, action: :run_load, key: key, load: load)
-      socket
-    else
-      # The tenant prefix lives in the process dictionary, which a fresh
-      # async task does not inherit; without it the query runs on `public`.
-      start_async(socket, key, Brando.Tenant.capture_context(gated(key, load)))
-    end
-  end
-
-  # Brando's own tests hold a load back (`:form_load_gate`) to act on the
-  # form while it waits, which a real load is too quick for. Compiled in only
-  # where `config :brando, :form_load_gate?, true` (config/test.exs).
-  if Application.compile_env(:brando, :form_load_gate?, false) do
-    defp gated(key, load) do
-      case Brando.config(:form_load_gate) do
-        nil ->
-          load
-
-        gate ->
-          fn ->
-            gate.(key)
-            load.()
-          end
-      end
-    end
-  else
-    defp gated(_key, load), do: load
-  end
-
   def handle_async(:open_copy, {:ok, path}, socket), do: {:noreply, push_navigate(socket, to: path)}
 
-  def handle_async(:entry_load, {:ok, :not_found}, socket) do
-    {:noreply, entry_not_found(socket)}
-  end
-
-  # A heavy entry with a custom query: its fields render now, read-only
-  # beside the block outlines, and the block tree in the next cycle.
-  def handle_async(:entry_load, {:ok, {:ok, entry}}, socket) do
-    send_update(__MODULE__, id: socket.assigns.id, action: :render_blocks)
-
-    {:noreply,
-     socket
-     |> assign(:entry_loading?, false)
-     |> entry_opened(entry)}
-  end
-
-  # A heavy entry's blocks, for the fields already on screen. The form joins
-  # the other editors now, as a light entry does once it has everything.
-  def handle_async(:blocks_load, {:ok, loaded}, socket) do
-    {:noreply,
-     socket
-     |> put_loaded_blocks(loaded)
-     |> finish_form_blocks()
-     |> assign(:blocks_ready?, true)
-     |> Preview.resume()
-     |> announce_join()}
-  end
+  def handle_async(:entry_missing, _result, socket), do: {:noreply, entry_not_found(socket)}
 
   # Translate with AI's reply: field texts are written here, through the
   # local-change path, as typed text is; block texts by their BlockFields.
@@ -2031,14 +1825,6 @@ defmodule BrandoAdmin.Components.Form do
       _ ->
         send(self(), {:toast, gettext("The alt text could not be suggested. Try again, or write it yourself.")})
         {:noreply, socket}
-    end
-  end
-
-  def handle_async(key, {:exit, reason}, _socket) when key in [:entry_load, :blocks_load] do
-    # surface load failures exactly like a synchronous load does
-    case reason do
-      {exception, stacktrace} when is_exception(exception) -> reraise(exception, stacktrace)
-      other -> exit(other)
     end
   end
 
@@ -2709,24 +2495,6 @@ defmodule BrandoAdmin.Components.Form do
   # loads the entry itself (`open_entry/1`) before the pipeline runs, so only
   # the skip- and create-clauses above remain.
 
-  # The fields went out before the blocks were loaded. The entry and the form
-  # keep what they hold (an asset delivered meanwhile, values other editors
-  # sent, a recovered form) and take only the loaded block associations: the
-  # form into its data, where saving puts the block changesets.
-  defp put_loaded_blocks(%{assigns: %{entry: entry, form: %{source: changeset} = form, schema: schema}} = socket, loaded) do
-    take_blocks = fn into ->
-      Enum.reduce(schema.__blocks_fields__(), into, fn %{name: name}, acc ->
-        Map.put(acc, :"entry_#{name}", Map.fetch!(loaded, :"entry_#{name}"))
-      end)
-    end
-
-    data = take_blocks.(changeset.data)
-
-    socket
-    |> assign(:entry, take_blocks.(entry))
-    |> put_form(%{form | source: %{changeset | data: data}, data: data})
-  end
-
   # The entry is there: it was saved, or shown, just now
   defp assign_refreshed_entry(socket) do
     socket = EntryRows.read_at(socket)
@@ -3177,16 +2945,12 @@ defmodule BrandoAdmin.Components.Form do
   # Recomputing it meant five `has_trait` lookups and a `Code.ensure_compiled!`
   # per diff.
   #
-  # Two stay plain assigns, both deliberately:
-  #   * `has_alternates?` reads `entry.id`, which is nil until a create form saves;
-  #   * `has_meta?` is pre-assigned `false` by `mount/1` so the loading render has
-  #     it (the async-load branch returns before this pipeline ever runs), and
-  #     `assign_new` would therefore pin it to `false` forever.
-  # Both are a single generated `has_trait/1` call, so neither is what this costs.
+  # `has_alternates?` stays a plain assign: it reads `entry.id`, which is nil until
+  # a create form saves.
   defp assign_addon_statuses(%{assigns: %{schema: schema, entry: entry}} = socket) do
     socket
     |> assign_new(:has_blocks?, fn -> schema.has_trait(Brando.Trait.Blocks) end)
-    |> assign(:has_meta?, schema.has_trait(Brando.Trait.Meta))
+    |> assign_new(:has_meta?, fn -> schema.has_trait(Brando.Trait.Meta) end)
     |> assign_new(:has_revisioning?, fn -> schema.has_trait(Brando.Trait.Revisioned) end)
     |> assign_new(:has_scheduled_publishing?, fn ->
       schema.has_trait(Brando.Trait.ScheduledPublishing)
@@ -3373,7 +3137,6 @@ defmodule BrandoAdmin.Components.Form do
     |> Drafts.joined()
     |> assign(:draft_token, Drafts.token(socket))
     |> assign(:holds_typing?, socket.assigns[:holds_typing?] || SharedText.joined?(socket))
-    |> take_waiting()
   end
 
   @doc """
@@ -4191,7 +3954,7 @@ defmodule BrandoAdmin.Components.Form do
     assign(socket, :take_after_save?, true)
   end
 
-  defp take_saved_entry(%{assigns: %{entry_loading?: true}} = socket, _notice), do: socket
+  defp take_saved_entry(%{assigns: %{missing?: true}} = socket, _notice), do: socket
 
   defp take_saved_entry(%{assigns: %{entry: %{id: id}}} = socket, notice) when not is_nil(id) do
     socket = EntryRows.read_at(socket)
@@ -4303,8 +4066,7 @@ defmodule BrandoAdmin.Components.Form do
 
   defp take_after_save(socket), do: socket
 
-  # The block associations the form holds, as `put_loaded_blocks/2` puts
-  # them: not loaded yet while a heavy entry's blocks load.
+  # The block associations the form holds
   defp with_form_blocks(%schema{} = entry, held) do
     if function_exported?(schema, :__blocks_fields__, 0) do
       Enum.reduce(schema.__blocks_fields__(), entry, fn %{name: name}, entry ->
@@ -4647,32 +4409,7 @@ defmodule BrandoAdmin.Components.Form do
     assign(socket, :fields_demanding_live_preview_reassign, lp_opts.reassign_on_change)
   end
 
-  # The whole form as a skeleton while a heavy entry with a custom form query
-  # loads in one piece (`open_with_custom_query/1`). Deliberately a separate
-  # DOM id without the Brando.Form hook — the hook's mounted() expects the
-  # real form markup, and hooks only mount when their element enters the DOM,
-  # so the real form must arrive as a fresh element.
-  def render(%{entry_loading?: true, frontend_edit: %{}} = assigns) do
-    ~H"""
-    <div class="frontend-edit-form-wrapper">
-      <div id={"#{@id}-loading"} class="frontend-edit-loading">
-        <EntrySkeleton.load_state label={gettext("Opening")} />
-        <EntrySkeleton.blocks count={2} label?={false} site={@site_key} />
-      </div>
-    </div>
-    """
-  end
-
-  def render(%{entry_loading?: true} = assigns) do
-    assigns = assign(assigns, :skeleton, EntrySkeleton.describe(assigns.schema, assigns[:name] || :default))
-
-    ~H"""
-    <div>
-      <EntrySkeleton.form id={"#{@id}-loading"} skeleton={@skeleton} header?={@layout == :entry} site={@site_key} />
-    </div>
-    """
-  end
-
+  def render(%{missing?: true} = assigns), do: ~H"<div></div>"
   def render(%{frontend_edit: %{}} = assigns), do: FrontendEditor.render(assigns)
 
   def render(assigns) do
@@ -4727,12 +4464,7 @@ defmodule BrandoAdmin.Components.Form do
       </Content.modal>
       <div
         id={"#{@id}-el"}
-        class={[
-          "brando-form",
-          assigns[:alt_text_suggesting] && "is-suggesting-alt",
-          !@blocks_ready? && "is-loading-blocks"
-        ]}
-        aria-busy={!@blocks_ready? && "true"}
+        class={["brando-form", assigns[:alt_text_suggesting] && "is-suggesting-alt"]}
         phx-hook="Brando.Form"
         data-text-session={@text_session || nil}
         data-text-unavailable={@text_session && refused_save_text(:text_unavailable)}
@@ -4769,7 +4501,7 @@ defmodule BrandoAdmin.Components.Form do
               options={@status_options}
               errors={@status_errors}
               error_id={@status_error_id}
-              disabled={!@blocks_ready? or !@tab_editing?}
+              disabled={!@tab_editing?}
             />
           </EntryHeader.header>
 
@@ -4791,7 +4523,6 @@ defmodule BrandoAdmin.Components.Form do
           <TabNotice.render
             id={"#{@id}-tab-notice"}
             access={@tab_access}
-            ready?={@blocks_ready?}
             close_to={tab_close_path(@schema)}
           />
 
@@ -4822,7 +4553,6 @@ defmodule BrandoAdmin.Components.Form do
             <nav
               class={["form-tab-customs pill-tabs", @layout == :entry && "pill-tabs--small"]}
               aria-label={gettext("Sections")}
-              inert={!@blocks_ready?}
             >
               <button
                 :for={tab <- @tabs}
@@ -4890,15 +4620,7 @@ defmodule BrandoAdmin.Components.Form do
                 entry_id={@entry_id && @entry.id}
                 read_generation={@read_generation}
               />
-              <%!-- Where the save state goes, while a heavy entry's blocks
-                    load. The status mounts once they have, with the
-                    recovery state they come with. --%>
-              <EntrySkeleton.load_state
-                :if={!@blocks_ready?}
-                label={EntrySkeleton.loading_blocks_label(@block_counts |> Map.values() |> Enum.sum())}
-              />
               <.live_component
-                :if={@blocks_ready?}
                 module={DraftRecoveryComponent}
                 id={DraftRecoveryComponent.status_id(@id)}
                 dom_id={"#{@id}-save-state"}
@@ -4912,7 +4634,6 @@ defmodule BrandoAdmin.Components.Form do
                 :if={notes?(@layout, @entry_id)}
                 id={"#{@id}-notes-toggle"}
                 class="form-tool-notes form-tool-icon"
-                disabled={!@blocks_ready?}
                 phx-click={JS.dispatch("brando:notes:toggle")}
                 type="button"
                 aria-controls={"#{@id}-notes"}
@@ -4931,7 +4652,6 @@ defmodule BrandoAdmin.Components.Form do
                 data-toggle-preview={JS.push("open_live_preview", target: @myself)}
                 class={["live-preview-toggle form-tool-preview form-tool-icon", @live_preview_active? && "active"]}
                 type="button"
-                disabled={!@blocks_ready? && !@live_preview_active?}
                 aria-label={gettext("Live preview")}
                 data-tooltip={gettext("Live preview")}
                 aria-pressed={to_string(@live_preview_active?)}
@@ -4946,7 +4666,6 @@ defmodule BrandoAdmin.Components.Form do
                 targets={@live_preview_targets}
                 selected={@live_preview_schema_target || @live_preview_default_target}
                 active?={@live_preview_active?}
-                blocks_ready?={@blocks_ready?}
               />
               <.toolbar_more
                 id={@id}
@@ -4958,7 +4677,7 @@ defmodule BrandoAdmin.Components.Form do
                 }
                 share?={@has_live_preview? && BrandoAdmin.Authorization.allowed?(:export, @schema)}
                 sharing?={@sharing_preview?}
-                disabled={!@blocks_ready? or !@tab_editing?}
+                disabled={!@tab_editing?}
               />
               <div class="split-dropdown form-tool-save">
                 <%!-- Saves and closes, like the bottom button and ⇧⌘S; the menu
@@ -4968,7 +4687,7 @@ defmodule BrandoAdmin.Components.Form do
                   type="button"
                   class="form-tool-save-button"
                   title={gettext("Save and close")}
-                  disabled={!@blocks_ready? or !@tab_editing?}
+                  disabled={!@tab_editing?}
                 >
                   <.icon name="check" class="s" />
                   <span>{gettext("Save and close")}</span>
@@ -4976,7 +4695,7 @@ defmodule BrandoAdmin.Components.Form do
                 <SplitDropdown.render
                   id="save-dropdown"
                   label={gettext("Save options")}
-                  disabled={!@blocks_ready? or !@tab_editing?}
+                  disabled={!@tab_editing?}
                 >
                   <Button.dropdown
                     value="close"
@@ -5004,11 +4723,10 @@ defmodule BrandoAdmin.Components.Form do
                 </SplitDropdown.render>
               </div>
             </div>
-            <EntrySkeleton.progress :if={!@blocks_ready?} label={gettext("Loading blocks")} />
           </div>
 
           <.live_component
-            :if={@layout == :entry && @blocks_ready?}
+            :if={@layout == :entry}
             module={DraftRecoveryComponent}
             id={DraftRecoveryComponent.details_id(@id)}
             dom_id={"#{@id}-save-details"}
@@ -5061,7 +4779,7 @@ defmodule BrandoAdmin.Components.Form do
             data-entry={@fields_seed.form.name}
             phx-change="validate"
             phx-auto-recover="recover_form"
-            inert={!@blocks_ready? or !@tab_editing?}
+            inert={!@tab_editing?}
           >
             <input type="hidden" name={"#{@fields_seed.form.name}[#{:__force_change}]"} phx-debounce="0" />
             <input :if={@creation_token} type="hidden" name="__entry_creation" value={@creation_token} />
@@ -5138,19 +4856,8 @@ defmodule BrandoAdmin.Components.Form do
             changes={@editing_drawer_changes}
           />
 
-          <%!-- A heavy entry's block fields as outlines until its blocks
-                have loaded; `@block_map` is built from them. --%>
-          <EntrySkeleton.blocks
-            :for={%{name: block_field, opts: field_opts} <- @form_blueprint.blocks}
-            :if={
-              @has_blocks? && !@blocks_ready? && !field_opts[:footnote_fields] &&
-                block_field not in @hidden_block_fields
-            }
-            count={Map.get(@block_counts, block_field, 0)}
-            site={@site_key}
-          />
           <.live_component
-            :for={{block_field, block_module, entry_blocks, field_opts} <- (@blocks_ready? && @block_map) || []}
+            :for={{block_field, block_module, entry_blocks, field_opts} <- @block_map || []}
             :if={@has_blocks?}
             :key={block_field}
             module={BlockField}
@@ -5175,7 +4882,7 @@ defmodule BrandoAdmin.Components.Form do
           />
 
           <Primitives.submit_button
-            :if={@layout == :entry && @blocks_ready?}
+            :if={@layout == :entry}
             disabled={!@tab_editing?}
             processing={@processing}
             form_id={@id}
@@ -5199,7 +4906,7 @@ defmodule BrandoAdmin.Components.Form do
             />
             <Primitives.submit_button
               processing={@processing}
-              disabled={!@blocks_ready? or !@tab_editing?}
+              disabled={!@tab_editing?}
               form_id={@id}
               label={gettext("Save")}
               shortcut={%{key: "S"}}
@@ -5677,15 +5384,6 @@ defmodule BrandoAdmin.Components.Form do
   # token the form no longer holds is a save that already wrote (two quick
   # saves, a button press and ⌘S), and is ignored.
   # ⌘S says to stay with the save, rather than in a push of its own.
-  # A heavy entry's blocks are still loading: its tools are disabled, and a
-  # shortcut or a click that gets through anyway does nothing. A save would
-  # write without the blocks; the rest read the block fields.
-  # Closing a preview (recovered after a reconnect) needs no blocks.
-  def handle_event(event, _params, %{assigns: %{blocks_ready?: false}} = socket)
-      when event in @wait_for_blocks and
-             not (event == "open_live_preview" and socket.assigns.live_preview_active?),
-      do: {:noreply, socket}
-
   def handle_event("save_form", %{"form" => form, "token" => token} = request, socket) when is_binary(form) do
     cond do
       not is_integer(token) or token != socket.assigns[:save_token] ->
@@ -8236,8 +7934,7 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   # A page that is back names its draft in the recovered form, and sends its
-  # typing after it. Both wait for a heavy entry's blocks.
-  defp take_waiting(%{assigns: %{blocks_ready?: false}} = socket), do: socket
+  # typing after it.
   defp take_waiting(%{assigns: %{leads_to: %{}, typed_waiting: nil}} = socket), do: socket
 
   defp take_waiting(%{assigns: %{leads_to: %{copy: _path}, typed_waiting: typed}} = socket) do
@@ -9686,8 +9383,7 @@ defmodule BrandoAdmin.Components.Form do
     assign(socket, :entry_for_blocks, entry_for_blocks)
   end
 
-  # A schema without blocks has no block fields to give it to, and those of a long
-  # entry come after its fields (`finish_form_blocks/1`)
+  # A schema without blocks has no block fields to give it to
   def assign_entry_for_blocks(socket), do: socket
 
   @doc """
@@ -9999,7 +9695,7 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  defp ai_block_fields(%{assigns: %{has_blocks?: true, blocks_ready?: true, block_map: block_map}}, context_fields) do
+  defp ai_block_fields(%{assigns: %{has_blocks?: true, block_map: block_map}}, context_fields) do
     fields = Brando.AI.Context.normalize_fields(context_fields)
     names = Enum.map(block_map, &elem(&1, 0))
     if :blocks in fields, do: names, else: Enum.filter(names, &(&1 in fields))

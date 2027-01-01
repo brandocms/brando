@@ -79,6 +79,39 @@ defmodule Brando.Test.Forms do
   end
 
   @doc """
+  Draw the blocks of a long entry that are not on the page yet, and return the
+  rendered HTML.
+
+  An entry opens with its first blocks, and the browser then asks for the others a
+  few at a time. A test has no browser: one that reads or fills in a later block
+  asks for them itself.
+
+      {:ok, view, _html} = live(conn, "/admin/projects/update/\#{project.id}")
+      draw_blocks(view)
+  """
+  @spec draw_blocks(struct()) :: String.t()
+  def draw_blocks(view) do
+    html = LiveViewTest.render(view)
+    fields = html |> LazyHTML.from_document() |> LazyHTML.query(~s([phx-hook="Brando.BlockField"]))
+
+    drawn =
+      for field <- fields, last = last_waiting(field) do
+        [id] = LazyHTML.attribute(field, "id")
+        view |> LiveViewTest.with_target("##{id}") |> LiveViewTest.render_hook("more_blocks", %{"to" => last})
+      end
+
+    if drawn == [], do: html, else: LiveViewTest.render(view)
+  end
+
+  defp last_waiting(field) do
+    for root <- LazyHTML.query(field, ".entry-block"),
+        root |> LazyHTML.query("[data-block-waits]") |> Enum.any?(),
+        reduce: nil do
+      _before -> root |> LazyHTML.attribute("data-uid") |> hd()
+    end
+  end
+
+  @doc """
   Fill fields of `schema`'s form, as typing would (a `phx-change`), and return
   the rendered HTML. `attrs` are named as in the blueprint: attributes, assets
   and relations, where a `belongs_to` relation takes the related id.
@@ -154,7 +187,7 @@ defmodule Brando.Test.Forms do
     Phoenix.LiveView.send_update(view.pid, BrandoAdmin.Components.Form.BlockField,
       id: field_id,
       event: "insert_block",
-      sequence: Keyword.get(opts, :sequence, length(known)),
+      sequence: Keyword.get(opts, :sequence, :end),
       module_id: module_id(module)
     )
 

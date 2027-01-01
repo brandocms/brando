@@ -46,7 +46,7 @@ defmodule Brando.Test.ScopedEnv do
           [:"Elixir.Brando.Webhooks", :"Elixir.Brando.ContentEvents", :"Elixir.Brando.Notifications"] ++
           [:"Elixir.Brando.IndexNow", :"Elixir.Brando.Search"] ++
           [:"Elixir.Brando.MCP", :"Elixir.Brando.Figma", :"Elixir.Brando.Crypto", :"Elixir.Brando.EditSession"] ++
-          [:collaborative_text, :form_load_gate, :translation_apply_gate, :ai_blocks_collect_ms] ++
+          [:collaborative_text, :translation_apply_gate, :ai_blocks_collect_ms, :blocks_in_turn] ++
           [:site_frontends, :default_site_frontend, :page_html_module, :media_url, :villain_query_cache] ++
           [:mailer, :"Elixir.Brando.Mailer", :"Elixir.Brando.Forms", :"Elixir.Brando.FrontendEdit"] ++
           [:store_entry_documents, :form_page_alone]

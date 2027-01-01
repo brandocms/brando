@@ -54,8 +54,7 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
     describe "after a #{back}" do
       @describetag back: back
 
-      # 21 are the fewest an entry loads after its fields (`Form.light_block_limit/0`).
-      # Nothing is counted beyond that: 115 come back the same way.
+      # More than an entry opens with (`BlockField`, "Drawn in turn")
       test "a block added after 21 others is there once, last, with its text", c do
         page = page_of(c.current_user, c.body, 21)
         saved = uids(view = open(c.conn, page))
@@ -269,32 +268,22 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
     assert length(block.refs) == 1
   end
 
-  test "typing that is back before a long entry's blocks have loaded waits for them", c do
+  test "typing that is back is in blocks that are not drawn yet", c do
     page = page_of(c.current_user, c.body, 21)
     view = open(c.conn, page)
     html = leave(view, page, :restart)
-    typed = html |> uids_in() |> Map.new(&{&1, "<p>Offline #{&1}</p>"}) |> Map.take(uids_in(html) |> Enum.take(3))
-    test = self()
-
-    put_test_env(:form_load_gate, fn _key ->
-      send(test, {:loading, self()})
-      receive do: (:load -> :ok), after: (5_000 -> :ok)
-    end)
+    uids = [first | rest] = uids_in(html)
+    typed = Map.new([first | Enum.take(rest, -3)], &{&1, "<p>Offline #{&1}</p>"})
 
     {:ok, view, _html} = live(c.conn, "/admin/pages/update/#{page.id}")
-    assert_receive {:loading, load}
-
-    page_returns(
-      view,
-      html,
-      "page_form",
-      for({uid, text} <- typed, do: typed_in_block(html, uid, "blocks", text_path(), text))
-    )
-
-    send(load, :load)
-    render_async(view, 5_000)
     await_selector(view, "[data-block-uid]")
+    assert length(uids(view)) == 12
+    inputs = for {uid, text} <- typed, do: typed_in_block(html, uid, "blocks", text_path(), text)
+    page_returns(view, html, "page_form", inputs)
+
+    Brando.Test.draw_blocks(view)
     settle(view)
+    assert uids(view) == uids
     for {uid, text} <- typed, do: assert(shown_text(view, uid) == text)
 
     save(view)

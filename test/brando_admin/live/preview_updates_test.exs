@@ -239,8 +239,6 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
 
     test "a restored recovery copy brings its own image", c do
       {view, html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
-      # A capture before the blocks have loaded is skipped
-      await(fn -> form_assigns(view).blocks_ready? end)
       main = html |> form_params("#page_form_form") |> put_in(["page", "title"], "Example Hotel draft")
       view |> element("#page_form_form") |> render_change(Map.put(main, "_target", ["page", "title"]))
 
@@ -271,7 +269,6 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
     # each edit onto the saved entry: the preview keeps the copy's image.
     test "a restored recovery copy's image stays in the preview after typing", c do
       {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
-      await(fn -> form_assigns(view).blocks_ready? end)
       upload(view, c.second)
 
       view
@@ -290,7 +287,6 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
       kill_live(view)
 
       {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
-      await(fn -> form_assigns(view).blocks_ready? end)
       view |> with_target(cid_of(view, "#page_form-el")) |> render_click("draft_restore", %{"id" => copy.id})
       assert preview_image_id(view) == c.second.id
 
