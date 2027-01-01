@@ -46,7 +46,14 @@ for (const action of ['insert', 'add']) test(`nested ${action} does not change t
 
 test('every row in a batch addition reveals instead of leaving', () => {
   const rows = [{ revealed: 0 }, { revealed: 0 }, { revealed: 0 }]
-  const hook = { ...tableRows(), count: 0, rows: () => rows }
+  const hook = { ...tableRows(), count: 0, drawn: new Set(), rows: () => rows }
   hook.reveal()
   assert.ok(rows.every(row => row.revealed === 1 && row.removing === false))
+})
+
+test('a row a colleague puts in above is the one that reveals', () => {
+  const [mine, theirs] = [{ revealed: 0 }, { revealed: 0 }]
+  const hook = { ...tableRows(), count: 1, drawn: new Set([mine]), rows: () => [theirs, mine] }
+  hook.reveal()
+  assert.deepEqual([theirs.revealed, mine.revealed], [1, 0])
 })

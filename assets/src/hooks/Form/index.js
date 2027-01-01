@@ -11,6 +11,7 @@ import visitBlock, { expectVisit, visitField } from './visitBlock'
 import dirtyFields from '../../Presence/dirtyFields'
 import pending from '../../Presence/pending'
 import follow from '../../Presence/follow'
+import { holdPlace } from '../../keepPlaces'
 import notes from '../../Notes'
 import trackColleagues, { entryLabel, getPresenceColor } from '../../Presence/fieldPresence'
 
@@ -387,6 +388,8 @@ export default (app) => ({
   },
 
   disconnected() {
+    // The form says so at its top, and no more once it is back
+    holdPlace()
     // No word comes of who leaves a field while the connection is lost. Its lock
     // stays until this form is back: whoever is still in it says so again then,
     // before or after `reconnected()`, and the others are gone.

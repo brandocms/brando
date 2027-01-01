@@ -348,7 +348,8 @@ test('what is typed on a slow connection in a block that a colleague has deleted
   await typedIn.focus()
   await syncLV(page)
   server.hold()
-  const deleted = server.received(message => message.includes('data-root-order'))
+  // LiveView's word for a list with two left, in other places
+  const deleted = server.received(message => message.includes('"km":true,"kc":2'))
   const actions = peer.locator('.entry-block').first().locator('.block-action-dropdown').first()
   await actions.getByRole('button', { name: 'More actions', exact: true }).click()
   await actions.locator('.block-action-dropdown-content').getByRole('button', { name: 'Delete', exact: true }).click()
