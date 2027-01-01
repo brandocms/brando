@@ -169,7 +169,8 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
           held = fields(schema, form, false),
           %{name: name} <- inputs(form),
           name not in held,
-          do: name
+          offered <- names(schema, name),
+          do: offered
 
     params_for(schema, locked |> Enum.uniq() |> Enum.reject(&(&1 in offered)))
   end
@@ -270,7 +271,7 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
       for form <- forms(schema),
           %{name: ^name, sub_fields: inputs} <- inputs(form),
           %{name: input} <- inputs,
-          do: [input, row_key(related, input) || input]
+          do: names(related, input)
 
     records =
       for name <- related.__schema__(:associations), assoc = related.__schema__(:association, name) do
@@ -429,12 +430,13 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   @spec held_relations(module()) :: [String.t()]
   def held_relations(schema), do: for(%{subform: %{name: name}} <- held_subforms(schema, nil), do: to_string(name))
 
-  @doc "The inputs that `hold_rows/5` holds without a form, each with its relation."
+  @doc "What the params of the inputs that `hold_rows/5` holds without a form go by, each with its relation."
   @spec held_in_rows(module()) :: [{String.t(), String.t()}]
   def held_in_rows(schema) do
-    for %{subform: %{name: name}, locked: inputs} <- held_subforms(schema, nil),
+    for %{subform: %{name: name}, locked: inputs, related: related} <- held_subforms(schema, nil),
         input <- inputs,
-        do: {to_string(name), to_string(input.name)}
+        name_of <- names(related, input.name),
+        do: {to_string(name), to_string(name_of)}
   end
 
   @doc """
@@ -512,9 +514,11 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
     offered =
       for form <- forms,
           %{name: name, sub_fields: inputs, superuser_fieldset: false} <- inputs(form),
+          {_kind, related} <- [row_relation(schema, name)],
           input <- inputs,
           not locked_input?(input, false),
-          do: {name, input.name}
+          offered <- names(related, input.name),
+          do: {name, offered}
 
     own = if form, do: locked_subforms(schema, form, false), else: []
 
@@ -692,7 +696,7 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
     inputs
     |> Enum.reduce(row, fn input, row ->
       key = row_key(related, input.name)
-      row = Map.drop(row, Enum.reject([to_string(input.name), key && to_string(key)], &is_nil/1))
+      row = Map.drop(row, Enum.map(names(related, input.name), &to_string/1))
 
       case key && param_value(input, key, stored, server_row, related) do
         nil -> row
@@ -999,13 +1003,19 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
     end
   end
 
-  # A media input (`input :cover, :image`) sends its foreign key, `cover_id`
-  defp params_for(schema, fields) do
-    Enum.flat_map(fields, fn field ->
-      case schema.__schema__(:association, field) do
-        %Ecto.Association.BelongsTo{owner_key: key} -> [field, key]
-        _ -> [field]
-      end
-    end)
+  # The params of inputs for `fields`. A media input (`input :cover, :image`) sends its
+  # foreign key, `cover_id`.
+  defp params_for(schema, fields), do: Enum.flat_map(fields, &names(schema, &1))
+
+  # What the params of an input can go by: a relation and its key are one
+  defp names(schema, input) do
+    relations =
+      for name <- schema.__schema__(:associations),
+          %Ecto.Association.BelongsTo{owner_key: key} <- [schema.__schema__(:association, name)],
+          input in [name, key],
+          relation <- [name, key],
+          do: relation
+
+    Enum.uniq([input | relations])
   end
 end
