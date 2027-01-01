@@ -1,7 +1,7 @@
 defmodule Brando.Notifications do
   @moduledoc """
   Tells the other editors of a change: a toast in the admin, in the words and the language
-  of the one who reads it (`BrandoAdmin.Toast.words/1`).
+  of the one who reads it.
   """
   alias BrandoAdmin.Toast
 
