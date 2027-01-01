@@ -638,7 +638,7 @@ function rowsOf(owner, name, selector, order = {}) {
     const el = input(owner, ...args)
     drawn[index].inputs.add(el)
     const { closest } = el
-    el.closest = asked => (asked === selector ? drawn[index] : asked === '[data-row-key]' ? null : closest(asked))
+    el.closest = asked => (asked.split(', ').includes(selector) ? drawn[index] : asked === '[data-row-key]' ? null : closest(asked))
     return el
   }
 }
@@ -766,12 +766,28 @@ test("the rows of a block's table are moved and taken out the same way", () => {
   assert.deepEqual(sent, [{ ...rows, value: ['1', '0', '2'] }, { ...rows, value: ['2'] }])
 })
 
-test("a drag in a block's gallery is not held as something that was typed", () => {
+test("the pictures of a block's gallery are moved and taken out the same way, in the ref they are in", () => {
   const block = form({ block: 'b1' })
   const buffer = unstored(() => form())
-  const gallery = 'entry_block[block][refs][0][gallery]'
+  const of = rowsOf(block, 'listRowKey', '[data-list-row-key]')
+  const ref = 'entry_block[block][refs][1]'
+  input(block, `${ref}[uid]`, 'r1', { type: 'hidden' })
+  const [sort] = [1, 0, 2].map(index => {
+    of(index, `${ref}[gallery][gallery_objects][${index}][uid]`, 'x', { type: 'hidden' })
+    return of(index, `${ref}[gallery][sort_gallery_object_ids][]`, String(index), { type: 'hidden' })
+  })
+  buffer.typed(sort, 's:1')
+  buffer.typed(of(2, `${ref}[gallery][drop_gallery_object_ids][]`, '2', { type: 'button' }), 's:2')
+  const sent = buffer.again().inputs.map(({ form, list, drawn, value, rows }) => ({ form, list, drawn, value, rows }))
+  const of1 = { form: 'b1', list: 'gallery_objects', drawn: ['id-1', 'id-2', 'new-3'], rows: [{ uid: 'r1' }] }
+  assert.deepEqual(sent, [{ ...of1, value: ['1', '0', '2'] }, { ...of1, value: ['2'] }])
+})
+
+test("a drag in a list of a block whose rows have no names is not held as something that was typed", () => {
+  const block = form({ block: 'b1' })
+  const buffer = unstored(() => form())
   for (const change of ['sort', 'drop']) {
-    const row = input(block, `${gallery}[${change}_gallery_object_ids][]`, '1', { type: 'hidden' })
+    const row = input(block, `entry_block[block][refs][0][data][data][${change}_param_ids][]`, '1', { type: 'hidden' })
     row.closest = selector => selector === '[data-block-field]' ? { dataset: { blockField: 'page[blocks]' } } : null
     buffer.typed(row, 's:1')
   }

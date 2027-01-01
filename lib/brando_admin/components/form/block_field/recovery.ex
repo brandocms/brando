@@ -526,14 +526,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   defp load_metas(%{"removed" => true}), do: IdentifierMetas.removed()
   defp load_metas(%{"value" => value}), do: value
 
-  defp dump_address(address) do
+  @doc "An address (`Authors.address/1`) as a draft has it."
+  @spec dump_address([Authors.step()]) :: [String.t() | [term()]]
+  def dump_address(address) do
     Enum.map(address, fn
       {key, {name, value}} -> [key, name, value]
       key -> key
     end)
   end
 
-  @doc "An address (`Authors.address/1`) as a draft has it."
+  @doc "The address that a draft has so (`dump_address/1`)."
   @spec load_address([String.t() | [term()]]) :: [Authors.step()]
   def load_address(address) do
     Enum.map(address, fn

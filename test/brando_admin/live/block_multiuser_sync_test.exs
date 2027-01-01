@@ -428,8 +428,29 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     post(b, html, uid, note(three), "Of three")
     shows.([three, five])
 
+    # And what it did without a connection
+    html = render(b)
+    kill_live(b)
+    pick(a, uid, one)
+
+    offline = fn change, positions ->
+      in_page = [in: {uid, "blocks"}, list: {"block_identifiers", %{drawn: ["#{three.id}", "#{five.id}"]}}]
+      typed_input("entry_block[block][#{change}_block_identifier_ids][]", positions, in_page)
+    end
+
+    b = open(c.other_conn, page)
+    page_returns(b, html, "page_form", [offline.("sort", ~w(1 0))])
+    # one was put after five
+    for view <- [a, b], do: await(fn -> picked(view, uid) == [five.id, one.id, three.id] end)
+    html = render(b)
+    kill_live(b)
+    b = open(c.other_conn, page)
+    page_returns(b, html, "page_form", [offline.("drop", ["0"])])
+    for view <- [a, b], do: await(fn -> picked(view, uid) == [five.id, one.id] end)
+    pick(b, uid, three)
+
     save(b)
-    assert saved_picks(page) == [three.id, five.id]
+    assert saved_picks(page) == [five.id, one.id, three.id]
     [%{block: %{identifier_metas: metas}}] = rows(page)
     notes = for entry <- [two, three, five], do: get_in(metas, [List.last(Enum.drop(note(entry), -1)), "note"])
     assert notes == [nil, "Of three", "Of five"]

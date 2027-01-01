@@ -685,6 +685,45 @@ defmodule BrandoAdmin.EntryPlacesTest do
       saved(c, everywhere(["one", "two", "three", by("Bob")]))
     end
 
+    # The lists of an entry itself: embedded_row_sequences_test.exs
+    test "or have moved are where a page drags them, or takes them out, offline", c do
+      {a, b} = editors(c)
+      places = [:cell, :block_picture]
+      html = leave(a)
+      for place <- places, do: add(c, b, place, "new")
+      for place <- places, do: type(b, place, 2, by("Bob", place))
+      # two first, and then without one
+      typed = for place <- places, change <- [{"sort", [1, 0, 2]}, {"drop", [0]}], do: listed_offline(html, place, change)
+      a = back(c, :ann, html, typed)
+      expected = Map.take(everywhere(["two", by("Bob"), "new"]), places)
+      agree([a, b], expected)
+      # and once more, when the page did not hear that it was taken
+      hand_typing(a, "article_form", typed)
+      settle(a)
+      agree([a, b], expected)
+      save(b)
+      saved(c, expected)
+      assert titles_of_nothing(c) == []
+    end
+
+    test "stay when a colleague has typed in them since, and the page took them out offline", c do
+      {a, b} = editors(c)
+      places = [:cell, :block_picture]
+      html = leave(a)
+      for place <- places, do: type(b, place, 1, by("Bob", place))
+
+      typed =
+        for place <- places do
+          held = html |> typed_offline(place, 1, "two") |> Map.take(~w(name rows)) |> Map.put("was", "two")
+          html |> listed_offline(place, {"drop", [1]}) |> Map.put("holds", [held])
+        end
+
+      a = back(c, :ann, html, typed)
+      agree([a, b], Map.take(everywhere(["one", by("Bob"), "three"]), places))
+      a |> element("[data-testid=typed-over] button[data-action=use]") |> render_click()
+      agree([a, b], Map.take(everywhere(~w(one three)), places))
+    end
+
     # An entry's picture has no input that a page could send again: its texts are sent by
     # an event of their own
     test "or have moved are where a page finds what it typed offline, or not", c do

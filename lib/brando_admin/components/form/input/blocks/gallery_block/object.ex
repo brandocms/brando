@@ -3,6 +3,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
   use BrandoAdmin, :component
   use Gettext, backend: Brando.Gettext
 
+  alias Brando.Galleries.GalleryObject
   alias Brando.Images
   alias Brando.Villain.Blocks.GalleryObjectOverride
   alias BrandoAdmin.Components.Content
@@ -37,6 +38,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
       id={"gallery-object-#{row.uid}-#{row.object_key}"}
       class="gallery-object preview sort-handle-gallery-object draggable"
       data-id={row.index}
+      data-list-row-key={row.name}
     >
       <input :for={{id, name, value} <- fields} type="hidden" name={name} id={id} value={value} />
       <input
@@ -115,6 +117,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
       index: form.index,
       image_id: form[:image_id].value,
       object_key: gallery_object_key(form),
+      name: GalleryObject.name(%{uid: form[:uid].value, id: form[:id].value}),
       object_modal_id: "gallery-object-modal-#{assigns.uid}-#{form.index}",
       object_type: type,
       placement_key: key,

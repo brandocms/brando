@@ -256,6 +256,26 @@ defmodule Brando.Test.EntryPlaces do
     path
   end
 
+  @doc """
+  What the page of `html` did to a list in a block offline, for `page_returns/4`: it took the
+  thing at `index` out, or gave them this order. Both go by the places they were drawn in.
+  """
+  def listed_offline(html, place, {change, indexes}) do
+    {uid, path, list, key} =
+      case place do
+        :cell ->
+          {"table", "[#{change}_table_row_ids]", "table_rows", "data-table-row-key"}
+
+        :block_picture ->
+          {"album", "[refs][0][gallery][#{change}_gallery_object_ids]", "gallery_objects", "data-list-row-key"}
+      end
+
+    drawn = html |> find("#block-#{uid} [#{key}]") |> LazyHTML.attribute(key)
+    rows = if place == :cell, do: [], else: [%{"uid" => "album-ref"}]
+    change = [in: {uid, "blocks"}, rows: rows, list: {list, %{drawn: drawn}}]
+    typed_input("entry_block[block]#{path}[]", Enum.map(indexes, &to_string/1), change)
+  end
+
   @doc "Takes the thing at `index` of `place` out."
   def take_out(view, place, index, html \\ nil) do
     drop(view, place, index, html || render(view))

@@ -78,15 +78,14 @@ function blockItems(input) {
 // A drag, and a row taken out: an input of the row, whose value is the row's
 // index. In an entry's list the rows are named, so that the server needs no index:
 // the ones that were moved and the order they have in the page now, or the one
-// that is taken out. In a block's table the indexes are the places the rows were
-// drawn in, and which rows those are goes along.
+// that is taken out. In a block's list (a table, a gallery, a selection) the indexes
+// are the places the rows were drawn in, and which rows those are goes along.
 const LIST_CHANGE = /^(.+)\[(sort|drop)_[^\]]+\]\[\]$/
 
-// `named`: how a row says its key, `row` in the entry's form and `tableRow` in
-// a block's table
-function listChange(input, named = ROW) {
+// `rows`: the elements of the rows, in the entry's form or in a block
+function listChange(input, rows = ROWS) {
   const [, prefix, change] = input.name.match(LIST_CHANGE) || []
-  const row = prefix && input.closest(named.selector)
+  const row = prefix && input.closest(rows)
   if (!row) return null
   const drawn = []
   const order = new Set()
@@ -94,16 +93,16 @@ function listChange(input, named = ROW) {
   for (const el of input.form.elements) {
     if (!el.name?.startsWith(`${prefix}[`)) continue
     const [, field, index] = el.name.slice(prefix.length).match(/^\[([^\]]+)\]\[(\d+)\]\[[^\]]+\]$/) || []
-    const its = field && el.closest(named.selector)
+    const its = field && el.closest(rows)
     if (its?.parentElement !== row.parentElement) continue
     list = field
-    drawn[Number(index)] = its.dataset[named.key]
-    order.add(its.dataset[named.key])
+    drawn[Number(index)] = keyOf(its)
+    order.add(keyOf(its))
   }
   // The order the page had drawn the list in when it was dragged in
   // (`rememberOrder` in hooks/shared/sorted.js)
   const before = row.parentElement.querySelector?.(':scope > [data-drawn-order]')
-  return list && { list, change, drawn, order: [...order], before: before && JSON.parse(before.value), row: row.dataset[named.key] }
+  return list && { list, change, drawn, order: [...order], before: before && JSON.parse(before.value), row: keyOf(row) }
 }
 
 const after = (order, row) => order[order.indexOf(row) - 1]
@@ -127,8 +126,9 @@ function inCard(input, card, entry) {
   return { form: 'main', name, rows: [row], key: ['main', [row], name.replace(/\[\d+\]/g, '[]')] }
 }
 
-const ROW = { selector: '[data-row-key]', key: 'rowKey' }
-const TABLE_ROW = { selector: '[data-table-row-key]', key: 'tableRowKey' }
+const ROWS = '[data-row-key]'
+const BLOCK_ROWS = '[data-table-row-key], [data-list-row-key]'
+const keyOf = ({ dataset }) => dataset.rowKey ?? dataset.tableRowKey ?? dataset.listRowKey
 
 // The block a form is of. (`data-block-uid` around an input can be its ref's.)
 const blockOf = form => form.getAttribute('phx-change') === 'validate_block'
@@ -160,15 +160,15 @@ function place(input, main) {
   const uid = blockOf(form)
   if (!uid || !/^(entry|child)_block\[/.test(name)) return null
   const field = input.closest('[data-block-field]')?.dataset.blockField?.match(/[^[\]]+/g)?.at(-1)
-  const change = listChange(input, TABLE_ROW)
-  if (change) return { form: uid, field, ...change, rows: [], key: [uid, [], name, change.change === 'drop' && change.row] }
-  // The pictures and the entries in a block have no names in the page, as above
-  if (LIST_CHANGE.test(name)) return null
+  const change = listChange(input, BLOCK_ROWS)
+  // Rows without names, as above
+  if (!change && LIST_CHANGE.test(name)) return null
   const rows = blockItems(input)
   // Two variables of a block can have one key
   const at = name.match(/\[\d+\]/g) || []
   const names = rows.map((item, i) => item.uid ?? item.sync_uid ?? item.id ?? `${item.key} ${at[i]}`)
-  return { form: uid, field, rows, items: rows, key: [uid, names, name.replace(/\[\d+\]/g, '[]')] }
+  const taken = change?.change === 'drop' && change.row
+  return { form: uid, field, ...change, rows, items: rows, key: [uid, names, name.replace(/\[\d+\]/g, '[]'), taken] }
 }
 
 // What an input showed before the typing in it, as the server can tell it again:
@@ -203,7 +203,7 @@ export default function unstored(main, number = counter()) {
   // typed in one since. A hidden one that isn't held has what the server drew, and one
   // before a checkbox says nothing of its own.
   const rowOf = input => {
-    const row = input.closest((input.form === main() ? ROW : TABLE_ROW).selector)
+    const row = input.closest(input.form === main() ? ROWS : BLOCK_ROWS)
     const inputs = new Map()
     for (const el of input.form.elements) {
       if (!el.name || !row.contains(el) || LIST_CHANGE.test(el.name)) continue

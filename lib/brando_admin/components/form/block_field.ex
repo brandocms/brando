@@ -2626,19 +2626,19 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     {assign(socket, :input_stamp, nil), rest}
   end
 
-  # The rows a page took out of a block's table, or moved
-  defp placed_input(socket, %{uid: uid, list: {list, _drawn}} = input, how) do
-    with false <- Recovery.stream(input.stamp.stream, [list]) |> taken?(input),
-         {:ok, params} <- block_params(socket, uid) do
+  # The rows a page took out of a list in a block, or moved
+  defp placed_input(socket, %{uid: uid, list: {_list, _drawn}} = input, how) do
+    with {:ok, params} <- block_params(socket, uid),
+         {:ok, address, _path} <- PageInput.list_path(input, params),
+         false <- Recovery.stream(input.stamp.stream, address) |> taken?(input) do
       known = Map.take(input, [:taken, :stores?])
 
       # A row a colleague has typed in since stays
       if how == :aside or Enum.any?(input.holds, &changed_in_block?(socket, uid, Map.merge(&1, known), params)) do
         input = Map.put(input, :over, nil)
-        {[], {:apart, input, PageInput.apart(socket.assigns.block_field, uid, [list], input, params)}}
+        {[], {:apart, input, PageInput.apart(socket.assigns.block_field, uid, address, input, params)}}
       else
-        change = input |> TypedInput.rows_left() |> PageInput.rows_left(params)
-        {[set_input(socket, uid, [list], PageInput.rows_change(change, params))], :ok}
+        {[set_inputs(socket, uid, PageInput.rows_changes(input, params))], :ok}
       end
     else
       true -> {[], :ok}
@@ -2717,9 +2717,16 @@ defmodule BrandoAdmin.Components.Form.BlockField do
          else: (_ -> :error)
   end
 
-  defp set_input(socket, uid, path, value) do
-    path = if uid in socket.assigns.block_ops.order, do: ["block" | path], else: path
-    {:set_field, uid, path, value, nil}
+  defp set_input(socket, uid, path, value), do: set_inputs(socket, uid, [{path, value}])
+
+  defp set_inputs(socket, uid, changes) do
+    root? = uid in socket.assigns.block_ops.order
+    changes = for {path, value} <- changes, do: {if(root?, do: ["block" | path], else: path), value}
+
+    case changes do
+      [{path, value}] -> {:set_field, uid, path, value, nil}
+      changes -> {:set_fields, uid, changes, nil}
+    end
   end
 
   defp restore_into_session(socket, ops, base) do
