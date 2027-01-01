@@ -26,9 +26,9 @@ defmodule Brando.EditSessionEditors do
 
     tasks =
       for call <- calls do
-        waiting = queued(pid)
+        waiting = edits(pid)
         task = Task.async(call)
-        await(fn -> queued(pid) > waiting end)
+        await(fn -> edits(pid) > waiting end)
         task
       end
 
@@ -36,7 +36,16 @@ defmodule Brando.EditSessionEditors do
     Task.await_many(tasks)
   end
 
-  defp queued(pid), do: pid |> Process.info(:message_queue_len) |> elem(1)
+  # What a page sends ahead of an edit, as the saved parts of a block, isn't it yet
+  defp edits(pid) do
+    {:messages, messages} = Process.info(pid, :messages)
+
+    Enum.count(messages, fn
+      {:"$gen_cast", request} when is_tuple(request) -> elem(request, 0) == :op
+      {:"$gen_call", _from, request} when is_tuple(request) -> elem(request, 0) in [:text, :late]
+      _message -> false
+    end)
+  end
 
   @doc """
   Runs `fun` with `ms` as the time the test's forms wait for a session that
