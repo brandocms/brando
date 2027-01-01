@@ -207,7 +207,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   @doc """
   The rows that a form with the state `before` had from a pending version become this
   editor's work, as the translation follows its source no more. Not where somebody has
-  changed them, or something else is stored since.
+  changed them and nobody has saved that, or something else is stored since.
   """
   def keep_version(socket, %Rows{layer: layer}) do
     read = read(socket, socket.assigns.entry)
@@ -215,10 +215,10 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
 
     edits =
       for {{_kind, list, row, _name} = key, %{value: value, initial: initial}} <- layer,
-          not is_map_key(held, key),
+          is_nil(held[key]) or not Rows.newer?(state(socket), held[key]),
           stored = Brando.EditSession.Text.stored(read, key),
           stored == initial or (stored == :unloaded and is_map_key(layer, Registers.member(list, row))),
-          do: %{key: key, value: value, initial: initial, source: :action, identity: nil, order: nil}
+          do: Entry.unless_changed(%{key: key, value: value, initial: initial, source: :action, identity: nil}, held[key])
 
     submit(socket, edits)
   end

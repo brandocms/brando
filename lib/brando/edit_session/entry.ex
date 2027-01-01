@@ -160,6 +160,11 @@ defmodule Brando.EditSession.Entry do
     Map.put(identity, :compared, Map.put(identity[:compared] || %{}, key, held[:order]))
   end
 
+  @doc "`edit`, when nobody has done anything there since what is `held`, if that is anything."
+  @spec unless_changed(map(), map() | nil) :: map()
+  def unless_changed(%{key: key} = edit, held),
+    do: Map.merge(edit, %{identity: compared(edit.identity, key, held), order: held[:order]})
+
   @doc "The same for all there is in a row, as the editor's replica has it in its `registers`."
   @spec compared_row(map() | nil, Rows.list_address(), String.t(), map()) :: map()
   def compared_row(identity, list, row, registers),

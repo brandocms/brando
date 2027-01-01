@@ -1675,13 +1675,18 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   defp send_update(socket, payload, _), do: push_event(socket, "b:text", Map.drop(payload, [:value, :operation]))
 
   # What a translation had from its source in `fields`, `version`, and nobody has saved, once it
-  # follows that no more. It is this editor's then, where nobody has done anything.
+  # follows that no more. It is this editor's then, where nobody else has anything unsaved.
   def keep_version(socket, saved, version, fields) do
     with %{} = member <- membership(socket),
          {:ok, member} <- authorized(socket, member),
          true <- can_edit?(member) do
-      edits = Inputs.replacements(member, saved, version, fields, :action)
-      submit(member, Enum.map(edits, &Map.put(&1, :order, nil)))
+      edits =
+        for edit <- Inputs.replacements(member, saved, version, fields, :action),
+            held <- [member.operations[edit.key]],
+            is_nil(held) or not EntryRows.newer?(socket, held),
+            do: Entry.unless_changed(edit, held)
+
+      submit(member, edits)
     end
 
     socket

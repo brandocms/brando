@@ -2293,6 +2293,25 @@ defmodule BrandoAdmin.TranslationFormTest do
       await(fn -> shown_year(view) == "2031" end)
     end
 
+    # Typed back to what it was, and saved: nobody has translated it, so it was the source's again
+    test "it keeps that also where somebody has saved a text as it was", %{conn: conn} = c do
+      c = with_quotes(c, ["En"], [])
+      view = open_version(conn, c.target.id, Translations.get_pending_version(Article, c.target.id))
+      for text <- ["Typed", "Sitater"], do: type_title(view, text)
+      for text <- ["Typed", "En"], do: type_quote(view, 0, text)
+      save_and_stay(view)
+
+      [%{id: id}] = load(c.source.id).quotes
+      attrs = %{title: "Nye sitater", quotes: [%{id: id, text: "Ett"}]}
+      {:ok, _} = SyncTest.update_article(c.source.id, attrs, c.current_user)
+      await(fn -> {shown_title(view), shown_quotes(view)} == {"Nye sitater", ["Ett"]} end)
+      view |> element("button[phx-click='make_translation_independent']") |> render_click()
+      assert {shown_title(view), shown_quotes(view)} == {"Nye sitater", ["Ett"]}
+
+      save_and_stay(view)
+      assert {load(c.target.id).title, Enum.map(load(c.target.id).quotes, & &1.text)} == {"Nye sitater", ["Ett"]}
+    end
+
     # As a proposal does
     defp write_elsewhere(c, attrs) do
       {:ok, _} = SyncTest.update_article(c.target.id, attrs, c.current_user)
