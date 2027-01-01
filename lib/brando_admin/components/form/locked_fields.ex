@@ -211,8 +211,10 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
 
   @doc """
   String-keyed `params` for `entry` whose rows have no ids, a transfer bundle's, with
-  the id of the stored row that each is: the first one left with the same in every input
-  that isn't locked. Any other is a new row. A relation of one record has that one.
+  the id of the stored row that each is. Two rows are the same when they have the same in
+  every input that some form leaves open and point at the same records; each stored one is
+  used once, in order, and any other row is a new one. A relation of one record has that
+  one.
   """
   @spec identify_rows(map(), module(), struct()) :: map()
   def identify_rows(params, schema, entry) do
@@ -274,11 +276,10 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
     names = rows |> Enum.filter(&is_map/1) |> Enum.flat_map(&Map.keys/1) |> Enum.uniq() |> Enum.sort()
 
     for name <- names, key = Enum.find(keys, &(to_string(&1) == name)) do
-      if row_key(related, key) == key do
-        {name, key, related.__schema__(:type, key)}
-      else
-        inner = related.__schema__(:association, key) || related.__schema__(:embed, key)
-        {name, key, rows |> Enum.flat_map(&List.wrap(&1[name])) |> fields_in(inner.related)}
+      case row_key(related, key) != key && (related.__schema__(:association, key) || related.__schema__(:embed, key)) do
+        false -> {name, key, related.__schema__(:type, key)}
+        %Ecto.Association.ManyToMany{} -> {name, key, :ids}
+        inner -> {name, key, rows |> Enum.flat_map(&List.wrap(&1[name])) |> fields_in(inner.related)}
       end
     end
   end
@@ -293,12 +294,12 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   defp comparable(value, _fields, asked) when value in [nil, "", []], do: {nil, asked}
   defp comparable(rows, fields, asked) when is_list(rows), do: Enum.map_reduce(rows, asked, &comparable(&1, fields, &2))
 
-  # Of a many-to-many, params have the ids
-  defp comparable(%{id: id} = record, [], asked) when is_struct(record), do: {id, asked}
+  defp comparable(%{id: id}, :ids, asked), do: {id, asked}
+  defp comparable(id, :ids, asked), do: {id, asked}
 
   defp comparable(%{} = row, fields, asked) do
     Enum.map_reduce(fields, asked, fn
-      {name, key, inner}, asked when is_list(inner) ->
+      {name, key, inner}, asked when is_list(inner) or inner == :ids ->
         row |> value_in(name, key) |> comparable(inner, asked)
 
       {name, key, type}, asked ->
@@ -306,8 +307,6 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
         if keyed?(type), do: {normal(value), asked}, else: {:asked, [{type, value} | asked]}
     end)
   end
-
-  defp comparable(id, _fields, asked), do: {id, asked}
 
   defp value_in(row, _name, key) when is_struct(row), do: Map.get(row, key)
   defp value_in(row, name, _key), do: row[name]
