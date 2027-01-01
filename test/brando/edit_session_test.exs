@@ -180,7 +180,6 @@ defmodule Brando.EditSessionTest do
       Phoenix.PubSub.subscribe(Brando.pubsub(), ref.topic)
       {:ok, info} = EditSession.join(ref, @field, {rows(), rows()})
       assert info.rev == 0
-      assert info.seeded?
 
       EditSession.submit(info.session, @field, {:update, "a", %{"block" => %{"anchor" => "one"}}}, 1)
       EditSession.submit(info.session, @field, {:insert, "n", 1, %{"block" => %{"uid" => "n"}}}, 2)
@@ -434,7 +433,6 @@ defmodule Brando.EditSessionTest do
       {_shown, state} = settled(a, ref)
 
       {:ok, info} = EditSession.join(ref, @field, {rows(), rows()})
-      refute info.seeded?
       assert info.state == state
       assert info.state.diffs["b"] == %{"block" => %{"anchor" => "unsaved"}}
       assert info.rev == 2
@@ -474,7 +472,7 @@ defmodule Brando.EditSessionTest do
       saver = info.session
 
       EditSession.submit(saver, @field, {:insert, "saved", :end, %{"block" => %{"uid" => "saved"}}}, 1)
-      {:ok, %{rev: save_rev, state: read}} = EditSession.fetch(saver, @field, purpose: :save)
+      {:ok, %{state: read}} = EditSession.fetch(saver, @field, purpose: :save)
       assert "saved" in read.order
 
       # While the save runs, the other editor keeps typing.
@@ -488,7 +486,7 @@ defmodule Brando.EditSessionTest do
           entry_block("saved", 9, 90)
         ])
 
-      assert {:ok, after_save} = EditSession.rebase(saver, @field, saved_rows, {:after, save_rev})
+      assert {:ok, after_save} = EditSession.rebase(saver, @field, saved_rows, :own_save)
       state = after_save.state
 
       # "saved" is a row now; the op from during the save is still unsaved.
@@ -511,7 +509,7 @@ defmodule Brando.EditSessionTest do
       {:ok, data} = Data.apply_op(data, @field, {:update, "b", %{"block" => %{"anchor" => "y"}}})
       assert [{2, _op, _by}] = data.fields[@field].log
 
-      {:ok, data, []} = Data.rebase(data, @field, rows(), {:after, 1, :client})
+      {:ok, data, []} = Data.rebase(data, @field, rows(), {:client, :client})
       assert data.fields[@field].log == []
       assert data.fields[@field].marks == %{}
     end
@@ -568,12 +566,10 @@ defmodule Brando.EditSessionTest do
       # A comes back first and seeds the new session with what it shows; B,
       # which had an op of its own in flight, joins that and casts it again.
       {:ok, a_info} = EditSession.join(ref, @field, {rows(), held})
-      assert a_info.seeded?
       assert a_info.state.diffs["a"] == %{"block" => %{"anchor" => "before the crash"}}
 
       b_replica = replica_of(b)
       {:ok, b_info} = EditSession.join(ref, @field, {rows(), Replica.displayed(b_replica)})
-      refute b_info.seeded?
       EditSession.submit(b_info.session, @field, {:update, "b", %{"block" => %{"anchor" => "recast"}}}, 1)
 
       wait_until(fn -> match?({%{diffs: %{"b" => _}}, _}, session_state(ref)) end)
@@ -664,11 +660,10 @@ defmodule Brando.EditSessionTest do
           end
         end)
 
-      assert_receive {:fresh_joined, {:ok, %{seeded?: true}}}
+      assert_receive {:fresh_joined, {:ok, _}}
 
       assert {:ok, back} = EditSession.join(ref, @field, {base, held})
       send(fresh, :leave)
-      refute back.seeded?
       assert back.state.diffs["b"]["block"]["anchor"] == "unsaved by A"
       # and the others hear about it
       assert_receive {:edit_session, @field, %{kind: :rebase, reason: :joined, state: state}}
@@ -1234,7 +1229,7 @@ defmodule Brando.EditSessionTest do
 
       # C seeds the replaced session from the rows A's save wrote
       saved = table_rows_of([{5, "r5"}, {8, "new"}])
-      {:ok, %{seeded?: true}} = EditSession.join(ref, @field, {saved, saved})
+      {:ok, _} = EditSession.join(ref, @field, {saved, saved})
 
       add =
         {:set_field, "a", ["block", "table_rows"],
@@ -1374,7 +1369,7 @@ defmodule Brando.EditSessionTest do
         assert state.diffs["b"]["block"]["anchor"] == "held by B"
       end
 
-      assert_receive {:edit_session, @field, %{kind: :rebase, reason: :saved, conflicts: []}}
+      assert_receive {:edit_session, @field, %{kind: :rebase, reason: :saved, rescues: []}}
     end
   end
 
@@ -1705,7 +1700,8 @@ defmodule Brando.EditSessionTest do
       {:ok, _} = EditSession.fetch(info.session, @field, purpose: :save)
       EditSession.submit(info.session, @field, anchor("b", "typed"), 1)
       {:ok, _} = EditSession.rebase(info.session, @field, rows(), :own_save, over: without_b.(9))
-      assert_receive {:edit_session, @field, %{kind: :rebase, conflicts: ["b"], state: state}}
+      assert_receive {:edit_session, @field, %{kind: :rescued, uids: ["b"], ok?: false}}
+      assert_receive {:edit_session, @field, %{kind: :rebase, state: state}}
       refute Ops.known?(state, "b")
     end
 

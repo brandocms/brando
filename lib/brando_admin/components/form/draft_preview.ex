@@ -55,7 +55,7 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
   def gone_blocks(values) do
     contents =
       for value <- values,
-          content <- [value["inserted"], Enum.map(value["fields"] || [], &%{field_name(&1["at"]) => &1["value"]})],
+          content <- [value["inserted"], Enum.map(value["fields"] || [], &field_content(&1["at"], &1["value"]))],
           content not in [nil, []],
           do: content
 
@@ -69,6 +69,11 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
       do: [],
       else: [%{kind: :content, title: gettext("Changed in blocks that are gone"), before: [], after: lines}]
   end
+
+  defp field_content([["block_identifiers" | _], "identifier_metas", _entry | field], %{"value" => value}),
+    do: %{field_name([label("block_identifiers") | field]) => value}
+
+  defp field_content(address, value), do: %{field_name(address) => value}
 
   defp field_name(address) do
     Enum.map_join(address, " › ", fn
@@ -295,6 +300,7 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
     block
     |> Map.take(~w(refs vars children table_rows block_identifiers anchor description))
     |> content_rows(path)
+    |> Kernel.++(note_rows(block["identifier_metas"], path))
   end
 
   defp rows(value, path) when is_map(value) do
@@ -315,6 +321,15 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
 
   defp rows(value, _) when value in [nil, ""], do: []
   defp rows(value, path), do: [%{field: Enum.join(path, " › "), value: readable(value)}]
+
+  # What is typed for the entries of a selection, which goes by the entry
+  defp note_rows(%{} = metas, path) do
+    for {_entry, %{} = fields} <- Enum.sort(metas),
+        row <- content_rows(fields, path ++ [label("block_identifiers")]),
+        do: row
+  end
+
+  defp note_rows(_none, _path), do: []
 
   defp content_rows(value, path) do
     value

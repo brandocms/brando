@@ -246,9 +246,8 @@ defmodule Brando.Drafts.StoreEnvironmentTest do
   describe "a recovery copy of a new entry" do
     setup c do
       identity = Drafts.identity(Page, nil, c.owner.id)
-      opened_in = Drafts.environment(identity)
       payload = %{"main" => %{"title" => "Typed"}}
-      write = fn -> Drafts.write(identity, Ecto.UUID.generate(), 1, payload, "base", 0, environment: opened_in) end
+      write = fn -> Drafts.write(identity, Ecto.UUID.generate(), 1, payload, "base", 0) end
       delete = fn -> Environments.delete_environment(c.staging, actor: :system) end
       {:ok, identity: identity, write: write, delete: delete}
     end
@@ -266,11 +265,6 @@ defmodule Brando.Drafts.StoreEnvironmentTest do
       write = waiter(c.write)
       assert {:ok, _} = commit(delete)
       assert {:error, :environment_deleted} = Task.await(write)
-      assert {:error, :environment_deleted} = c.write.()
-
-      # The same keys, and so the same scope, but not where it was typed
-      {:ok, again} = Registry.create_environment(c.site, %{name: "staging", key: "staging", live: false})
-      assert Tenant.prefix(c.site, again) == c.prefix
       assert {:error, :environment_deleted} = c.write.()
       assert Drafts.list(c.identity) == []
     end

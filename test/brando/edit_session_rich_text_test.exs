@@ -58,7 +58,7 @@ defmodule Brando.EditSessionRichTextTest do
     html = ~s(<p data-version="legacy">Outside</p>)
     {:ok, rich, text} = Text.bind(Text.new(), @key, :rich, "<p>Old</p>")
     {:ok, title, text} = Text.bind(text, {:entry, :title}, :plain, "Title")
-    {[_], saved, []} = Text.saved(text, %{title: title.value, introduction: html}, :outside)
+    {[_], saved, []} = Text.saved(text, %{title: title.value, introduction: html}, {:outside, []})
     {[_], reset} = Text.replace(saved, %{{:entry, :title} => "Changed"})
     assert Text.values(reset) == %{introduction: html, title: "Changed"}
     assert Text.dirty(reset) == %{title: "Changed"}

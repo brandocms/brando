@@ -116,7 +116,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
     # Video was already created by VideoPicker — add it to gallery like select_video does
     socket
     |> Block.commit_ref_data(
-      ref_data: Block.current_block_data_map(socket.assigns.block),
+      ref_data: block_data(socket),
       add_gallery_video_id: video_id
     )
     |> then(&{:ok, &1})
@@ -137,7 +137,9 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
 
     # Recompute overrides from current gallery objects + current form state.
     # This keeps overrides in sync when objects are added/removed after mount.
-    initialized_overrides = initialize_gallery_overrides(gallery_objects, placements, block_data_cs)
+    stored = Changeset.get_field(block_data_cs, :gallery_object_overrides, [])
+    {stored, made} = GalleryObjectOverride.for_objects(stored, gallery_objects, placements)
+    initialized_overrides = stored ++ made
 
     updated_block = update_block_with_overrides(assigns.block, initialized_overrides)
 
@@ -161,6 +163,11 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
      |> assign(:gallery_objects, gallery_objects)
      |> assign(:placements, placements)
      |> assign(:named, named)
+     # Of those that are gone since too
+     |> assign(
+       :kinds,
+       Map.merge(socket.assigns[:kinds] || %{}, Map.new(named, fn {uid, {type, _, _}} -> {uid, type} end))
+     )
      |> assign(:text_editor, follow_text_editor(socket.assigns[:text_editor], named))
      |> assign(:upload_formats, upload_formats)
      |> assign(:display, Changeset.get_field(block_data_cs, :display))
@@ -182,6 +189,8 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
      )
      |> assign(:allowed_types, Changeset.get_field(block_data_cs, :allowed_types) || [:image, :video])
      |> assign(:overrides, overrides)
+     |> assign(:stored_overrides, stored)
+     |> assign(:made_overrides, made)
      |> watch_processing()}
   end
 
@@ -199,8 +208,6 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
   end
 
   defp put_copy(socket, new_image, old_image_id, name) do
-    new_block_data = Block.current_block_data_map(socket.assigns.block)
-
     # Update gallery_objects locally so image_processed can match on the new
     # image_id immediately, even before the propagation cascade completes.
     gallery_objects = socket.assigns[:gallery_objects] || []
@@ -209,7 +216,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
     gallery_action = copy_action(old_image_id, new_image, name)
 
     socket
-    |> Block.commit_ref_data([ref_data: new_block_data] ++ [gallery_action])
+    |> Block.commit_ref_data([{:ref_data, block_data(socket)}, gallery_action])
     |> assign(:gallery_objects, updated_gallery_objects)
     |> assign(:placements, placement_keys(updated_gallery_objects))
     |> assign(:has_objects?, !Enum.empty?(updated_gallery_objects))
@@ -472,16 +479,20 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
       when kind in ["caption", "alt"] and is_binary(value) do
     socket =
       case socket.assigns.named do
-        %{^uid => {type, _, _} = key} when type == :image or kind == "caption" ->
+        %{^uid => {type, _, _}} when type == :image or kind == "caption" ->
           field = override_text_field(type, kind)
-          data = put_override_text(socket.assigns.block, key, field, override_text(kind, value))
-          Block.commit_ref_data(socket, ref_data: data)
+          Block.commit_ref_data(socket, ref_data: put_override_text(socket, uid, field, override_text(kind, value)))
 
         %{^uid => _} ->
           socket
 
+        # It is theirs to have back, as what is typed in the dialog then
         _ ->
-          BrandoAdmin.Toast.picture_gone(socket)
+          type = if kind == "caption", do: socket.assigns.kinds[uid]
+          caption = {"gallery_object_overrides", {"uid", uid}}
+          field = to_string(override_text_field(type || :image, kind))
+          address = [{"refs", {"uid", socket.assigns.uid}}, "data", "data", caption, field]
+          socket |> Block.typed_in_gone_row([{address, override_text(kind, value)}]) |> BrandoAdmin.Toast.picture_gone()
       end
 
     {:noreply, assign(socket, :text_editor, nil)}
@@ -584,6 +595,11 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
 
   ## Private functions
 
+  # The block's data. The overrides that are made for its form (`GalleryObjectOverride.for_objects/3`)
+  # are nobody's work.
+  defp block_data(%{assigns: %{block: block, stored_overrides: stored}}),
+    do: Block.current_block_data_map(block, nil, %{gallery_object_overrides: stored})
+
   # A click in a picker, which can ask for what a colleague has done already
   defp pick_media(socket, type, id, selected, params) do
     held? = id in selected
@@ -591,8 +607,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
     {add, remove} = @picks[type]
 
     if pick? != held? do
-      data = Block.current_block_data_map(socket.assigns.block)
-      Block.commit_ref_data(socket, [{:ref_data, data}, {if(pick?, do: add, else: remove), id}])
+      Block.commit_ref_data(socket, [{:ref_data, block_data(socket)}, {if(pick?, do: add, else: remove), id}])
       if pick?, do: :add, else: :remove
     else
       :unchanged
@@ -651,28 +666,17 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
     end
   end
 
-  # Writes to this placement's override only: the block's overrides were
-  # initialized with one for each placement (`initialize_gallery_overrides/3`).
-  defp put_override_text(block, {type, id, placement}, field, text) do
-    data = Block.current_block_data_map(block)
-    overrides = data.gallery_object_overrides || []
+  # Writes to the override of this placement only: there is one for each
+  # (`GalleryObjectOverride.for_objects/3`). The first text makes it the block's.
+  defp put_override_text(%{assigns: %{stored_overrides: stored, made_overrides: made}} = socket, uid, field, text) do
     changes = %{field => text, :"use_default_#{field}" => is_nil(text)}
+    this? = &(GalleryObjectOverride.uid(&1) == uid)
+    overrides = stored ++ if(text, do: Enum.filter(made, this?), else: [])
 
-    {updated, found?} =
-      Enum.map_reduce(overrides, false, fn override, found? ->
-        if GalleryObjectOverride.for_placement?(override, type, id, placement),
-          do: {override |> Map.merge(changes) |> Map.put(:object_type, type), true},
-          else: {override, found?}
-      end)
-
-    updated =
-      if found?,
-        do: updated,
-        else:
-          updated ++
-            [Map.merge(%GalleryObjectOverride{object_id: id, object_type: type, placement: placement}, changes)]
-
-    Map.put(data, :gallery_object_overrides, updated)
+    %{
+      block_data(socket)
+      | gallery_object_overrides: Enum.map(overrides, &if(this?.(&1), do: Map.merge(&1, changes), else: &1))
+    }
   end
 
   # Images and how many have no alt text, neither for this block nor in the
@@ -718,102 +722,6 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
 
     %{block_form | source: updated_changeset}
   end
-
-  # One override for each gallery object, under the object's placement key.
-  # A media the gallery holds more than once gets an override for each of its
-  # placements; one stored for every placement (as before placements existed)
-  # is copied into each, so each placement keeps its caption and can change it
-  # alone. Saving the block stores them that way.
-  #
-  # Each override has a `uid` of its own, which names it in the edit session:
-  # one stored without (or a copy of one shared by the placements) gets its
-  # picture's name (`GalleryObject.name/1`).
-  defp initialize_gallery_overrides(gallery_objects, placements, block_data_cs) do
-    stored = Changeset.get_field(block_data_cs, :gallery_object_overrides, [])
-    existing_overrides = GalleryObjectOverride.index(stored)
-    # As with a first-match search, identical stored overrides take the first position.
-    positions = stored |> Enum.with_index() |> Enum.reverse() |> Map.new()
-    placed = gallery_objects |> Enum.zip(placements) |> Enum.with_index()
-
-    # The object each uid names, when one object gives it (`settle/1` moves
-    # an override to the placement of the object its uid names)
-    object_uids =
-      placed
-      |> Enum.map(fn {{obj, _key}, index} -> {GalleryObject.name(obj), index} end)
-      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-
-    found =
-      for {{obj, {object_type, object_id_str, placement}}, index} <- placed do
-        found = GalleryObjectOverride.lookup(existing_overrides, object_type, object_id_str, placement)
-        {obj, index, found, placed_override(found, object_type, object_id_str, placement)}
-      end
-
-    # Uids kept: the override's own, unless an earlier object kept it or it
-    # names another object
-    {kept, _claimed} =
-      Enum.map_reduce(found, MapSet.new(), fn {_obj, index, _found, override}, claimed ->
-        uid = GalleryObjectOverride.uid(override)
-
-        if uid in [nil, ""] or MapSet.member?(claimed, uid) or Map.get(object_uids, uid, [index]) != [index],
-          do: {nil, claimed},
-          else: {uid, MapSet.put(claimed, uid)}
-      end)
-
-    # Only the kept uids are taken: an override no object kept is dropped
-    taken = kept |> Enum.reject(&is_nil/1) |> MapSet.new()
-
-    found
-    |> Enum.zip(kept)
-    |> Enum.map_reduce(taken, fn {{obj, _index, found, override}, uid}, taken ->
-      uid = uid || GalleryObjectOverride.unique_uid(obj, taken)
-      {{put_uid(override, uid), Map.get(positions, found)}, MapSet.put(taken, uid)}
-    end)
-    |> elem(0)
-    |> in_stored_order()
-  end
-
-  # The overrides in the block's order (each where the one it was made from
-  # is), new ones after. A reorder renumbers placements and leaves the list as
-  # it is; sent in the objects' order, the list would look reordered to the
-  # edit session (`Ops.field_op/5`), which then sends whole overrides instead
-  # of the fields that changed.
-  defp in_stored_order(overrides) do
-    overrides
-    |> Enum.with_index()
-    |> Enum.sort_by(fn
-      {{_override, nil}, index} -> {1, index}
-      {{_override, position}, index} -> {0, position, index}
-    end)
-    |> Enum.map(fn {{override, _position}, _index} -> override end)
-  end
-
-  defp put_uid(%Changeset{} = override, uid), do: Changeset.put_change(override, :uid, uid)
-  defp put_uid(override, uid), do: Map.put(override, :uid, uid)
-
-  # An override stored without a type takes the type of the media it is found
-  # for, so image N and video N never end up sharing one override entry.
-  defp placed_override(nil, object_type, object_id_str, placement) do
-    %GalleryObjectOverride{
-      object_id: object_id_str,
-      object_type: object_type,
-      placement: placement,
-      title: nil,
-      credits: nil,
-      alt: nil,
-      use_default_title: true,
-      use_default_credits: true,
-      use_default_alt: true
-    }
-  end
-
-  defp placed_override(%Changeset{} = override, object_type, _object_id_str, placement) do
-    override
-    |> Changeset.put_change(:object_type, object_type)
-    |> Changeset.put_change(:placement, placement)
-  end
-
-  defp placed_override(override, object_type, _object_id_str, placement),
-    do: Map.merge(override, %{object_type: object_type, placement: placement})
 
   defp placement_keys(gallery_objects) do
     gallery_objects

@@ -295,7 +295,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
     case {saved[address], Ops.fetch_part(diff, address)} do
       {%{was: [_ | _] = was}, {:ok, rows}} -> row_keys(rows, address) == row_keys(was, address)
-      {%{base: base}, {:ok, value}} -> checksum(address, value) == base
+      # The metas of an entry that was picked, and is no more
+      {%{base: base}, {:ok, value}} -> checksum(address, if(value != IdentifierMetas.removed(), do: value)) == base
       _ -> false
     end
   rescue
@@ -513,6 +514,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   end
 
   defp dump(["identifier_metas" | _], value, _was, _added), do: dump_metas(value)
+  defp dump([{"block_identifiers", _}, "identifier_metas" | _], value, _was, _added), do: dump_metas(value)
   defp dump(_address, value, _was, _added), do: Params.snapshot(value)
 
   # What an editor took out of a selection's metas is no value of theirs
@@ -526,14 +528,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   defp load_metas(%{"removed" => true}), do: IdentifierMetas.removed()
   defp load_metas(%{"value" => value}), do: value
 
-  defp dump_address(address) do
+  @doc "An address (`Authors.address/1`) as a draft has it."
+  @spec dump_address([Authors.step()]) :: [String.t() | [term()]]
+  def dump_address(address) do
     Enum.map(address, fn
       {key, {name, value}} -> [key, name, value]
       key -> key
     end)
   end
 
-  @doc "An address (`Authors.address/1`) as a draft has it."
+  @doc "The address that a draft has so (`dump_address/1`)."
   @spec load_address([String.t() | [term()]]) :: [Authors.step()]
   def load_address(address) do
     Enum.map(address, fn
@@ -542,10 +546,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     end)
   end
 
-  @doc "What was typed at `address` in the block `params` as a field of a draft, and the module the block follows."
+  @doc """
+  What was typed at `address` in the block `params` as a field of a draft, and the module the
+  block follows. What has no place has no params: the metas of an entry then go by its row,
+  which says whether they have one when the draft is looked at.
+  """
   @spec typed_field([Authors.step()], term(), Ops.params()) :: {map(), map()}
+  def typed_field(["identifier_metas", entry | _] = address, value, params) when params == %{},
+    do: address |> Ops.in_row_of(IdentifierMetas.identifier_id(entry)) |> typed_field(value, params)
+
   def typed_field(address, value, params) do
-    field = %{"at" => dump_address(address), "value" => value, "base" => checksum(address, saved_part(params, address))}
+    base = checksum(address, saved_part(params, address))
+    field = %{"at" => dump_address(address), "value" => dump(address, value, nil, []), "base" => base}
     field = field |> put_known("id", variable_id(params, address)) |> put_known("kind", kind(params, address))
     {field, module(params)}
   end
@@ -874,7 +886,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
         for {_field, parts} <- fields |> Enum.reject(out?) |> placed(shown),
             part <- parts || [],
             part <- pieces(part, saved, shown),
-            not overtaken?(part, stored, marks, ctx),
+            not overtaken?(part, {stored, shown}, marks, ctx),
             do: part
 
       set(parts, uid, now, shown)
@@ -955,8 +967,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
     fields
     |> Enum.sort_by(&{not first?.(&1), not match?([["refs", _by, _name], _ | _], &1["at"])})
-    |> Enum.map(&{&1, &1 |> as_listed() |> parts(shown, twins)})
+    |> Enum.map(&{&1, &1 |> as_listed() |> parts(with_picks(shown, &1, fields), twins)})
   end
+
+  # What is in the metas of an entry that the draft picks again has its place by then
+  defp with_picks(shown, %{"at" => [["block_identifiers" | _], "identifier_metas" | _]}, fields) do
+    picks = for %{"at" => [["block_identifiers", by, id]]} <- fields, do: %{by => id}
+    Map.update(shown, "block_identifiers", picks, &(List.wrap(&1) ++ picks))
+  end
+
+  defp with_picks(shown, _field, _fields), do: shown
 
   defp parts(field, shown, twins) do
     case place(field, shown) do
@@ -1015,6 +1035,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   # told from another.
   defp find([], _params), do: {:there, []}
 
+  # The metas of a picked entry are the block's, and have a place while it is picked
+  defp find([{"block_identifiers", name}, "identifier_metas" = key | below], params),
+    do: if(Ops.named(params["block_identifiers"] || [], name) != [], do: {:there, [key | below]})
+
   defp find([{key, {field, _value} = name} | below], params) do
     case {params |> step(key) |> List.wrap() |> Ops.named(name), below} do
       {[row], _below} ->
@@ -1066,12 +1090,22 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
   defp overtaken?(_part, _stored, _marks, %{unasked?: false}), do: false
 
-  defp overtaken?(%{"at" => at} = part, stored, marks, ctx) do
+  # Rows that were put in or taken out meanwhile are merged with these (`Ops.merge_list/4`).
+  # What can be another's too is the order, and what is in a row that goes.
+  defp overtaken?(%{"at" => at, "was" => was, "value" => rows} = part, {_stored, shown}, marks, ctx) do
+    key = List.last(at)
+    there = shown |> saved_part(at) |> List.wrap()
+
+    (Ops.moved?(was, rows, key) and Ops.moved?(was, there, key)) or
+      others_in?(Map.filter(marks, fn {address, _} -> in_taken_out?(address, part) end), ctx)
+  end
+
+  defp overtaken?(%{"at" => at} = part, {stored, _shown}, marks, ctx) do
     found = find(at, stored)
     saved = if match?({:there, _at}, found), do: saved_part(stored, elem(found, 1))
     # A row that is there isn't moved, and one that isn't has nothing saved
     changed? = if is_tuple(List.last(at)), do: part["new"] != true, else: part["base"] != checksum(at, saved)
-    changed? or others_in?(Map.filter(marks, fn {address, _} -> address == at or in_taken_out?(address, part) end), ctx)
+    changed? or others_in?(Map.take(marks, [at]), ctx)
   end
 
   # What somebody has in a row the list is without
@@ -1292,7 +1326,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   defp inputs(params, [{"gallery_objects", _name} | _above]), do: Map.drop(params, ["gallery_id" | Ops.not_input()])
   defp inputs(params, _above), do: Map.drop(params, Ops.not_input())
 
-  # A diff with the parts of the work alone, and rows by the names they have
+  # A diff with the parts of the work alone, and rows by the names they have. The metas of an
+  # entry that was taken out and picked again are its own, and so is what was typed in them.
+  defp put_part({:replace, fields}, below, value), do: IdentifierMetas.replaced(put_part(fields, below, value))
+
   defp put_part(diff, [{key, name}], %{} = row), do: put_row(diff, key, name, fn _ -> row end)
 
   defp put_part(diff, [{key, name} | below], value),

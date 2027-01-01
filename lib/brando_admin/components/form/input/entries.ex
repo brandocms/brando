@@ -562,12 +562,14 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
     assigns =
       assigns
       |> assign(:identifier, identifier)
+      |> assign(:identifier_id, identifier_id)
       |> assign(:has_cover?, identifier && Map.has_key?(identifier, :cover))
 
     ~H"""
     <article
       :if={@identifier}
       data-id={@identifier.id}
+      data-list-row-key={@identifier_id}
       data-label={Brando.Content.Identifier.title_text(@identifier)}
       class={[
         @draggable && "draggable",
@@ -591,7 +593,7 @@ defmodule BrandoAdmin.Components.Form.Input.Entries do
       </div>
     </article>
     <%!-- Not found: the row keeps its values, so a save can't blank its id. --%>
-    <div :if={!@identifier} hidden>
+    <div :if={!@identifier} hidden data-list-row-key={@identifier_id}>
       <Input.hidden field={@block_identifier[:id]} />
       <Input.hidden field={@block_identifier[:block_id]} />
       <Input.hidden field={@block_identifier[:identifier_id]} />

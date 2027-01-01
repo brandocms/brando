@@ -138,7 +138,7 @@ defmodule BrandoAdmin.Components.Form.RecoveryAccess do
   @spec payload(t(), map()) :: map()
   def payload(member, payload) do
     payload
-    |> update("main", &main(member, &1, List.wrap(payload["actions"])))
+    |> update("main", &main(member, &1))
     |> update("transformers", &Map.take(&1, for({name, _, _} <- member.form.transformers, do: to_string(name))))
     |> update("blocks", &Map.take(&1, Enum.map(member.form.blocks, fn %{name: name} -> to_string(name) end)))
   end
@@ -152,23 +152,17 @@ defmodule BrandoAdmin.Components.Form.RecoveryAccess do
 
   # A copy holds the whole form. Fields no form declares are the server's, and
   # stay.
-  defp main(%{entry: %schema{}} = member, main, actions) do
+  defp main(%{entry: %schema{}} = member, main) do
     refused = MapSet.new(Inputs.omitted(member) ++ member.locked ++ member.access.protected, &to_string/1)
     visible = MapSet.new(Map.keys(member.visible), &hd(address(&1)))
 
     for {name, value} <- main,
         not Sensitive.field?(schema, name),
-        kept <-
-          if(MapSet.member?(refused, name),
-            do: action(member, name, value, actions),
-            else: shown(member, name, value, visible)
-          ),
+        not MapSet.member?(refused, name),
+        kept <- shown(member, name, value, visible),
         into: %{},
         do: kept
   end
-
-  defp action(member, name, value, actions),
-    do: if(name in actions and Inputs.settable?(member, name, value), do: [{name, value}], else: [])
 
   defp shown(member, name, value, visible) do
     list = known(Map.keys(member.rows.lists), name)

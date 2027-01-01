@@ -10,6 +10,7 @@ defmodule BrandoAdmin.Components.Form.Block.TableRows do
   """
 
   alias Brando.Content.TableRow
+  alias BrandoAdmin.Components.Form.Block.PostedList
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias Ecto.Changeset
@@ -109,66 +110,42 @@ defmodule BrandoAdmin.Components.Form.Block.TableRows do
     end
   end
 
-  # A row goes by its place in `rows`, or `{:new, index}` when it is not there
+  # A row goes by its place in `rows`
   defp settle_rows(params, target, rows) do
     places = places(rows)
-    posted = for {index, row} <- posted(params), do: {index, row, place(row, places) || {:new, index}}
-    dropped = List.wrap(params["drop_table_row_ids"])
-    shown = for {index, row, at} <- posted, index not in dropped, not gone?(row, at), do: {at, posted_row(row, at, rows)}
-    here = places_here(rows, posted, shown)
-    shown_places = Enum.map(shown, &elem(&1, 0))
-    order = if dragged?(posted), do: weave(shown_places, here), else: weave(here, shown_places)
+    typed_in = target |> List.wrap() |> Enum.drop_while(&(&1 != "table_rows")) |> Enum.at(1)
 
-    {put_rows(params, order, Map.new(shown), rows), put_target(target, posted, order)}
+    posted =
+      for {index, row} <- PostedList.rows(params, "table_rows") do
+        at = place(row, places)
+        {index, row, if(at, do: to_string(at), else: not_there(row, index, typed_in))}
+      end
+
+    shown = for {_index, row, at} <- posted, into: %{}, do: {at, posted_row(row, at, rows)}
+    here = for at <- 0..(length(rows) - 1)//1, do: "#{at}"
+    [names, new] = [for({index, _row, at} <- posted, do: {index, at}), for("new-" <> _ = at <- Map.keys(shown), do: at)]
+    order = PostedList.order(names, {params, "sort_table_row_ids", "drop_table_row_ids"}, target, here, new)
+
+    {put_rows(params, order, shown, rows), put_target(target, posted, order)}
   end
+
+  # One that was saved is deleted, and so is one that somebody types in: the form has a row
+  # before the page does. Any other is new, as in the form of a page that is back.
+  defp not_there(%{"id" => id}, index, _typed_in) when id not in [nil, ""], do: "gone-#{index}"
+  defp not_there(_row, index, index), do: "gone-#{index}"
+  defp not_there(_row, index, _typed_in), do: "new-#{index}"
 
   defp put_rows(params, order, shown, rows) do
     table_rows =
       for {at, index} <- Enum.with_index(order),
           into: %{},
-          do: {to_string(index), shown[at] || Ops.snapshot_params(Enum.at(rows, at))}
+          do: {to_string(index), shown[at] || Ops.snapshot_params(Enum.at(rows, String.to_integer(at)))}
 
     indexes = Enum.map(0..(length(order) - 1)//1, &to_string/1)
 
     params
     |> Map.delete("drop_table_row_ids")
     |> Map.merge(%{"table_rows" => table_rows, "sort_table_row_ids" => indexes})
-  end
-
-  # A row with an id that no row has was saved, and is deleted
-  defp gone?(row, {:new, _index}), do: row["id"] not in [nil, ""]
-  defp gone?(_row, _at), do: false
-
-  # The rows that stay: the ones the browser shows, and the ones it hasn't seen
-  defp places_here(rows, posted, shown) do
-    kept = MapSet.new(shown, &elem(&1, 0))
-    seen = MapSet.new(posted, &elem(&1, 2))
-    for at <- 0..(length(rows) - 1)//1, at in kept or at not in seen, do: at
-  end
-
-  # The rows the browser posted by index, in the order it has them
-  defp posted(params) do
-    rows = if is_map(params["table_rows"]), do: params["table_rows"], else: %{}
-    indexes = Enum.sort_by(Map.keys(rows), &Integer.parse/1)
-    order = params["sort_table_row_ids"] || indexes
-    for index <- Enum.uniq(order ++ indexes), row = rows[index], do: {index, row}
-  end
-
-  # The server numbers the rows it renders in their order
-  defp dragged?(posted) do
-    indexes = Enum.map(posted, &(&1 |> elem(0) |> Integer.parse()))
-    indexes != Enum.sort(indexes)
-  end
-
-  # `rows` in their order, each that only `others` has after the one it follows there
-  defp weave(rows, others) do
-    {order, _before} =
-      Enum.reduce(others, {rows, nil}, fn row, {order, before} ->
-        at = if before, do: Enum.find_index(order, &(&1 == before)) + 1, else: 0
-        {if(row in rows, do: order, else: List.insert_at(order, at, row)), row}
-      end)
-
-    order
   end
 
   # The input the event names, by the index its row has now
@@ -186,10 +163,11 @@ defmodule BrandoAdmin.Components.Form.Block.TableRows do
 
   # What the browser has of a row: nothing when it has another database row,
   # whose cells it posts by ids that are gone
-  defp posted_row(params, {:new, _index}, _rows), do: params
+  defp posted_row(params, "new-" <> _index, _rows), do: params
+  defp posted_row(_params, "gone-" <> _index, _rows), do: nil
 
   defp posted_row(params, at, rows) do
-    %{data: %{id: id} = data} = Enum.at(rows, at)
+    %{data: %{id: id} = data} = Enum.at(rows, String.to_integer(at))
 
     cond do
       to_string(params["id"]) == to_string(id) -> params

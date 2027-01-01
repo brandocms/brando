@@ -10,6 +10,7 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
   alias Brando.Blueprint.Forms.Input
   alias Brando.Blueprint.Sensitive
   alias Brando.EditSession.Entry
+  alias Brando.EditSession.Rows, as: Registers
   alias Brando.EditSession.Text
   alias Brando.Type.I18nString
   alias BrandoAdmin.Components.Form.LockedFields
@@ -213,7 +214,7 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
         reduce: params do
       acc ->
         languages = for {{^field, language}, _} <- member.visible, do: language
-        stored = translations(Map.get(member.entry, field))
+        stored = Registers.languages(Map.get(member.entry, field))
         Map.put(acc, name, Map.merge(stored, Map.take(posted, languages)))
     end
   end
@@ -364,7 +365,7 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
         do: Map.put(operation(member, key, value, :action, nil), :order, nil)
   end
 
-  defp read(source, {field, lang}), do: translations(Changeset.get_field(source, field))[lang] || ""
+  defp read(source, {field, lang}), do: Registers.languages(Changeset.get_field(source, field))[lang] || ""
 
   defp read(source, field) do
     case Keyword.has_key?(source.errors, field) && Map.fetch(source.params || %{}, to_string(field)) do
@@ -413,13 +414,6 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
 
   defp validated_param(%{action: :validate, params: params}, key) when is_map(params), do: fetch(params, key)
   defp validated_param(_, _), do: :error
-
-  defp translations(value) do
-    case I18nString.cast(value) do
-      {:ok, values} -> values
-      :error -> %{}
-    end
-  end
 
   defp operation(member, key, value, source, identity) do
     initial = Text.stored(member.entry, key)
