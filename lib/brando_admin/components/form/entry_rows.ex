@@ -191,7 +191,9 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
       ctx = context(socket, registers: %{})
       shown = Rows.snapshot(Changeset.change(ctx.entry), lists(socket), ctx.names)
       edits = Changes.changeset(ctx, changeset, shown, source: :default, names: names)
-      layer = apply_edits(%{}, edits, %{client(socket) | user_id: nil}, 0)
+      # A new entry's are as if this editor had made them: nobody else has the entry
+      client = if match?({:version, _id}, names), do: %{client(socket) | user_id: nil}, else: client(socket)
+      layer = apply_edits(%{}, edits, client, 0)
       put_state(socket, %{Rows.keep_records(ctx.state, changeset, lists(socket)) | layer: layer})
     end
   end
