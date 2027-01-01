@@ -494,8 +494,14 @@ defmodule Brando.Content.Transfer do
         %{field | entry: Catalog.load!(field.destination.schema, field.destination.id, actor, :update)}
       end)
 
-    Repo.insert!(plan_receipt(plan, before, after_fields, bindings, actor))
+    insert_receipt!(plan_receipt(plan, before, after_fields, bindings, actor))
   end
+
+  @doc """
+  Stores `receipt`, and gives it without `before`, as it is loaded. A query is logged with
+  its values where the level is debug, and this one isn't.
+  """
+  def insert_receipt!(receipt), do: %{Repo.insert!(receipt, log: false) | before: nil}
 
   # A module put in the trash since the preview is refused by name, before
   # the preview is taken again, which would find only that something changed

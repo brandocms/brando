@@ -98,7 +98,8 @@ defmodule Brando.Content.TransferTest do
     refute Enum.any?(plan.dependencies, &(&1.dependency["source_id"] == image.id && &1.dependency["kind"] == "image"))
     assert {:ok, receipt} = Transfer.apply(plan, c.user)
     assert map_size(receipt.after) == 1
-    refute Map.has_key?(receipt.before, parent_key)
+    before_import = Repo.one!(from r in Receipt, where: r.id == ^receipt.id, select: r.before)
+    refute Map.has_key?(before_import, parent_key)
     created = Repo.get!(Page, receipt.after[source_key]["id"])
     assert created.parent_id == c.target.id
     assert before == Transfer.EntryCodec.fingerprint(Transfer.EntryCodec.load!(Page, c.target.id, c.user))

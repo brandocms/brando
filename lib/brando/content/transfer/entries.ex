@@ -748,7 +748,7 @@ defmodule Brando.Content.Transfer.Entries do
 
     after_entries = Map.new(saved, &{&1.source["key"], after_snapshot(&1, actor)})
 
-    receipt = %Receipt{
+    Transfer.insert_receipt!(%Receipt{
       id: plan.id,
       package_id: plan.archive.bundle["id"],
       fingerprint: plan.fingerprint,
@@ -775,10 +775,7 @@ defmodule Brando.Content.Transfer.Entries do
             do: %{"kind" => kind, "id" => bindings[token].id, "sha256" => dep["original"]["sha256"]}
           )
       }
-    }
-
-    # A query is logged with its values where the level is debug
-    Repo.insert!(receipt, log: false)
+    })
   end
 
   # A module put in the trash since the preview is refused by name, before

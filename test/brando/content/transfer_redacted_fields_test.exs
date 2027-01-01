@@ -60,6 +60,7 @@ defmodule Brando.Content.TransferRedactedFieldsTest do
     receipt
   end
 
+  defp before(%{id: id}), do: Repo.one!(from r in Receipt, where: r.id == ^id, select: r.before)
   defp links(station), do: for(link <- saved(station).links, do: {link.service, link.place, link.secret})
   defp saved(%{id: id}), do: Station |> Repo.get!(id) |> Repo.preload([:doors, :keeper])
 
@@ -233,8 +234,9 @@ defmodule Brando.Content.TransferRedactedFieldsTest do
 
       receipt = import_bundle(bundle, target, user)
       # It has the values for the recovery alone
-      assert [%{before: nil}] = Transfer.history(user)
-      for value <- @values, do: refute(inspect(receipt, limit: :infinity) =~ value)
+      assert {nil, [%{before: nil}]} = {receipt.before, Transfer.history(user)}
+      assert inspect(before(receipt), limit: :infinity) =~ "front-key"
+      for value <- @values, do: refute(inspect(%{receipt | before: before(receipt)}, limit: :infinity) =~ value)
       assert [%{label: "Gate", key: nil, hinges: [%{pin: nil}]}, %{label: "Back", key: "back-key"}] = saved(station).doors
 
       # One that somebody has set since
@@ -297,8 +299,7 @@ defmodule Brando.Content.TransferRedactedFieldsTest do
     # It wrote the bundle's code. Its receipt says nothing of that, nor of a password
     station |> saved() |> Ecto.Changeset.change(code: "theirs") |> Repo.update!()
     [{key, _}] = Enum.to_list(receipt.after)
-    before = Repo.one!(from r in Receipt, where: r.id == ^receipt.id, select: r.before)
-    {"relay-pass", before} = pop_in(before, [key, "entry", "data", "attributes", "relay_password"])
+    {"relay-pass", before} = pop_in(before(receipt), [key, "entry", "data", "attributes", "relay_password"])
     {_digest, later} = pop_in(receipt.after, [key, "held"])
     Repo.update_all(from(r in Receipt, where: r.id == ^receipt.id), set: [before: before, after: later])
 
