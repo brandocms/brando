@@ -1,0 +1,187 @@
+defmodule BrandoAdmin.ShownFromStoreTest do
+  # A block is drawn from what the block field holds as it is now: one that the editor on
+  # the website goes back to.
+  #
+  # Grouped, one at a time: ProposalFixtures' module saves broadcast to every open form.
+  use Brando.LiveCase, async: true, group: :shared_locks
+
+  import Brando.EditSessionEditors, only: [await: 1]
+
+  alias Brando.BlockFixtures
+  alias Brando.ProposalFixtures, as: Fixtures
+
+  @text ~w(child_block refs 0 data data text)
+  @root_text ~w(entry_block block refs 0 data data text)
+  @size ~w(child_block vars 0 value)
+
+  setup %{current_user: user} do
+    text =
+      Fixtures.module!(user, "Text", "{% ref refs.body %}",
+        refs: [
+          Fixtures.ref("body", %{type: "text", data: %{text: "Default", footnotes: true, footnote_module_set: "all"}})
+        ]
+      )
+
+    options = [%{label: "Half", value: "half"}, %{label: "Full", value: "full"}]
+    size = %{type: "select", key: "size", label: "Size", value: "half", options: options}
+    sized = Fixtures.module!(user, "Sized", "{{ size }}", vars: [size])
+    page = Factory.insert(:page, creator: user, title: "Blocks", uri: "blocks-#{System.unique_integer([:positive])}")
+    {:ok, page: page, text: text, sized: sized}
+  end
+
+  describe "a block gone back to in the editor on the website" do
+    setup do
+      put_test_env(Brando.FrontendEdit, enabled: true)
+    end
+
+    test "is as it was left, and so is one in the container it is seen with", c do
+      roots!(c, [
+        text(c, "first", "First"),
+        container("box", [text(c, "one", "One"), text(c, "two", "Two"), container("in", [text(c, "deep", "Deep")])])
+      ])
+
+      view = focused(c, "first")
+      set(view, "first", @root_text, "<p>Mine</p>")
+      select(view, "one")
+      set(view, "one", @text, "<p>Mine too</p>")
+      select(view, "deep")
+      set(view, "deep", @text, "<p>Mine as well</p>")
+
+      select(view, "one")
+      assert shown(view, "one", @text) == "<p>Mine too</p>"
+      select(view, "first")
+      assert shown(view, "first", @root_text) == "<p>Mine</p>"
+      select(view, "deep")
+      assert shown(view, "deep", @text) == "<p>Mine as well</p>"
+
+      select(view, "box")
+      assert drawn(view) == ~w(box one two in deep)
+      assert shown(view, "one", @text) == "<p>Mine too</p>"
+      assert shown(view, "deep", @text) == "<p>Mine as well</p>"
+
+      # From the container to one in it, and back
+      set(view, "one", @text, "<p>Mine again</p>")
+      select(view, "two")
+      select(view, "box")
+      assert shown(view, "one", @text) == "<p>Mine again</p>"
+    end
+
+    test "has what a colleague changed in it meanwhile, and the blocks they put in", c do
+      roots!(c, [container("box", [text(c, "one", "One"), text(c, "two", "Two")])])
+      view = focused(c, "one")
+      select(view, "two")
+
+      colleague = c |> colleague() |> open()
+      set(colleague, "one", @text, "<p>Theirs</p>")
+      click(colleague, "one", "duplicate_block")
+      assert ["box", "one", copy, "two"] = drawn(colleague)
+
+      select(view, "one")
+      await(fn -> shown(view, "one", @text) == "<p>Theirs</p>" end)
+      select(view, "box")
+      assert drawn(view) == ["box", "one", copy, "two"]
+      assert shown(view, copy, @text) == "<p>Theirs</p>"
+    end
+
+    test "is as it was left when a colleague took it out and put it back", c do
+      roots!(c, [text(c, "one", "One"), text(c, "two", "Two")])
+      view = focused(c, "one")
+      set(view, "one", @root_text, "<p>Mine</p>")
+
+      colleague = c |> colleague() |> open()
+      click(colleague, "one", "delete_block")
+      await(fn -> drawn(view) == [] end)
+      colleague |> element("[data-testid=block-bin] .block-bin-undo") |> render_click()
+      await(fn -> drawn(view) == ["one"] end)
+      assert shown(view, "one", @root_text) == "<p>Mine</p>"
+    end
+
+    test "has the blocks of its notes as they were left, and those added there", c do
+      owner = c |> text("owner", ~s(<p>Body<sup data-footnote-uid="note">•</sup></p>)) |> Map.put("children", [note(c)])
+      roots!(c, [container("box", [owner, text(c, "other", "Other")])])
+
+      view = focused(c, "owner")
+      set(view, "inner", @size, "full")
+      click(view, "inner", "duplicate_block")
+      assert ["inner", copy] = notes = in_note(view)
+
+      select(view, "other")
+      select(view, "owner")
+      assert in_note(view) == notes
+      assert shown(view, "inner", @size) == "full"
+      assert shown(view, copy, @size) == "full"
+    end
+  end
+
+  ## The page
+
+  defp open(c) do
+    {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
+    await_selector(view, "#block-field-blocks")
+    view
+  end
+
+  defp colleague(c) do
+    user = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
+    %{c | conn: log_in_user(Phoenix.ConnTest.build_conn(), user)}
+  end
+
+  # The editor on the website, at a block
+  defp focused(c, uid) do
+    {view, _html} = live_form(c.conn, "/admin/frontend-edit?uid=#{uid}")
+    await_selector(view, ".focus-target[data-block-uid='#{uid}']")
+    view
+  end
+
+  defp select(view, uid) do
+    view |> element("#frontend-editor") |> render_hook("select", %{"uid" => uid})
+    await_selector(view, ".focus-target[data-block-uid='#{uid}']")
+    settle(view)
+  end
+
+  defp drawn(view), do: attributes(view, ~s|[phx-hook="Brando.Block"]:not(.ref_block)|, "data-block-uid")
+  defp in_note(view), do: attributes(view, "#block-slot-drawer-note [data-parent_uid]", "data-uid")
+
+  defp attributes(view, selector, name),
+    do: view |> render() |> Floki.parse_document!() |> Floki.attribute(selector, name)
+
+  defp shown(view, uid, [form | _] = path), do: view |> render() |> form_params("##{form}_form-#{uid}") |> get_in(path)
+
+  defp set(view, uid, [form | _] = path, value) do
+    selector = "##{form}_form-#{uid}"
+    params = view |> render() |> form_params(selector) |> put_in(path, value) |> Map.put("_target", path)
+    view |> element(selector) |> render_change(params)
+    settle(view)
+  end
+
+  defp click(view, uid, event, which \\ "") do
+    view |> element("#block-#{uid}-dropdown button[phx-click=#{event}]#{which}") |> render_click()
+    settle(view)
+  end
+
+  ## Rows
+
+  defp roots!(c, roots) do
+    for {params, n} <- Enum.with_index(roots), do: BlockFixtures.insert_root!(c.current_user, c.page, n, params)
+  end
+
+  defp container(uid, children), do: %{"uid" => uid, "type" => "container", "children" => children}
+
+  defp text(c, uid, text) do
+    text = if String.starts_with?(text, "<"), do: text, else: "<p>#{text}</p>"
+    data = %{"text" => text, "footnotes" => true, "footnote_module_set" => "all"}
+    ref = %{"uid" => "ref-#{uid}", "name" => "body", "data" => %{"type" => "text", "data" => data}}
+    %{"uid" => uid, "module_id" => c.text.id, "refs" => [ref]}
+  end
+
+  defp sized(c, uid) do
+    options = [%{"label" => "Half", "value" => "half"}, %{"label" => "Full", "value" => "full"}]
+    size = %{"type" => "select", "key" => "size", "label" => "Size", "value" => "half", "options" => options}
+    %{"uid" => uid, "module_id" => c.sized.id, "vars" => [size]}
+  end
+
+  defp note(c) do
+    slot = %{"uid" => "note", "type" => "slot", "slot_kind" => "footnote", "slot_name" => "body"}
+    Map.merge(slot, %{"slot_module_set" => "all", "children" => [sized(c, "inner")]})
+  end
+end

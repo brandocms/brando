@@ -361,6 +361,7 @@ defmodule BrandoAdmin.Components.Form.Block do
   end
 
   def update(assigns, socket) do
+    socket = follow_focus(socket, assigns)
     # After first mount this block owns its form exclusively — a parent
     # re-render must never overwrite local editing state with the parent's
     # seed copy (the historical clobber/FK-wipe class). Structural and shared
@@ -1737,16 +1738,29 @@ defmodule BrandoAdmin.Components.Form.Block do
   defp held_children(children), do: children
 
   defp do_assign_children(%{assigns: %{children: children}} = socket) do
-    current_user_id = socket.assigns.current_user_id
     children = held_children(children)
 
-    children_forms =
-      Map.new(children, &{extract_uid(&1), to_change_form(&1, %{}, current_user_id)})
-
     socket
-    |> assign(:children_forms, children_forms)
+    |> assign(:children_forms, child_seeds(socket, children))
     |> assign_new(:block_list, fn -> Enum.map(children, &extract_uid(&1)) end)
   end
+
+  # Frontend edit mode: the selection has moved, and this block draws others of those in
+  # it than before. They mount from `children`, which are what the store has now: the
+  # forms it has are from before they were edited. One that stays on the page has read
+  # its form and keeps what it has.
+  defp follow_focus(
+         %{assigns: %{block_initialized: true, focus: was}} = socket,
+         %{focus: focus, children: [_ | _]} = assigns
+       )
+       when focus != was do
+    update(socket, :children_forms, &Map.merge(&1, child_seeds(socket, held_children(assigns.children))))
+  end
+
+  defp follow_focus(socket, _assigns), do: socket
+
+  defp child_seeds(%{assigns: %{current_user_id: user_id}}, children),
+    do: Map.new(children, &{extract_uid(&1), to_change_form(&1, %{}, user_id)})
 
   defp extract_uid(%{uid: uid}), do: uid
 

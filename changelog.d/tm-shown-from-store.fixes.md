@@ -1,0 +1,1 @@
+- In the editor on the website, a block that you go back to is as you left it. Before, it showed what it had when the editor opened, and typing in it could bring that back.

@@ -838,6 +838,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     # On the first update no block has mounted yet: a session state shown
     # now only needs seed forms.
     mounted? = !!socket.assigns[:blocks_initialized]
+    was = socket.assigns[:focus]
 
     socket
     |> assign(assigns)
@@ -850,11 +851,22 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> assign_new(:current_user_superuser, fn -> Brando.Authorization.Boundary.superuser?(assigns.current_user) end)
     |> initialize_blocks(assigns)
     |> maybe_join_session(mounted?)
+    |> follow_focus(was)
     |> assign_module_set()
     |> assign_new(:templates, fn -> [] end)
     |> maybe_assign_starting_modules()
     |> then(&{:ok, &1})
   end
+
+  # Frontend edit mode draws the selected block and those it is in, no others. One that is
+  # drawn because the selection has moved mounts from what the store has now. In a root that
+  # stays, each block hands on what it is given here (`Block`, `follow_focus/2`).
+  defp follow_focus(%{assigns: %{focus: %{root: root} = focus, block_ops: ops}} = socket, was)
+       when was != nil and focus != was do
+    if root in ops.order, do: put_seed_form(socket, root, materialized_form(socket, ops, root)), else: socket
+  end
+
+  defp follow_focus(socket, _was), do: socket
 
   defp initialize_blocks(%{assigns: %{blocks_initialized: true}} = socket, _assigns), do: socket
 
@@ -3371,21 +3383,16 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     do: socket |> root_changeset(socket.assigns.block_ops, root_uid) |> Changeset.get_assoc(:block, :struct)
 
   # The mounted root takes its new form through `replace_form`. Its seed
-  # is only read when it mounts again, and writing `@seed_forms` would
-  # re-render every root's shell (AGENTS.md: derived assigns) — so it is left
-  # alone, except in frontend edit mode, where a root mounts again whenever
-  # the selection moves to it.
+  # is only read when it mounts, and writing `@seed_forms` would re-render
+  # every root's shell (AGENTS.md: derived assigns) — so it is left alone.
   defp replace_root_from_store(socket, root_uid, remount \\ true, targets \\ []) do
     form = materialized_form(socket, socket.assigns.block_ops, root_uid)
 
     # A structural refresh in the same batch subsumes all field updates.
     # Materialize once, through the same row-identity pass as a root refresh.
-    socket =
-      if targets == [] or root_uid in targets or not is_nil(socket.assigns.focus),
-        do: replace_block(socket, root_uid, form, remount, true),
-        else: replace_fields(socket, root_uid, form, remount, targets)
-
-    if socket.assigns.focus, do: put_seed_form(socket, root_uid, form), else: socket
+    if targets == [] or root_uid in targets,
+      do: replace_block(socket, root_uid, form, remount, true),
+      else: replace_fields(socket, root_uid, form, remount, targets)
   end
 
   defp replace_fields(socket, root_uid, form, remount, targets) do

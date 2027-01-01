@@ -757,7 +757,9 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   parent blocks iterate their `@block_list`. `@seed_forms`/`@children_forms` are
   uid-keyed maps read once at a component's first mount — put on insert, drop on
   delete, never reordered, never reconciled. There is no parallel ordered form list —
-  do not reintroduce one.
+  do not reintroduce one. In the editor on the website a block mounts whenever the
+  selection moves to it: its root's seed is made anew from the store then, and each
+  block on the way hands on what it is given (`follow_focus` in both components).
 - **The ONLY sanctioned parent→child form handoff after mount is `replace_form`**
   (cascades down the tree): used post-save (re-seed with fresh db ids) and when other
   editors' ops arrive. Anything else re-introduces the clobber/FK-wipe class.
