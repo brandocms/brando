@@ -477,7 +477,6 @@ defmodule Brando.EditSession.Text do
   end
 
   defp decision({:outside, writes}, key, field, value), do: outside(key, field, value, writes)
-  defp decision(:outside, key, field, value), do: outside(key, field, value, [])
 
   defp decision({:save, _, _}, _, %{rev: 0}, _), do: :take
 
