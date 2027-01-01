@@ -74,7 +74,8 @@ const keep = (from, to) => {
 }
 
 export default function pendingInputs({
-  now = () => Date.now(), activeElement = () => document.activeElement, unheard = () => false, holds = () => true,
+  now = () => Date.now(), activeElement = () => document.activeElement, onPage = id => document.getElementById(id),
+  unheard = () => false, holds = () => true,
 } = {}) {
   const lastInput = new WeakMap()
   const typedValues = new WeakMap()
@@ -85,6 +86,8 @@ export default function pendingInputs({
   const rendered = new WeakMap()
   // block uid → [{ name, held, value, server, typed, focus }], from a block that went
   const carried = new Map()
+  // When the connection was last lost
+  let lostAt = -Infinity
   const clear = () => {
     carried.clear()
     focusedEl = null
@@ -124,6 +127,9 @@ export default function pendingInputs({
     lastInput.delete(input)
     typedValues.delete(input)
   }
+
+  // Nothing typed before this is on its way, so no echo of it will come
+  const lost = () => { lostAt = now() }
 
   // `reply` resolves when the server has answered a push that carries `input`. Only that
   // of the latest one does: a patch can show identical HTML before we send it, and typing
@@ -174,10 +180,12 @@ export default function pendingInputs({
     const active = activeElement()
 
     // A page that is back is drawn with what was saved, before the server has heard
-    // what was typed here. Its answer says what the input has then.
-    if (unheard(from, to)) {
-      retain(from, to)
-      keep(from, to)
+    // what was typed here. Its answer says what the input has then. While a form or an
+    // input waits for an answer, `from` is a copy that LiveView keeps what it draws in.
+    const shown = from.isConnected === false ? onPage(from.id) ?? from : from
+    if (unheard(shown, to)) {
+      retain(shown, to)
+      keep(shown, to)
       return
     }
 
@@ -206,7 +214,7 @@ export default function pendingInputs({
       return
     }
 
-    const own = (typedValues.get(from) || []).includes(to.value)
+    const own = lastInput.get(from) > lostAt && !!typedValues.get(from)?.includes(to.value)
     if (!own) serverValue.set(from, { value: to.value, at: now() })
 
     if (richText && (own || unanswered.has(from))) keep(from, to)
@@ -293,5 +301,5 @@ export default function pendingInputs({
     blurred = { el: new WeakRef(el), at: now() }
   }
 
-  return { typed, pushed, sent, answered, patching, keepsRichText, left, went, came, turned, focused, unfocused, clear }
+  return { typed, pushed, sent, answered, lost, patching, keepsRichText, left, went, came, turned, focused, unfocused, clear }
 }

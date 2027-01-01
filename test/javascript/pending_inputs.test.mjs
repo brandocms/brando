@@ -182,6 +182,43 @@ test("a rich text input keeps what was typed against an older own value, and not
   assert.equal(el.value, '<p>Theirs</p>')
 })
 
+test('a page that is back takes what it had stored before the connection went, and no echo from before typing again', () => {
+  const { clock, inputs } = setup()
+  const el = input('<p>Saved</p>', { richText: true })
+  clock.active = el.editor.focus = {}
+  const type = value => { clock.now += 10; el.value = value; inputs.typed(el) }
+  type('<p>Saved and more</p>')
+  inputs.sent(el, { then: done => done() })
+
+  clock.now += 10
+  inputs.lost()
+  // The saved entry first, then what the session has
+  for (const value of ['<p>Saved</p>', '<p>Saved and more</p>']) {
+    assert.equal(patch(inputs, el, value).value, value)
+    el.value = value
+  }
+
+  type('<p>Saved and more here</p>')
+  assert.equal(patch(inputs, el, '<p>Saved and more</p>').value, '<p>Saved and more here</p>')
+})
+
+// LiveView draws into a copy of a form or an input that waits for an answer, and the one on
+// the page gets it after that
+test('what the page holds goes in the copy that is drawn in while an answer is waited for', () => {
+  const main = new EventTarget()
+  const field = Object.assign(input('Saved, and in the gap'), { id: 'title', isConnected: true, form: main, dataset: { entryObserved: 'saved' } })
+  const copy = Object.assign(input('Saved'), { id: 'title', isConnected: false, form: new EventTarget(), dataset: { entryObserved: 'saved' } })
+  let waits = true
+  const inputs = pendingInputs({ activeElement: () => null, onPage: id => id === 'title' ? field : null, unheard: el => waits && el === field })
+  const to = { value: 'Saved', dataset: { entryObserved: 'another' }, setAttribute() {} }
+  inputs.patching(copy, to)
+  assert.equal(to.value, 'Saved, and in the gap')
+  assert.equal(to.dataset.entryRetained, 'saved')
+  assert.ok(main.brandoRetained, 'the form on the page sends what it was typed over')
+  waits = false
+  assert.equal(patch(inputs, copy, "A colleague's").value, "A colleague's")
+})
+
 test('inputs outside blocks and without the focus are left to LiveView', () => {
   const { clock, inputs } = setup()
   const outside = { ...input('Mine'), closest: () => null }

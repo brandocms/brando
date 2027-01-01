@@ -48,7 +48,13 @@ test.describe('A page that is back from a server that stopped', () => {
     'the title': { open: openPage, of: page => page.getByLabel('Title', { exact: true }) },
     'a rich text in a row': { open: openArticle, of: page => editorOf(quoteRows(page).nth(1)) },
   }
-  const textOf = field => field.evaluate(el => el.value ?? el.innerText.trim())
+  // On the screen, and for a rich text in the input its editor writes to as well
+  const textOf = field => field.evaluate(el => {
+    const text = el.value ?? el.innerText.trim()
+    const input = el.closest('[phx-hook="Brando.TipTap"]')?.querySelector('.tiptap-text')
+    const held = input && new DOMParser().parseFromString(input.value, 'text/html').body.textContent.trim()
+    return !input || held === text ? text : `${text} (in the input: ${held})`
+  })
   const write = async (page, { of, enter = page => of(page).click() }, text) => {
     await enter(page)
     await page.keyboard.press(caretTo.end)
@@ -64,20 +70,22 @@ test.describe('A page that is back from a server that stopped', () => {
     for (const page of pages) await restoreConnection(page)
   }
 
-  for (const [name, field] of Object.entries(fields)) {
-    test(`${name} shows all that was written`, async ({ page }) => {
+  const cases = [...Object.keys(fields).map(name => [name, ' [in the gap]']), ['a rich text in a block', '']]
+  for (const [name, gap] of cases) {
+    test(`${name} shows all that was written${gap ? '' : ', with nothing in the gap'}`, async ({ page }) => {
+      const field = fields[name]
       const entry = await field.open(page)
       const saved = await textOf(field.of(page))
       await write(page, field, ' [before]')
       await workStored(page)
       await stop(entry, page)
-      await page.keyboard.type(' [in the gap]')
+      await page.keyboard.type(gap)
       await start(page)
       await workStored(page)
-      expect(await textOf(field.of(page))).toBe(`${saved} [before] [in the gap]`)
+      await expect.poll(() => textOf(field.of(page))).toBe(`${saved} [before]${gap}`)
       await page.keyboard.type(' [after]')
       await workStored(page)
-      const all = `${saved} [before] [in the gap] [after]`
+      const all = `${saved} [before]${gap} [after]`
       await expect.poll(() => textOf(field.of(page))).toBe(all)
       const written = entrySaved(page)
       await page.keyboard.press('ControlOrMeta+s')

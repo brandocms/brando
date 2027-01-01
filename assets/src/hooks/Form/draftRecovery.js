@@ -277,6 +277,7 @@ export default function draftRecovery(hook) {
       hook.js().addClass(hook.el, 'draft-offline')
       away = true
       buffer.lost()
+      pendingInputs.lost()
       showPending()
     },
     reconnected() {
