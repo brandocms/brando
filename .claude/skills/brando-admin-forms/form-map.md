@@ -67,8 +67,7 @@ made), `put_rows` in
 `cast_entry_edit`, `put_row_lists` and `cast_remote` (into the form),
 `follow_changed_rows` (blocks and preview), `follow_focused_row` and
 `follow_rows` (the focus, drawers and uploads), `input_path` and `in_its_row`
-(where the row an input names is), `field_name` (an input's name in the page), `cast_save` and
-`read_rows_again` (before a write), `record_written_rows` (after it),
+(where the row an input names is), `field_name` (an input's name in the page), `cast_save` (before a write), `record_written_rows` (after it),
 `"dismiss_loose_row"`, `tell_transformers` (before a save or a restore). The
 rest is in `Form.EntryRows`, `Form.UnsavedRows` and `Form.Rows`.
 
@@ -79,8 +78,9 @@ rest is in `Form.EntryRows`, `Form.UnsavedRows` and `Form.Rows`.
   `:refresh_entry`, `event: "append_embed"`, subform ops (`action: :update_entries`,
   `SubformHelpers.apply_op`).
 - Translations: `event: "session_version"` (another pending version), `"block_focused"`,
-  `"take_along"` (block fields the form hasn't). How the form is made again: `rebuild`,
-  `unedited`, `leave_in_hand`. A recovery copy: `apply_recovery_copy`. A block field
+  `"take_along"` (block fields the form hasn't). How the form is made again: `take_version`,
+  `take_ground`, `rebuild`, `unedited`, `leave_in_hand`, `keep_version` (independent by now),
+  `stand_on` (what is typed here was typed on). A recovery copy: `apply_recovery_copy`. A block field
   without a session: `event: "block_session"`.
 - Asset delivery from the UploadManager: `event: "entry_field_upload_complete"`,
   `deliver_entry_field_asset`, `commit_entry_field_asset`, `commit_selected_asset`,
