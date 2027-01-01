@@ -30,8 +30,11 @@ export function attach(field, reply, push, reset) {
   })
   if (tiptap) {
     field.binding = richText(doc, reply, push)
-    input.value = reply.value
-    tiptap.startEditor(field.binding, false, field.pendingClear)
+    tiptap.whenComposed(() => {
+      if (input.brandoText !== field) return
+      input.value = reply.value
+      tiptap.startEditor(field.binding, false, field.pendingClear)
+    })
   } else {
     if (field.waiting) {
       field.waiting = false

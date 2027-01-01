@@ -4,6 +4,7 @@ import { createDocument } from '@tiptap/core'
 import { EditorState, Selection } from '@tiptap/pm/state'
 import { readFootnoteLabels, renumberFootnotes } from '../../components/TipTap/extensions/Footnote'
 import { captureRange, mapRange } from '../../components/TipTap/selection'
+import { carryOver } from '../../components/TipTap/carryOver'
 import { linkClass } from '../../components/TipTap/extensions/Link'
 import { normalizeUrl } from '../../components/TipTap/urlPolicy'
 import { resolveCapabilities } from '../../components/TipTap/config'
@@ -32,9 +33,6 @@ export default app => ({
       if (!this._held && (this._instance || (this._session && this._sessionRoot.brandoSession))) this.restartEditor()
     }
     this._sessionRoot?.addEventListener('brando:text-session', this._sessionChanged)
-    this.el.addEventListener('brando:heard', () => {
-      if (this._instance && !this._input.brandoText && this._sessionRoot?.dataset.textSession) this.restartEditor()
-    })
     // Only block-owned fields defer editing. Ordinary Blueprint inputs keep
     // their toolbar and editor available as soon as the form opens.
     if (this.el.dataset.tiptapType === 'block' || this.el.closest('.blocks-wrapper, .block-slot-drawer')) {
@@ -119,27 +117,51 @@ export default app => ({
       // Children can mount before the containing Form hook.
       queueMicrotask(() => {
         const session = this._sessionRoot.brandoSession
-        if (this._destroyed || this._instance || this._input.brandoText?.tiptap === this) return
+        if (this._destroyed || (this._instance && !this._goes) || this._input.brandoText?.tiptap === this) return
         this._session = session
+        if (this._goes) this._before ??= this._editor.getHTML()
         if (!session?.bind(this._input, this)) this.startEditor()
       })
     } else this.startEditor()
   },
 
-  restartEditor() {
+  // The editor stays until the next one is there, and can be written in: for a shared text
+  // that is when the server has answered. But not when its input is another row's now, or
+  // the text is another.
+  restartEditor({ afresh = false } = {}) {
     if (this._destroyed || this._preview) return
-    const focused = this._editor?.isFocused
-    if (focused) this._restoreSelection = { from: this._editor.state.selection.from, to: this._editor.state.selection.to }
-    if (this._instance) unmount(this._instance)
-    this._editor = this._instance = this._collaboration = null
     this._session?.release(this._input)
     this._session = null
+    this._collaboration = null
     this._unsupported = false
-    this._activating = focused || this._activating
+    this._goes = !!this._instance
+    if (afresh) this.stopEditor()
     this.mount()
   },
 
+  // Gives what was in it, and what it had `before` it began to wait for the next
+  stopEditor() {
+    const editor = this._editor
+    const last = editor && { html: editor.getHTML(), doc: editor.getJSON(), before: this._before }
+    if (editor?.isFocused) {
+      const { from, to } = editor.state.selection
+      this._restoreSelection = { from, to }
+      this._activating = true
+    }
+    if (this._instance) unmount(this._instance)
+    this._editor = this._instance = this._before = null
+    this._goes = false
+    return last
+  },
+
+  // What is being composed in the editor comes first
+  whenComposed(action) {
+    if (this._editor?.view.composing) this.el.addEventListener('compositionend', () => queueMicrotask(action), { once: true })
+    else action()
+  },
+
   startEditor(collaboration, unsupported = false, onReady) {
+    const last = this.stopEditor()
     this._collaboration = collaboration
     this._unsupported = !!unsupported
     this._configuration = this.configuration()
@@ -165,7 +187,8 @@ export default app => ({
     this._instance = mount(TipTap, {
       target: this.el.querySelector('.tiptap-target'),
       props: {
-        collaboration, content: this._input.value || '', extensions: this.el.getAttribute('data-tiptap-extensions'), styles: this.el.dataset.tiptapStyles,
+        // Its own text as it is: HTML has no space at the end
+        collaboration, content: !collaboration && last && last.html === this._input.value ? last.doc : this._input.value || '', extensions: this.el.getAttribute('data-tiptap-extensions'), styles: this.el.dataset.tiptapStyles,
         labels: readJSON(this.el.dataset.tiptapLabels), labelMode: this.el.dataset.tiptapLabelMode || 'compact', typography: readJSON(this.el.dataset.tiptapTypography),
         accessibility: this._a11y(),
         onFocus: () => this.pushEditorEvent('focus', { field: this._field }),
@@ -195,7 +218,8 @@ export default app => ({
         onEditorCreated: editor => {
           this._editor = editor
           const restored = this._restoreSelection
-          if (restored) { editor.commands.setTextSelection(restored); this._restoreSelection = null }
+          const at = collaboration && last?.before != null ? this.carryOver(last) : pos => pos
+          if (restored) { editor.commands.setTextSelection({ from: at(restored.from), to: at(restored.to) }); this._restoreSelection = null }
           editor.on('transaction', ({ transaction }) => {
             this._linkRange = mapRange(this._linkRange, transaction)
             this._footnoteRange = mapRange(this._footnoteRange, transaction)
@@ -229,6 +253,14 @@ export default app => ({
       },
     })
     if (unsupported) this._instance.showError(unsupported)
+  },
+
+  carryOver({ before, doc }) {
+    const { schema, state, options, view } = this._editor
+    const { tr } = state
+    const at = carryOver(createDocument(before, schema, options.parseOptions), schema.nodeFromJSON(doc), tr)
+    if (tr.docChanged) view.dispatch(tr)
+    return at
   },
 
   // A nested RenderVar is a presentation component. Editor actions belong to
@@ -357,7 +389,7 @@ export default app => ({
     this.followInput()
     this.renderPreview()
     if (this._editor && this.configuration() !== this._configuration) {
-      if (this._collaboration) return this.restartEditor()
+      if (this._collaboration || this._goes) return this.restartEditor()
       // A schema/configuration change is deliberate (e.g. module preview).
       // Preserve the document, but do not replay history under different rules.
       const selection = this._editor.state.selection
@@ -544,7 +576,7 @@ export default app => ({
   remount() { this.replaceContent() },
 
   commitInput(onCommitted = () => {}) {
-    if (this._collaboration || this._unsupported) { onCommitted(); return }
+    if (this._collaboration || this._input.brandoText || this._unsupported) { onCommitted(); return }
     const input = this._input, form = input?.form
     if (!form || !this._editor || this._destroyed) return
     input.dispatchEvent(new CustomEvent(ONE_INPUT, { bubbles: true }))

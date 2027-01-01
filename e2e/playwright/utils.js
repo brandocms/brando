@@ -133,12 +133,28 @@ const liveConnection = page => (page.__liveConnection ??= { refused: false, sock
 
 const routeLiveSocket = async page => {
   const live = liveConnection(page)
+  let hold = null
+  const held = []
   await page.routeWebSocket(/\/live\/websocket/, ws => {
     if (live.refused) return ws.close({ code: 4001, reason: 'e2e: connection lost' })
     const server = ws.connectToServer()
     live.sockets.add({ ws, server })
+    server.onMessage(message => {
+      if (hold?.waits && String(message).includes(hold.from)) hold.begin()
+      if (hold && !hold.waits) held.push(() => ws.send(message))
+      else ws.send(message)
+    })
   })
   return {
+    // From the message that has `from` on, what the server sends waits until `release`.
+    // Resolves when that one is there.
+    holdFrom: from => new Promise(resolve => {
+      hold = { from, waits: true, begin() { hold.waits = false; resolve() } }
+    }),
+    release: () => {
+      hold = null
+      held.splice(0).forEach(send => send())
+    },
     // What the server sends no longer reaches the page, which goes on sending
     deafen: () => live.sockets.forEach(({ server }) => server.onMessage(() => {})),
     // The same once the server has said `last`. Resolves when it has said `unheard`.
