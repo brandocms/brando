@@ -18,7 +18,8 @@ defmodule Brando.Content.TransferLockedFieldsTest do
   alias Brando.Images.Crop
   alias Brando.Images.Image
   alias Brando.LockedProposalTest.{Note, Quote}
-  alias Brando.LockedTransferTest.{Author, Item, Sheet}
+  alias Brando.LockedTransferTest.{Author, Item, Member, Person, Sheet}
+  alias Brando.RowsTest.Tour
   alias Brando.Tenant.Storage
   alias Brando.Test.Users
   alias BrandoAdmin.Components.Form.LockedFields
@@ -77,9 +78,10 @@ defmodule Brando.Content.TransferLockedFieldsTest do
     end
   end
 
-  defp edited(%schema{id: id}, user, fun) do
+  defp edited(%schema{id: id}, user, fun, dependencies \\ %{}) do
     assert {:ok, exported} = Transfer.export([%{schema: schema, id: id}], user, media: false)
     edited = update_in(exported.bundle, ["entries", Access.at(0), "data"], fun)
+    edited = Map.update!(edited, "dependencies", &Map.merge(dependencies, &1))
     assert {:ok, binary} = Archive.export(edited, exported.files)
     assert {:ok, archive} = Transfer.read(binary)
     {archive, hd(edited["entries"])["key"]}
@@ -123,6 +125,7 @@ defmodule Brando.Content.TransferLockedFieldsTest do
 
   defp sheet(items, author \\ nil), do: Repo.insert!(%Sheet{title: "Sheet", items: items, author: author})
 
+  defp people(%{id: id}), do: (Sheet |> Repo.get!(id) |> Repo.preload(:people)).people
   defp items(%{id: id}), do: (Sheet |> Repo.get!(id) |> Repo.preload(:items)).items
 
   defp gallery(images \\ [image().id]) do
@@ -330,6 +333,63 @@ defmodule Brando.Content.TransferLockedFieldsTest do
                ) == before
       end
 
+      test "people whose inputs are all locked keep theirs, and one that is added has the default" do
+        user = user(:editor, unquote(mode))
+        [one, two, three] = for _ <- 1..3, do: Factory.insert(:page, creator: user).id
+        people = for {id, n} <- Enum.with_index([one, two]), do: %Person{page_id: id, credit: "#{n}", sequence: n}
+        %{people: [first, second]} = sheet = Repo.insert!(%Sheet{title: "Sheet", people: people})
+        other = Repo.insert!(%Sheet{title: "Other", people: [%Person{page_id: three, sequence: 0}]})
+        target = &%{&1 => %{"mode" => "update", "id" => sheet.id}}
+        people = fn -> for person <- people(sheet), do: {person.id, person.page_id, person.credit} end
+
+        {archive, key} = rows_bundle(sheet, user, "people", [{0, %{"credit" => "Imported"}}, {1, %{}}])
+        plan = plan(archive, target.(key), user)
+        assert lost(plan) == []
+        assert {:ok, _} = Transfer.apply(plan, user)
+        assert people.() == [{first.id, one, "0"}, {second.id, two, "1"}]
+
+        # The first is out, and another is in
+        {%{bundle: %{"entries" => [%{"data" => data}], "dependencies" => dependencies}}, _} = edited(other, user, & &1)
+        [added] = data["owned"]["people"]
+
+        {archive, key} =
+          edited(
+            sheet,
+            user,
+            fn data -> update_in(data, ["owned", "people"], fn [_, second] -> [second, added] end) end,
+            dependencies
+          )
+
+        plan = plan(archive, target.(key), user)
+        assert lost(plan) == [{{:people, 1, :credit}, "0"}]
+        assert {:ok, _} = Transfer.apply(plan, user)
+        assert [{id, ^two, "1"}, {_, ^three, "Desk"}] = people.()
+        assert id == second.id
+      end
+
+      # The form shows a role, and not whose it is
+      test "a row that points at another record is another row" do
+        user = user(:editor, unquote(mode))
+        pages = for _ <- 1..2, do: Factory.insert(:page, creator: user).id
+        crew = for {id, n} <- Enum.with_index(pages), do: %Member{page_id: id, role: "Cook", credit: "#{n}", sequence: n}
+        %{crew: [first, second]} = sheet = Repo.insert!(%Sheet{title: "Sheet", crew: crew})
+        {archive, key} = rows_bundle(sheet, user, "crew", [{1, %{}}, {0, %{}}])
+        plan = plan(archive, %{key => %{"mode" => "update", "id" => sheet.id}}, user)
+        assert {:ok, _} = Transfer.apply(plan, user)
+        crew = Sheet |> Repo.get!(sheet.id) |> Repo.preload(:crew) |> Map.fetch!(:crew)
+        assert for(member <- crew, do: {member.id, member.credit}) == [{second.id, "1"}, {first.id, "0"}]
+      end
+
+      test "a record that is locked by its key needs no place here" do
+        user = user(:editor, unquote(mode))
+        [home, page, stand_in] = for _ <- 1..3, do: Factory.insert(:page, creator: user).id
+        crew = [%Member{page_id: page, stand_in_id: stand_in, role: "Cook", sequence: 0}]
+        sheet = Repo.insert!(%Sheet{title: "Sheet", home_id: home, crew: crew})
+        {archive, key} = edited(sheet, user, & &1)
+        assert {:ok, plan} = Transfer.preview(archive, %{key => %{"mode" => "update", "id" => sheet.id}}, user, [])
+        assert for(%{dependency: dependency} <- plan.dependencies, do: dependency["source_id"]) == [page]
+      end
+
       # A bundle writes such a text anew, with the address the entry has here now
       test "a row is told by a text with a link to an entry" do
         user = user(:editor, unquote(mode))
@@ -499,6 +559,43 @@ defmodule Brando.Content.TransferLockedFieldsTest do
   end
 
   describe "LockedFields.identify_rows/3" do
+    # Two rows are the same when they have the same in every input that some form leaves
+    # open and point at the same records. Of each case: the relation, what is stored, what
+    # the bundle has, and which of the stored ones each of those is. What is locked is
+    # another in all of them.
+    for {name, relation, stored, rows, expected} <- [
+          {"all locked, told by the record they point at", :people, [%{page_id: 1}, %{page_id: 2}],
+           [%{page_id: 2}, %{page_id: 3}, %{page_id: 1}], [1, nil, 0]},
+          {"all locked, and nothing to tell them by", :seals, [%{}, %{}], [%{}, %{}, %{}], [0, 1, nil]},
+          {"a record and an input", :crew, [%{page_id: 1, role: "Cook"}, %{page_id: 2, role: "Cook"}],
+           [%{page_id: 2, role: "Cook"}, %{page_id: 1, role: "Host"}, %{page_id: 1, role: "Cook"}], [1, nil, 0]},
+          {"no record, and an input", :crew, [%{role: "Cook"}, %{role: "Host"}], [%{role: "Host"}, %{role: nil}],
+           [1, nil]},
+          {"two alike", :crew, [%{page_id: 1, role: "Cook"}, %{page_id: 1, role: "Cook"}],
+           [%{page_id: 1, role: "Cook"}, %{page_id: 1, role: "Cook"}, %{page_id: 1, role: "Cook"}], [0, 1, nil]},
+          {"none stored", :crew, [], [%{page_id: 1, role: "Cook"}], [nil]},
+          {"none in the bundle", :crew, [%{page_id: 1, role: "Cook"}], [], []},
+          {"no input locked, which an import replaces as they are", :stops, [%{label: "One"}], [%{label: "One"}], [nil]}
+        ] do
+      @tag relation: relation, stored: stored, rows: rows, expected: expected
+      test name, %{relation: relation} = c do
+        schema = if relation == :stops, do: Tour, else: Sheet
+        %{related: related} = schema.__schema__(:association, relation) || schema.__schema__(:embed, relation)
+        locked = &Map.take(%{credit: &1, mark: &1, stand_in_id: &2}, related.__schema__(:fields))
+
+        stored =
+          for {row, n} <- Enum.with_index(c.stored),
+              do: struct!(related, row |> Map.merge(locked.("Ann", 8)) |> Map.put(:id, n))
+
+        rows =
+          for row <- c.rows,
+              do: row |> Map.merge(locked.("Imported", 9)) |> Map.new(fn {key, value} -> {to_string(key), value} end)
+
+        params = LockedFields.identify_rows(%{to_string(relation) => rows}, schema, struct!(schema, [{relation, stored}]))
+        assert Enum.map(params[to_string(relation)], & &1["id"]) == c.expected
+      end
+    end
+
     defp identified(rows, quotes) do
       quotes = for {quote, n} <- Enum.with_index(quotes), do: %{quote | id: "row-#{n}"}
       LockedFields.identify_rows(%{"quotes" => rows}, Note, %Note{quotes: quotes})["quotes"]

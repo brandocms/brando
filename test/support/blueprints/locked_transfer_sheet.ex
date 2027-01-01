@@ -2,6 +2,8 @@
 # are locked for anyone but a superuser (TransferLockedFieldsTest): in its items `cover`,
 # the gallery `plans` and `minutes`, which may not be shown, and in its one author `phone`.
 # Its people are a list of pages, each with a locked `credit` (Proposals.LockedFieldsTest).
+# So are its crew, which have an open `role` and a locked `stand_in` too, and its seals have
+# a locked `mark` and nothing else. Its `home` is locked by its key.
 defmodule Brando.LockedTransferTest.Sheet do
   @moduledoc false
   use Brando.Blueprint,
@@ -42,6 +44,22 @@ defmodule Brando.LockedTransferTest.Sheet do
       cast: true,
       sort_param: :sort_people_ids,
       drop_param: :drop_people_ids
+
+    relation :crew, :has_many,
+      module: Brando.LockedTransferTest.Member,
+      on_replace: :delete,
+      preload_order: [asc: :sequence],
+      cast: true,
+      sort_param: :sort_crew_ids,
+      drop_param: :drop_crew_ids
+
+    relation :seals, :embeds_many,
+      module: Brando.LockedTransferTest.Seal,
+      on_replace: :delete,
+      sort_param: :sort_seals_ids,
+      drop_param: :drop_seals_ids
+
+    relation :home, :belongs_to, module: Brando.Pages.Page
   end
 
   listings do
@@ -55,6 +73,7 @@ defmodule Brando.LockedTransferTest.Sheet do
       tab "Content" do
         fieldset do
           input :title, :text
+          input :home_id, :select, options: [], readonly: :unless_superuser
         end
 
         fieldset do
@@ -79,6 +98,20 @@ defmodule Brando.LockedTransferTest.Sheet do
             cardinality :many
 
             input :credit, :text, readonly: :unless_superuser, default: "Desk"
+          end
+
+          inputs_for :crew do
+            cardinality :many
+
+            input :role, :text
+            input :credit, :text, readonly: :unless_superuser, default: "Desk"
+            input :stand_in_id, :select, options: [], readonly: :unless_superuser
+          end
+
+          inputs_for :seals do
+            cardinality :many
+
+            input :mark, :text, readonly: :unless_superuser
           end
         end
       end
@@ -166,6 +199,53 @@ defmodule Brando.LockedTransferTest.Person do
   relations do
     relation :sheet, :belongs_to, module: Brando.LockedTransferTest.Sheet
     relation :page, :belongs_to, module: Brando.Pages.Page
+  end
+end
+
+defmodule Brando.LockedTransferTest.Member do
+  @moduledoc false
+  use Brando.Blueprint,
+    application: "Brando",
+    domain: "LockedTransferTest",
+    schema: "Member",
+    singular: "member",
+    plural: "members",
+    gettext_module: Brando.Gettext
+
+  table "lockedtest_crew"
+  trait :sequenced
+
+  identifier false
+  persist_identifier false
+
+  attributes do
+    attribute :role, :string
+    attribute :credit, :string
+  end
+
+  relations do
+    relation :sheet, :belongs_to, module: Brando.LockedTransferTest.Sheet
+    relation :page, :belongs_to, module: Brando.Pages.Page
+    relation :stand_in, :belongs_to, module: Brando.Pages.Page
+  end
+end
+
+defmodule Brando.LockedTransferTest.Seal do
+  @moduledoc false
+  use Brando.Blueprint,
+    application: "Brando",
+    domain: "LockedTransferTest",
+    schema: "Seal",
+    singular: "seal",
+    plural: "seals",
+    gettext_module: Brando.Gettext
+
+  data_layer :embedded
+  identifier false
+  persist_identifier false
+
+  attributes do
+    attribute :mark, :string
   end
 end
 

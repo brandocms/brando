@@ -449,9 +449,10 @@ defmodule Brando.Content.Transfer.Entries do
     else
       held = schema |> LockedFields.held_keys(nil) |> Enum.map(&to_string/1)
       in_rows = if item.recovery?, do: [], else: LockedFields.held_in_rows(schema)
+      rows = Map.new(EntryCodec.owned(schema), fn {name, related, _key} -> {to_string(name), related} end)
 
-      for {relation, input} <- in_rows, reduce: without(data, held) do
-        data -> update_in(data, ["owned", relation], &without(&1, [input]))
+      for {relation, input} <- in_rows, reduce: without(data, held, schema) do
+        data -> update_in(data, ["owned", relation], &without(&1, [input], rows[relation]))
       end
     end
   end
@@ -459,12 +460,21 @@ defmodule Brando.Content.Transfer.Entries do
   # One that couldn't be matched
   defp taken(data, _item, _actor), do: data
 
-  defp without(rows, names) when is_list(rows), do: Enum.map(rows, &without(&1, names))
+  defp without(rows, names, schema) when is_list(rows), do: Enum.map(rows, &without(&1, names, schema))
 
-  defp without(%{} = node, names),
-    do: Enum.reduce(~w(attributes references owned), node, &Map.update!(&2, &1, fn said -> Map.drop(said, names) end))
+  defp without(%{} = node, names, schema) do
+    # A relation can be picked by its key
+    picked =
+      for {name, _related, key, _} <- EntryCodec.references(schema), to_string(key) in names, do: to_string(name)
 
-  defp without(nil, _names), do: nil
+    Enum.reduce(
+      ~w(attributes references owned),
+      node,
+      &Map.update!(&2, &1, fn said -> Map.drop(said, names ++ picked) end)
+    )
+  end
+
+  defp without(nil, _names, _schema), do: nil
 
   @doc """
   Raise if a unique attribute of `cs` is already taken.
