@@ -598,7 +598,7 @@ defmodule Brando.EditSession do
     opts = [rows: ground.rows, over: Ground.over(ground)] ++ opts
 
     case rebase(session, field, ground.base, mode, opts) do
-      {:error, :unmarked} -> settle(session, field, ground, [], opts)
+      {:error, :unmarked} -> settle(session, field, ground, [], [outside: mode == :carry] ++ opts)
       result -> result
     end
   end
@@ -615,8 +615,9 @@ defmodule Brando.EditSession do
   end
 
   # What editors have unsaved is made again on what there is now, but for the operations
-  # that are `settled`, by id (`Settlement.unsaved/4`)
-  defp settle(session, field, ground, settled, opts \\ []) do
+  # that are `settled`, by id (`Settlement.unsaved/4`). `:outside` says that the rows were
+  # written outside the session.
+  defp settle(session, field, ground, settled, opts) do
     with {:ok, %{state: state, base: base}} <- fetch(session, field, purpose: :settle) do
       left = Settlement.unsaved(state, settled, base, ground)
       rebase(session, field, ground, :own_save, [left: left] ++ opts)
@@ -670,7 +671,7 @@ defmodule Brando.EditSession do
   # done since stays, on what there is now.
   defp drop_replaced(pid, schema, id, operations) do
     for {field, ground} <- grounds(pid, schema, id) do
-      case settle(pid, field, ground, operations) do
+      case settle(pid, field, ground, operations, outside: true) do
         {:ok, _info} -> :ok
         # Nobody has begun on it
         {:error, :unknown_field} -> :ok
@@ -972,7 +973,7 @@ defmodule Brando.EditSession do
         :carry -> :carry
       end
 
-    reason = if mode == :carry, do: :external, else: :saved
+    reason = if mode == :carry or opts[:outside], do: :external, else: :saved
     exclude = if opts[:replica], do: pid
 
     case do_rebase(session, field, base, mode, {pid, reason, exclude}, opts[:left] || [], opts[:over]) do
@@ -1290,11 +1291,11 @@ defmodule Brando.EditSession do
   # sees the broadcast.
   defp do_rebase(session, field, base, mode, {origin, _reason, _exclude} = by, left \\ [], over \\ nil) do
     with {:ok, data, conflicts} <- Data.rebase(session.data, field, base, mode, now(), left, over) do
-      %{session | data: data} |> rebased(session, field, mode, by, conflicts) |> tell_version(session, origin)
+      %{session | data: data} |> rebased(session, field, by, conflicts) |> tell_version(session, origin)
     end
   end
 
-  defp rebased(session, %{data: before} = was, field, mode, {origin, reason, exclude}, conflicts) do
+  defp rebased(session, %{data: before} = was, field, {origin, reason, exclude}, conflicts) do
     [old, data] = [Data.state(before, field), session.data]
     session = Flush.rows_written(session, was, field, conflicts)
 
@@ -1312,7 +1313,7 @@ defmodule Brando.EditSession do
     # A normal save replays all later ops onto the same rows. Keep those
     # bindings (including undo history) across the new database ids.
     reset_text(session, fn
-      {:block, ^field, uid, _}, _ -> mode == :carry or not Ops.known?(Data.state(data, field), uid)
+      {:block, ^field, uid, _}, _ -> reason != :saved or not Ops.known?(Data.state(data, field), uid)
       _, _ -> false
     end)
   end
