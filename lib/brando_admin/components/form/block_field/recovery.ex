@@ -1326,7 +1326,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   defp inputs(params, [{"gallery_objects", _name} | _above]), do: Map.drop(params, ["gallery_id" | Ops.not_input()])
   defp inputs(params, _above), do: Map.drop(params, Ops.not_input())
 
-  # A diff with the parts of the work alone, and rows by the names they have
+  # A diff with the parts of the work alone, and rows by the names they have. The metas of an
+  # entry that was taken out and picked again are its own, and so is what was typed in them.
+  defp put_part({:replace, fields}, below, value), do: IdentifierMetas.replaced(put_part(fields, below, value))
+
   defp put_part(diff, [{key, name}], %{} = row), do: put_row(diff, key, name, fn _ -> row end)
 
   defp put_part(diff, [{key, name} | below], value),
