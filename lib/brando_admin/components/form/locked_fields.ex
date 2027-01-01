@@ -273,9 +273,13 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
           do: [input, row_key(related, input) || input]
 
     records =
-      for assoc <- related.__schema__(:associations),
-          %Ecto.Association.BelongsTo{owner_key: key} <- [related.__schema__(:association, assoc)],
-          do: [assoc, key]
+      for name <- related.__schema__(:associations), assoc = related.__schema__(:association, name) do
+        case assoc do
+          %Ecto.Association.BelongsTo{owner_key: key} -> [name, key]
+          %Ecto.Association.ManyToMany{} -> [name]
+          _rows -> []
+        end
+      end
 
     for names <- inputs ++ records,
         names = Enum.map(names, &to_string/1),
@@ -310,10 +314,9 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   end
 
   defp comparable(value, _fields, asked) when value in [nil, "", []], do: {nil, asked}
+  # A many-to-many has no order
+  defp comparable(records, :ids, asked), do: {Enum.sort(for(record <- records, do: id_of(record))), asked}
   defp comparable(rows, fields, asked) when is_list(rows), do: Enum.map_reduce(rows, asked, &comparable(&1, fields, &2))
-
-  defp comparable(%{id: id}, :ids, asked), do: {id, asked}
-  defp comparable(id, :ids, asked), do: {id, asked}
 
   defp comparable(%{} = row, fields, asked) do
     Enum.map_reduce(fields, asked, fn
@@ -325,6 +328,9 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
         if keyed?(type), do: {normal(value), asked}, else: {:asked, [{type, value} | asked]}
     end)
   end
+
+  defp id_of(%{id: id}), do: id
+  defp id_of(id), do: id
 
   defp value_in(row, _name, key) when is_struct(row), do: Map.get(row, key)
   defp value_in(row, name, _key), do: row[name]
