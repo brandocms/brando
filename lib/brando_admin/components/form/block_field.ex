@@ -2194,10 +2194,14 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     show_galleries(if(errors?, do: %{shown | action: :validate}, else: shown), socket.assigns.current_user.id)
   end
 
-  defp invalid_params(%{errors: [_ | _] = errors, params: %{} = params}) do
-    params
-    |> Map.take(Enum.map(errors, fn {field, _error} -> to_string(field) end))
-    |> Map.reject(fn {_field, value} -> is_map(value) or is_list(value) end)
+  # A form reads a field from the changes, then from the params. A list or a map that
+  # is no change is left out, as its params are not what the field holds.
+  defp invalid_params(%{errors: [_ | _] = errors, params: %{} = params, changes: changes}) do
+    for {field, _error} <- errors,
+        {:ok, value} <- [Map.fetch(params, to_string(field))],
+        is_map_key(changes, field) or not (is_map(value) or is_list(value)),
+        into: %{},
+        do: {to_string(field), value}
   end
 
   defp invalid_params(_changeset), do: nil

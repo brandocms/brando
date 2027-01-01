@@ -31,9 +31,14 @@ defmodule BrandoAdmin.ShownFromStoreTest do
     size = %{type: "select", key: "size", label: "Size", value: "half", options: options}
     note = %{type: "string", key: "note", label: "Note", value: ""}
     sized = Fixtures.module!(user, "Sized", "{{ size }} {{ note }}", vars: [size, note])
+    price = %{text: "<b>{{ price }}</b>", params: [%{key: "price", label: "Price", type: "number"}], values: %{}}
+
+    html =
+      Fixtures.module!(user, "HTML", "{% ref refs.html %}", refs: [Fixtures.ref("html", %{type: "html", data: price})])
+
     team = Fixtures.module!(user, "Team", "<section>{{ content }}</section>", multi: true)
     page = Factory.insert(:page, creator: user, title: "Blocks", uri: "blocks-#{System.unique_integer([:positive])}")
-    {:ok, page: page, text: text, sized: sized, team: team}
+    {:ok, page: page, text: text, sized: sized, html: html, team: team}
   end
 
   describe "a block gone back to in the editor on the website" do
@@ -245,6 +250,19 @@ defmodule BrandoAdmin.ShownFromStoreTest do
       assert drawn(view) |> Enum.sort() == ~w(box one other two)
       assert errors(view) == ["one"]
     end
+
+    test "says why of a value in its HTML", c do
+      roots!(c, [container("box", [html(c, "one")]), html(c, "root")])
+      view = open(c)
+      colleague = c |> colleague() |> open()
+      set(colleague, "one", ~w(child_block refs 0 data data values price), "abc")
+      set(colleague, "root", ~w(entry_block block refs 0 data data values price), "abc")
+      await(fn -> shown(view, "root", ~w(entry_block block refs 0 data data values price)) == "abc" end)
+      assert errors(view) == []
+      refuse_save(view)
+      assert errors(view) == ~w(one root)
+      assert shown(view, "one", ~w(child_block refs 0 data data values price)) == "abc"
+    end
   end
 
   ## The page
@@ -338,6 +356,13 @@ defmodule BrandoAdmin.ShownFromStoreTest do
     size = %{"type" => "select", "key" => "size", "label" => "Size", "value" => "half", "options" => options}
     note = %{"type" => "string", "key" => "note", "label" => "Note", "value" => "", "sequence" => 1}
     %{"uid" => uid, "module_id" => c.sized.id, "vars" => [Map.put(size, "sequence", 0), note]}
+  end
+
+  defp html(c, uid) do
+    params = [%{"key" => "price", "label" => "Price", "type" => "number"}]
+    data = %{"text" => "<b>{{ price }}</b>", "params" => params, "values" => %{"price" => "1"}}
+    ref = %{"uid" => "ref-#{uid}", "name" => "html", "data" => %{"type" => "html", "data" => data}}
+    %{"uid" => uid, "module_id" => c.html.id, "refs" => [ref]}
   end
 
   defp note(c) do
