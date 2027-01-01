@@ -66,7 +66,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.TextFill do
     end
   end
 
-  defp named([key | path], %{} = owner), do: [key | named(path, Map.get(owner, String.to_existing_atom(key)))]
+  # A plain map has whatever keys somebody has given it
+  defp named([key | path], %_{} = owner), do: [key | named(path, Map.get(owner, String.to_existing_atom(key)))]
+  defp named([key | path], %{} = owner), do: [key | named(path, owner[key])]
   defp named(path, _owner), do: path
 
   @doc """

@@ -1534,6 +1534,44 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert work(c, path) == {:translate, nil}
     end
 
+    # What names them in a block is whatever somebody has called a parameter, and an entry
+    test "a translation with texts in an HTML block's parameters and about a related entry on its list is saved",
+         %{conn: conn, current_user: user} = c do
+      params = [%{"key" => "ingress_77", "label" => "Ingress", "type" => "text"}]
+      html = %{"text" => "<b>{{ ingress_77 }}</b>", "params" => params, "values" => %{"ingress_77" => "Ingress"}}
+      embed = %{"type" => "html", "data" => html}
+      refs = [Fixtures.ref("embed", embed)]
+
+      picks = [
+        datasource: true,
+        datasource_module: inspect(Article),
+        datasource_type: :selection,
+        datasource_query: "picked"
+      ]
+
+      module = Fixtures.module!(user, "Embed", "{% ref refs.embed %}", [refs: refs] ++ picks)
+      page = Factory.insert(:page, creator: user, title: "Related", uri: "related", language: :en)
+      {:ok, identifier} = Brando.Content.create_identifier(Brando.Pages.Page, page)
+      metas = %{"Brando.Pages.Page_#{page.id}" => %{"note" => "Merknad"}}
+
+      c = with_quotes(c, [], [])
+      ref = %{"uid" => Brando.Utils.generate_uid(), "name" => "embed", "data" => embed}
+      picked = [%{"identifier_id" => identifier.id, "sequence" => 0}]
+      join = add_block(c, c.source, %{"module_id" => module.id, "refs" => [ref], "block_identifiers" => picked}, 1)
+      block = Repo.get!(Block, join.block_id)
+      block |> Ecto.Changeset.change(identifier_metas: metas) |> Repo.update!()
+      view = open_version(conn, c.target.id, change_year(c, 2024))
+
+      path = ~w(entry_block block refs 0 data data values ingress_77)
+      Brando.EditSessionEditors.set(view, shown_uid(c, %{block: block}), path, "Lead")
+      save_and_stay(view)
+      assert load(c.target.id).year == 2024
+      assert [_, %{block: %{refs: [ref], identifier_metas: ^metas}}] = load(c.target.id).entry_blocks
+      assert ref.data.data.values == %{"ingress_77" => "Lead"}
+      assert work(c, "entry_blocks/#{block.uid}/refs/embed/values/ingress_77") == nil
+      assert work(c, "entry_blocks/#{block.uid}/identifier_metas/Brando.Pages.Page_#{page.id}/note") == {:translate, nil}
+    end
+
     # Nobody has typed it here, so it is in no block's form as an edit
     test "a save that refuses a block of the source's says why in it", %{conn: conn, current_user: user} = c do
       options = for value <- ~w(half full), do: %{"label" => value, "value" => value}
