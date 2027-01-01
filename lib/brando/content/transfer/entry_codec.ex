@@ -490,19 +490,16 @@ defmodule Brando.Content.Transfer.EntryCodec do
   end
 
   defp validate_left_out!(names, schema) do
-    redacted = Enum.map(redacted(schema), &to_string/1)
-    others = Enum.map(attributes(schema), &to_string/1) -- redacted
-
-    unless is_list(names) &&
-             Enum.all?(names, fn
-               [name | [_ | _] = keys] ->
-                 name in others && Enum.all?(keys, &is_binary/1) && Sensitive.password?(List.last(keys))
-
-               name ->
-                 name in redacted
-             end),
-           do: Error.fail!(dgettext("content_transfer", "The bundle leaves out a field that it has to have."))
+    unless is_list(names) && Enum.all?(names, &left_out?(&1, schema)),
+      do: Error.fail!(dgettext("content_transfer", "The bundle leaves out a field that it has to have."))
   end
+
+  defp left_out?([name | [_ | _] = keys], schema) do
+    attributes = Enum.map(attributes(schema) -- redacted(schema), &to_string/1)
+    name in attributes && Enum.all?(keys, &is_binary/1) && Sensitive.password?(List.last(keys))
+  end
+
+  defp left_out?(name, schema), do: name in Enum.map(redacted(schema), &to_string/1)
 
   defp validate_reference!(node, dependencies, {name, related, _, cardinality}) do
     value = node["references"][to_string(name)]
