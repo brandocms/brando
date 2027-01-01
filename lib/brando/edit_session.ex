@@ -641,12 +641,19 @@ defmodule Brando.EditSession do
   @doc """
   Puts the block `fields` of a translation's session on the pending version there is now,
   with what editors have unsaved over it: a session has one version. A translation that
-  follows its source no more keeps what it had from that.
+  follows its source no more keeps what it had from that. A field that nobody has opened has
+  nothing to go on with.
   """
-  @spec on_version(pid(), struct(), [atom()] | :all) :: :ok
+  @spec on_version(pid(), struct(), [atom()] | :all) :: :ok | {:error, term()}
   def on_version(session, %schema{id: id}, fields \\ :all) do
-    rebase_fields(session, schema, id, :version, %{}, fields)
-    :ok
+    # A session without a version gets none, and one that doesn't answer can't be told from it
+    if version(session) == :busy do
+      {:error, :busy}
+    else
+      session
+      |> rebase_fields(schema, id, :version, %{}, fields)
+      |> Enum.find(:ok, &(match?({:error, _reason}, &1) and &1 != {:error, :unknown_field}))
+    end
   end
 
   @doc """
@@ -654,9 +661,9 @@ defmodule Brando.EditSession do
   more. Its session goes on over that, and every form in the entry hears so, on every node. A
   session on another node than the caller's is put on it by a form there, or else by what
   moves it next: a save, any other write or a page that opens. The forms hear of it also
-  when the session can't be put on it, which is `{:error, exception}`.
+  when the session can't be put on it, which is `{:error, reason}`.
   """
-  @spec version_computed(struct(), :unset | nil | integer()) :: :ok | {:error, Exception.t()}
+  @spec version_computed(struct(), :unset | nil | integer()) :: :ok | {:error, term()}
   def version_computed(entry, version) do
     ref = ref_for(entry)
 
@@ -755,13 +762,15 @@ defmodule Brando.EditSession do
   @doc """
   The pending version of a synchronized translation that the block fields hold in the
   session with `ref`: its id, `nil` for none, and `:unset` when there is no session or
-  nobody has brought one. A change is broadcast on the session's topic as
-  `{:edit_session_version, version}`, for the forms to load it into the entry's fields.
+  nobody has brought one. `:busy` when it doesn't answer in time. A change is broadcast on the
+  session's topic as `{:edit_session_version, version}`, for the forms to load it into the
+  entry's fields.
   """
-  @spec version(ref() | pid()) :: Ground.version()
+  @spec version(ref() | pid()) :: Ground.version() | :busy
   def version(pid) when is_pid(pid) do
-    GenServer.call(pid, :version)
+    GenServer.call(pid, :version, setting(:call_timeout))
   catch
+    :exit, {:timeout, _call} -> :busy
     :exit, _ -> :unset
   end
 

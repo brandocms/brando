@@ -26,10 +26,14 @@ defmodule Brando.Worker.TranslationSync do
     end)
   end
 
+  # An edit session that couldn't be put on its version. What was computed stays.
+  def perform(%Oban.Job{args: %{"tell" => group_id, "member_id" => member_id}} = job),
+    do: TenantJob.run(job, fn -> tell(group_id, member_id) end)
+
   def perform(%Oban.Job{args: %{"group_id" => group_id, "member_id" => member_id}} = job) do
     TenantJob.run(job, fn ->
       case Translations.resync_target(group_id, member_id) do
-        {:ok, _} -> tell(group_id, &(&1.id == member_id))
+        {:ok, _} -> computed(group_id, member_id)
         # The source was deleted since the save, and its group with it
         {:error, :group_not_found} -> :ok
         {:error, reason} -> {:error, reason}
@@ -40,7 +44,7 @@ defmodule Brando.Worker.TranslationSync do
   def perform(%Oban.Job{args: %{"group_id" => group_id} = args} = job) do
     TenantJob.run(job, fn ->
       case Translations.sync_group(group_id, minor: Map.get(args, "minor", false)) do
-        {:ok, _} -> tell(group_id)
+        {:ok, _} -> computed(group_id, nil)
         # The source was deleted since the save; there is nothing to sync from.
         {:error, :source_not_found} -> {:cancel, :source_not_found}
         # The group is gone since the save; its entries have nothing to follow.
@@ -50,18 +54,23 @@ defmodule Brando.Worker.TranslationSync do
     end)
   end
 
-  # Listings show each language's open work (`Brando.Translations.listing_status/2`).
-  defp tell(group_id, computed? \\ fn _member -> true end) do
+  defp computed(group_id, member_id) do
+    with {:error, _reason} <- tell(group_id, member_id),
+         do: %{"tell" => group_id, "member_id" => member_id} |> TenantJob.attach() |> new(schedule_in: 5) |> Oban.insert()
+  end
+
+  # Of one member, or of all. Listings show each language's open work
+  # (`Brando.Translations.listing_status/2`).
+  defp tell(group_id, member_id) do
     if schema = Translations.group_schema(group_id) do
       told =
         for %{role: :target, synchronized: true, entry_id: id} = member <- Translations.list_members(group_id),
-            computed?.(member) do
+            member_id in [nil, member.id] do
           version = Translations.current_pending_for_member(member.id)
           EditSession.version_computed(struct(schema, id: id), version && version.id)
         end
 
       BrandoAdmin.LiveView.Listing.update_list_entries(schema)
-      # A session that couldn't be put on its version is when the job is tried again
       Enum.find(told, :ok, &(&1 != :ok))
     else
       :ok
