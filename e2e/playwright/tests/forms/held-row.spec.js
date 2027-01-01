@@ -146,6 +146,21 @@ const hold = async (page, { rows, handle, grid }, from, to) => {
   await expect(rows(page).nth(to)).toHaveClass(/is-sorting/)
 }
 
+// Counts how often what is at `row` is taken out of the page, by which an embed in it
+// loads again. A move in the page isn't that. It is in a shadow root, which LiveView
+// leaves alone.
+const watchLeaving = (rows, at) => rows.nth(at).evaluate(row => {
+  window.left = 0
+  if (!customElements.get('leaves-page')) {
+    customElements.define('leaves-page', class extends HTMLElement {
+      connectedMoveCallback() {}
+      disconnectedCallback() { window.left++ }
+    })
+  }
+  const shadow = row.querySelector('div, section, span').attachShadow({ mode: 'open' })
+  shadow.append(document.createElement('slot'), document.createElement('leaves-page'))
+})
+
 for (const [name, list] of Object.entries(lists)) {
   const shown = page => list.names(list.rows(page).and(page.locator(':not(.sortable-fallback)')))
 
@@ -206,6 +221,7 @@ for (const [name, list] of Object.entries(lists)) {
     const { order: [one, two, three, four] } = await start(page, secondUserPage)
     const other = secondUserPage
     await hold(page, list, 2, 1)
+    await watchLeaving(list.rows(page).and(page.locator(':not(.sortable-fallback)')), 1)
     await hold(other, list, 3, 0)
     await other.mouse.up()
     await agree([other], [four, one, two, three])
@@ -216,6 +232,7 @@ for (const [name, list] of Object.entries(lists)) {
 
     expect(await shown(page)).toEqual([one, three, two, four])
     await page.mouse.up()
+    expect(await page.evaluate(() => window.left)).toBe(0)
     await agree([page, other], [four, one, three, two])
   })
 }

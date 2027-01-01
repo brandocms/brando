@@ -210,6 +210,20 @@ test('a row of a list that was taken down is where it was drawn', async t => {
   assert.equal(names(list), 'abcd')
 })
 
+test('a row that is held is not taken out of the page', async t => {
+  const page = await held(t, ['abcd', 'x'], 'c')
+  const [list, other] = page.lists
+  for (const [where, place] of [[list, 1], [other, 0]]) {
+    page.over(where, place)
+    page.item.taken = false
+    page.draws('dabc', 'x')
+    page.draws('abcd', 'x')
+    assert.equal(page.item.taken, false)
+  }
+  page.drop()
+  assert.equal(page.item.taken, false)
+})
+
 test('a row that is held over another list goes there, and back to its own for the event', async t => {
   const page = await held(t, ['ab', 'xy'], 'b')
   const [first, second] = page.lists

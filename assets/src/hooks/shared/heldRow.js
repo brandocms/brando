@@ -1,5 +1,5 @@
 import Sortable from 'sortablejs'
-import { putInOrder } from '../../keepPlaces'
+import { move, putInOrder } from '../../keepPlaces'
 
 // The row that an editor holds, in whichever list.
 //
@@ -120,5 +120,5 @@ function asDrawn({ item, home, drawn }) {
 function putBeside(row, list, order) {
   const before = order.slice(0, order.indexOf(row)).reverse().find(el => el.parentElement === list)
   if (row.parentElement === list && row.previousElementSibling === (before ?? null)) return
-  before ? before.after(row) : list.prepend(row)
+  move(list, row, before ? before.nextSibling : list.firstChild)
 }

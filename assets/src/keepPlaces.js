@@ -17,8 +17,8 @@ const added = []
 const keyOf = (node, joins) => node.id || (!joins && node.getAttribute?.('data-phx-id')) || ''
 
 // Where the browser can move a child that stays in the page, an embed in it goes on
-const move = (list, child, before) =>
-  list.moveBefore && child.parentNode === list ? list.moveBefore(child, before) : list.insertBefore(child, before)
+export const move = (list, child, before) =>
+  list.moveBefore && child.isConnected ? list.moveBefore(child, before) : list.insertBefore(child, before)
 
 export function keepPlaces(list, to) {
   const active = document.activeElement
