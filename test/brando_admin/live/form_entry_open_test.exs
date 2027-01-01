@@ -42,7 +42,8 @@ defmodule BrandoAdmin.FormEntryOpenTest do
     for count <- [0, 1, 40] do
       test "with #{count} blocks is complete and can be saved from its first render", c do
         add_blocks(c.page, c.module, c.current_user, unquote(count))
-        {:ok, _view, html} = live(c.conn, "/admin/pages/update/#{c.page.id}")
+        conn = put_connect_params(c.conn, %{"brando_asks_for_blocks" => true})
+        {:ok, _view, html} = live(conn, "/admin/pages/update/#{c.page.id}")
 
         assert title_value(html) == ["Stored title"]
         assert find(html, "h1[data-testid='entry-title']") |> Floki.text() == "Stored title"

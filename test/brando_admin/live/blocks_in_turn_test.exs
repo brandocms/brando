@@ -35,6 +35,14 @@ defmodule BrandoAdmin.BlocksInTurnTest do
     assert waiting(view) == []
   end
 
+  # One with the script from before an upgrade, which an editor still has when they go to the
+  # entry from a page they had open. A test has no script at all.
+  test "a page that doesn't say that it asks for blocks gets them all", c do
+    roots!(c, named(c, 1..14))
+    {:ok, view, _html} = live(c.conn, "/admin/pages/update/#{c.page.id}")
+    assert drawn(view) == names(1..14)
+  end
+
   describe "one that waits" do
     setup do
       put_test_env(:blocks_in_turn, {6, 2})
@@ -156,7 +164,7 @@ defmodule BrandoAdmin.BlocksInTurnTest do
     test "is sent once: a save that stays sends the forms of what was changed again, and no others", c do
       roots!(c, named(c, 1..12))
       view = open(c)
-      Brando.Test.draw_blocks(view)
+      more(view, "b12")
       for uid <- ~w(b2 b10), do: type(view, uid, "Changed")
 
       sent = forms_sent(view, fn -> save_and_stay(view) end)
@@ -177,8 +185,10 @@ defmodule BrandoAdmin.BlocksInTurnTest do
 
   ## The page
 
+  # It says that it asks for blocks, as the script does
   defp open(c) do
-    {:ok, view, _html} = live(c.conn, "/admin/pages/update/#{c.page.id}")
+    conn = put_connect_params(c.conn, %{"brando_asks_for_blocks" => true})
+    {:ok, view, _html} = live(conn, "/admin/pages/update/#{c.page.id}")
     await_selector(view, "#block-field-blocks")
     view
   end

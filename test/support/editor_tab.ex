@@ -12,7 +12,7 @@ defmodule Brando.Test.EditorTab do
   Without `script: false`, it takes Node on the path.
   """
 
-  import Brando.LiveCase, only: [cid_of: 2, form_params: 2, kill_live: 1, live_form: 4, recovery_params: 2]
+  import Brando.LiveCase, only: [cid_of: 2, form_params: 2, kill_live: 1, live_form: 3, recovery_params: 2]
   import Phoenix.ConnTest, only: [get: 2]
   import Phoenix.LiveViewTest, except: [form: 2, form: 3]
 
@@ -25,7 +25,7 @@ defmodule Brando.Test.EditorTab do
 
   # `told`: the alerts its editor has got
   defstruct [:conn, :name, :form, :path, :view, :port, :html] ++
-              [online?: true, waiting?: false, draw?: true, sent: [], told: []]
+              [online?: true, waiting?: false, in_turn?: false, sent: [], told: []]
 
   @type t :: %__MODULE__{}
 
@@ -33,15 +33,15 @@ defmodule Brando.Test.EditorTab do
   Opens the page at `path`, with the form `form`, in the browser tab `name`. Of the
   processes with one name, the newest is the tab.
 
-  With `draw: false` the blocks that the entry doesn't open with wait until they are
-  asked for (`reach/2`), or the page is read (`document/1`).
+  With `in_turn: true` it asks for the blocks that come after an entry's first ones, as the
+  script does: when its editor goes to one (`reach/2`), or it is read (`document/1`).
   """
   @spec open(Plug.Conn.t(), String.t(), String.t(), term(), keyword()) :: t()
   def open(conn, name, form, path, opts \\ []) do
     # A page's process that ends, as when it is sent on, takes the client it has in this
     # test with it, and that takes the test
     Process.flag(:trap_exit, true)
-    tab = visit(%__MODULE__{conn: conn, name: name, form: form, path: path, draw?: Keyword.get(opts, :draw, true)})
+    tab = visit(%__MODULE__{conn: conn, name: name, form: form, path: path, in_turn?: opts[:in_turn] == true})
     if Keyword.get(opts, :script, true), do: tab |> run() |> script(:open, path: tab.path, page: page(tab)), else: tab
   end
 
@@ -51,9 +51,11 @@ defmodule Brando.Test.EditorTab do
     %{tab | port: Port.open({:spawn_executable, node}, options)}
   end
 
-  defp visit(tab) do
+  # One that is `back?` after a lost connection had all its blocks (`Form.Tabs`)
+  defp visit(tab, back? \\ false) do
     params = %{"brando_tab" => to_string(tab.name), "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}
-    {view, html} = tab.conn |> put_connect_params(params) |> live_form(tab.path, tab.form, draw: tab.draw?)
+    params = Map.put(params, "brando_asks_for_blocks", tab.in_turn? and not back?)
+    {view, html} = tab.conn |> put_connect_params(params) |> live_form(tab.path, tab.form)
     %{tab | view: view, html: html, online?: true, path: address(view) || tab.path}
   end
 
@@ -95,7 +97,7 @@ defmodule Brando.Test.EditorTab do
       end)
 
     path = tab.path
-    tab = visit(tab)
+    tab = visit(tab, true)
     push(tab, "recover_form", form)
     # Another page than the one it was without a connection, also where it is as it opened
     tab = %{tab | html: nil} |> draw() |> script(:online)
@@ -104,9 +106,9 @@ defmodule Brando.Test.EditorTab do
 
   @doc "Its editor goes to the block `uid`: those before it that wait are drawn with it."
   @spec reach(t(), String.t()) :: t()
-  def reach(%{online?: true, draw?: false, view: view} = tab, uid) do
-    if has_element?(view, "[data-uid='#{uid}'] > [data-block-waits]") do
-      view |> with_target("[phx-hook='Brando.BlockField']") |> render_hook("more_blocks", %{"to" => uid})
+  def reach(%{online?: true, in_turn?: true} = tab, uid) do
+    if has_element?(tab.view, "[data-uid='#{uid}'] > [data-block-waits]") do
+      ask_for_blocks(tab, uid)
       draw(tab)
     else
       tab
@@ -115,9 +117,12 @@ defmodule Brando.Test.EditorTab do
 
   def reach(tab, _uid), do: tab
 
+  defp ask_for_blocks(tab, uid),
+    do: tab.view |> with_target("[phx-hook='Brando.BlockField']") |> render_hook("more_blocks", %{"to" => uid})
+
   @doc "The HTML of the page, parsed, with every block. Offline it is as it was drawn last."
   def document(tab) do
-    if tab.online? and not tab.draw?, do: all_drawn(tab)
+    if tab.online? and tab.in_turn?, do: reach_last(tab)
     parsed(tab)
   end
 
@@ -136,8 +141,13 @@ defmodule Brando.Test.EditorTab do
   end
 
   # Not one that has been sent on
-  defp all_drawn(%{view: view} = tab) do
-    if not sent_on?(tab) and Process.alive?(view.pid), do: Brando.Test.draw_blocks(view)
+  defp reach_last(%{view: view} = tab) do
+    if not sent_on?(tab) and Process.alive?(view.pid) do
+      waiting =
+        tab |> parsed() |> Floki.find(".entry-block") |> Enum.filter(&(Floki.find(&1, "[data-block-waits]") != []))
+
+      with [uid | _] <- waiting |> Enum.reverse() |> Floki.attribute("data-uid"), do: ask_for_blocks(tab, uid)
+    end
   catch
     :exit, reason -> if not sent_on?(tab), do: exit(reason)
   end

@@ -1552,7 +1552,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
   # Bob's connection is never lost: his page needs no script
   defp open(w, who, path \\ nil) do
-    tab = EditorTab.open(w.c.conns[who], who, w.c.form, path || w.c.path, script: who != :bob, draw: !w.c[:in_turn?])
+    tab = EditorTab.open(w.c.conns[who], who, w.c.form, path || w.c.path, script: who != :bob, in_turn: w.c[:in_turn?])
     remember(tab)
     w = %{w | focus: Map.delete(w.focus, who)}
     w |> put_tab(who, tab) |> put_in([:shows, who], if(who == :bob, do: :entry, else: {:anew, :entry}))

@@ -64,7 +64,7 @@ defmodule BrandoAdmin.LiveView.Form.Tabs do
   require Logger
 
   @key {__MODULE__, :access}
-  @back {__MODULE__, :back?}
+  @asks {__MODULE__, :asks_for_blocks?}
 
   @doc "The presence topic of an entry's tabs, or of those on the working copy with the ID `copy`."
   def topic(schema, entry_id, copy \\ nil),
@@ -77,8 +77,12 @@ defmodule BrandoAdmin.LiveView.Form.Tabs do
   """
   def current, do: Process.get(@key) || %{mode: :editing, other: nil, closed?: false}
 
-  @doc "Whether the page had this form before, and lost its connection."
-  def back?, do: Process.get(@back) == true
+  @doc """
+  Whether the page asks for the blocks of a long entry that come after the first
+  (`hooks/BlockField`). One with the script from before an upgrade doesn't, and one that
+  is back after a lost connection had them all.
+  """
+  def asks_for_blocks?, do: Process.get(@asks) == true
 
   @doc "Whether the form in this process edits the entry."
   def editing?, do: current().mode == :editing
@@ -95,7 +99,7 @@ defmodule BrandoAdmin.LiveView.Form.Tabs do
   """
   def connect(socket) do
     params = (connected?(socket) && get_connect_params(socket)) || %{}
-    Process.put(@back, params["_mounts"] not in [nil, 0])
+    Process.put(@asks, params["brando_asks_for_blocks"] == true and params["_mounts"] in [nil, 0])
 
     browser_tab = browser_tab(params["brando_tab"])
 

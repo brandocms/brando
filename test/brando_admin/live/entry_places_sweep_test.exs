@@ -664,7 +664,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
 
   defp open(w, who) do
     path = "/admin/articles/update/#{w.c.article.id}/places"
-    tab = EditorTab.open(w.c.conns[who], who, "article_form", path, draw: !w.c[:in_turn?])
+    tab = EditorTab.open(w.c.conns[who], who, "article_form", path, in_turn: w.c[:in_turn?])
     Process.put(:tabs, [tab | Process.get(:tabs, [])])
     Brando.Test.await_selector(tab.view, "[data-block-uid]")
     w |> put_tab(who, tab) |> quiet(true)

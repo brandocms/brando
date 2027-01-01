@@ -275,13 +275,14 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
     uids = [first | rest] = uids_in(html)
     typed = Map.new([first | Enum.take(rest, -3)], &{&1, "<p>Offline #{&1}</p>"})
 
-    {:ok, view, _html} = live(c.conn, "/admin/pages/update/#{page.id}")
+    conn = put_connect_params(c.conn, %{"brando_asks_for_blocks" => true})
+    {:ok, view, _html} = live(conn, "/admin/pages/update/#{page.id}")
     await_selector(view, "[data-block-uid]")
     assert length(uids(view)) == 12
     inputs = for {uid, text} <- typed, do: typed_in_block(html, uid, "blocks", text_path(), text)
     page_returns(view, html, "page_form", inputs)
 
-    Brando.Test.draw_blocks(view)
+    view |> with_target("[phx-hook='Brando.BlockField']") |> render_hook("more_blocks", %{"to" => List.last(uids)})
     settle(view)
     assert uids(view) == uids
     for {uid, text} <- typed, do: assert(shown_text(view, uid) == text)

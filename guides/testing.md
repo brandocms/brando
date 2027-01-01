@@ -201,9 +201,7 @@ end
 ```
 
 - `open_form/3` mounts the update form for an entry, or the create form for
-  a schema, and waits until it has rendered. An entry opens with its first
-  blocks and its page asks for the others: `open_form/3` draws those too, and
-  after a bare `live/2` they come with `draw_blocks/1`.
+  a schema, and waits until it has rendered.
 - `fill_form/4` fills fields by their blueprint names. A `belongs_to`
   relation takes the related id (`client: client.id`), and a date takes its
   ISO 8601 text (`starts_at: "2026-03-19T17:00:00Z"`): the values go over

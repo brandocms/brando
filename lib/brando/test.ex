@@ -30,7 +30,7 @@ defmodule Brando.Test do
   | `insert_user/1`, `grant_permissions/2` | users with a legacy role or group permissions |
   | `seed_preset_groups/0` | commits the preset groups once, from `test_helper.exs` |
   | `log_in_user/2`, `log_in_as/2` | a conn logged in to the admin |
-  | `open_form/3`, `draw_blocks/1`, `fill_form/4`, `add_block/4`, `save_form/4`, `form_errors/2` | an entry's admin form |
+  | `open_form/3`, `fill_form/4`, `add_block/4`, `save_form/4`, `form_errors/2` | an entry's admin form |
   | `use_cassette/3` | recorded AI calls, see `Brando.AI.Cassette` |
 
   Inside `Brando.Tenant.with_prefix/2`, the entry, asset and block helpers
@@ -69,7 +69,6 @@ defmodule Brando.Test do
   defdelegate log_in_as(conn, attrs \\ []), to: Users
 
   # Admin forms
-  defdelegate draw_blocks(view), to: Forms
   defdelegate fill_form(view, schema, attrs, opts \\ []), to: Forms
   defdelegate add_block(view, schema, module, opts \\ []), to: Forms
   defdelegate save_form(view, schema, attrs \\ %{}, opts \\ []), to: Forms
@@ -80,10 +79,6 @@ defmodule Brando.Test do
   @doc """
   Mount the admin form for an entry (its update form) or a schema (its
   create form), wait until it has rendered, and return `{view, html}`.
-
-  An entry with many blocks opens with the first ones, and this draws the
-  others too, as its page does within a moment. After a bare `live/2` they
-  come with `draw_blocks/1`.
 
   Options: `path:` and `form_id:` for a named form. A macro, as
   `Phoenix.LiveViewTest.live/2` is: like `live/2`, it needs the test's
@@ -96,8 +91,7 @@ defmodule Brando.Test do
       {path, form_id} = Brando.Test.Forms.form_target(unquote(schema_or_entry), unquote(opts))
       {:ok, view, _html} = Phoenix.LiveViewTest.live(unquote(conn), path)
       Phoenix.LiveViewTest.render_async(view, 5_000)
-      Brando.Test.Forms.await_selector(view, "##{form_id}_form input")
-      {view, Brando.Test.Forms.draw_blocks(view)}
+      {view, Brando.Test.Forms.await_selector(view, "##{form_id}_form input")}
     end
   end
 end

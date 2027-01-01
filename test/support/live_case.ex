@@ -535,11 +535,8 @@ defmodule Brando.LiveCase do
   @doc """
   Mounts an entry form and waits for it to finish rendering, returning
   `{view, html}`.
-
-  A long entry opens with its first blocks. This draws the others too, as its
-  page does (`Brando.Test.draw_blocks/1`), but not with `draw: false`.
   """
-  defmacro live_form(conn, path, form_id \\ "page_form", opts \\ []) do
+  defmacro live_form(conn, path, form_id \\ "page_form") do
     # A macro, not a function: `Phoenix.LiveViewTest.live/2` is itself a macro
     # that reads `@endpoint` from the calling module.
     quote do
@@ -547,8 +544,7 @@ defmodule Brando.LiveCase do
       {:ok, view, _html} = Phoenix.LiveViewTest.live(conn, path)
       Process.put({Brando.LiveCase, :page, view.pid}, {conn, form_id, path})
       Phoenix.LiveViewTest.render_async(view, 5_000)
-      html = Brando.Test.await_selector(view, "##{form_id}_form input")
-      {view, if(Keyword.get(unquote(opts), :draw, true), do: Brando.Test.draw_blocks(view), else: html)}
+      {view, Brando.Test.await_selector(view, "##{form_id}_form input")}
     end
   end
 

@@ -933,12 +933,12 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     defp in_turn, do: @in_turn
   end
 
-  # The roots an entry opens with. A page that is back after a lost connection had them
-  # all, and the editor on the website shows one.
+  # The roots an entry opens with: all, where the page doesn't ask for more. The editor on
+  # the website shows one.
   defp opening(%{assigns: %{focus: focus}}, ops) do
-    if focus || BrandoAdmin.LiveView.Form.Tabs.back?(),
-      do: ops.order,
-      else: ops |> take_roots(ops.order, elem(in_turn(), 0))
+    if is_nil(focus) and BrandoAdmin.LiveView.Form.Tabs.asks_for_blocks?(),
+      do: ops |> take_roots(ops.order, elem(in_turn(), 0)),
+      else: ops.order
   end
 
   # As many of `roots` as it takes to have `count` blocks
