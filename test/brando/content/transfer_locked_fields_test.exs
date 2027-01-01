@@ -499,7 +499,7 @@ defmodule Brando.Content.TransferLockedFieldsTest do
           end)
 
         plan = plan(archive, %{key => %{"mode" => "update", "id" => sheet.id}}, user)
-        assert [{{:items, 3, :minutes}, _}, {{:items, 3, :plans}, shown}] = lost(plan)
+        assert [{{:items, 3, :plans}, shown}, {{:items, 3, :minutes}, _}] = lost(plan)
         assert shown == "##{three.plans_id}"
         assert {:ok, _} = Transfer.apply(plan, user)
 
@@ -591,7 +591,7 @@ defmodule Brando.Content.TransferLockedFieldsTest do
     end
   end
 
-  describe "LockedFields.identify_rows/3" do
+  describe "LockedFields.identify_rows/4" do
     # Two rows are the same when they have the same in every input that some form leaves
     # open and point at the same records. Of each case: the relation, what is stored, what
     # the bundle has, and which of the stored ones each of those is. What is locked is
@@ -670,14 +670,16 @@ defmodule Brando.Content.TransferLockedFieldsTest do
           for row <- c.rows,
               do: row |> Map.merge(locked.("Imported", 9)) |> Map.new(fn {key, value} -> {to_string(key), value} end)
 
-        params = LockedFields.identify_rows(%{to_string(relation) => rows}, schema, struct!(schema, [{relation, stored}]))
+        params =
+          LockedFields.identify_rows(%{to_string(relation) => rows}, schema, struct!(schema, [{relation, stored}]), false)
+
         assert Enum.map(params[to_string(relation)], & &1["id"]) == c.expected
       end
     end
 
     defp identified(rows, quotes) do
       quotes = for {quote, n} <- Enum.with_index(quotes), do: %{quote | id: "row-#{n}"}
-      LockedFields.identify_rows(%{"quotes" => rows}, Note, %Note{quotes: quotes})["quotes"]
+      LockedFields.identify_rows(%{"quotes" => rows}, Note, %Note{quotes: quotes}, false)["quotes"]
     end
 
     test "goes by what a type says is the same, among the rows that have the rest" do

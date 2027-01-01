@@ -1,0 +1,196 @@
+# A content type with redacted attributes (TransferRedactedFieldsTest): its `code` and its
+# `relay_password`, which goes by its name, the `key` of its doors, the `pin` of a door's
+# hinges, which no form shows, and the `phone` of its one keeper, which is required. Its
+# stamps have no id to tell them by.
+defmodule Brando.RedactedTransferTest.Station do
+  @moduledoc false
+  use Brando.Blueprint,
+    application: "Brando",
+    domain: "RedactedTransferTest",
+    schema: "Station",
+    singular: "station",
+    plural: "stations",
+    gettext_module: Brando.Gettext
+
+  table "redactedtest_stations"
+  authorization(key: "brando.redacted_transfer_test.station")
+
+  identifier "{{ entry.title }}"
+
+  attributes do
+    attribute :title, :string, required: true
+    attribute :code, :text, redact: true
+    attribute :relay_password, :string
+  end
+
+  relations do
+    relation :doors, :has_many,
+      module: Brando.RedactedTransferTest.Door,
+      on_replace: :delete,
+      preload_order: [asc: :sequence],
+      cast: true,
+      sort_param: :sort_doors_ids,
+      drop_param: :drop_doors_ids
+
+    relation :keeper, :has_one,
+      module: Brando.RedactedTransferTest.Keeper,
+      on_replace: :delete,
+      cast: true
+
+    relation :stamps, :embeds_many,
+      module: Brando.RedactedTransferTest.Stamp,
+      on_replace: :delete
+  end
+
+  listings do
+    listing do
+      query %{order: [{:asc, :id}]}
+    end
+  end
+
+  forms do
+    form do
+      tab "Content" do
+        fieldset do
+          input :title, :text
+          input :code, :text, label: "Door code"
+        end
+
+        fieldset do
+          inputs_for :doors do
+            cardinality :many
+
+            input :label, :text
+            input :key, :text
+          end
+
+          inputs_for :keeper do
+            cardinality :one
+
+            input :name, :text
+            input :phone, :phone
+          end
+        end
+      end
+    end
+  end
+end
+
+defmodule Brando.RedactedTransferTest.Door do
+  @moduledoc false
+  use Brando.Blueprint,
+    application: "Brando",
+    domain: "RedactedTransferTest",
+    schema: "Door",
+    singular: "door",
+    plural: "doors",
+    gettext_module: Brando.Gettext
+
+  table "redactedtest_doors"
+  trait :sequenced
+
+  identifier false
+  persist_identifier false
+
+  attributes do
+    attribute :label, :string
+    attribute :key, :string, redact: true
+  end
+
+  relations do
+    relation :station, :belongs_to, module: Brando.RedactedTransferTest.Station
+
+    relation :hinges, :embeds_many,
+      module: Brando.RedactedTransferTest.Hinge,
+      on_replace: :delete
+  end
+end
+
+defmodule Brando.RedactedTransferTest.Hinge do
+  @moduledoc false
+  use Brando.Blueprint,
+    application: "Brando",
+    domain: "RedactedTransferTest",
+    schema: "Hinge",
+    singular: "hinge",
+    plural: "hinges",
+    gettext_module: Brando.Gettext
+
+  data_layer :embedded
+  identifier false
+  persist_identifier false
+
+  attributes do
+    attribute :label, :string
+    attribute :pin, :string, redact: true
+  end
+end
+
+defmodule Brando.RedactedTransferTest.Keeper do
+  @moduledoc false
+  use Brando.Blueprint,
+    application: "Brando",
+    domain: "RedactedTransferTest",
+    schema: "Keeper",
+    singular: "keeper",
+    plural: "keepers",
+    gettext_module: Brando.Gettext
+
+  table "redactedtest_keepers"
+
+  identifier false
+  persist_identifier false
+
+  attributes do
+    attribute :name, :string
+    attribute :phone, :string, redact: true, required: true
+  end
+
+  relations do
+    relation :station, :belongs_to, module: Brando.RedactedTransferTest.Station
+  end
+end
+
+defmodule Brando.RedactedTransferTest.Stamp do
+  @moduledoc false
+  use Brando.Blueprint,
+    application: "Brando",
+    domain: "RedactedTransferTest",
+    schema: "Stamp",
+    singular: "stamp",
+    plural: "stamps",
+    gettext_module: Brando.Gettext
+
+  @primary_key false
+  data_layer :embedded
+  identifier false
+  persist_identifier false
+
+  attributes do
+    attribute :text, :string
+    attribute :seal, :string, redact: true
+  end
+end
+
+defmodule Brando.RedactedTransferTest do
+  @moduledoc false
+  use BrandoAdmin, :context
+  use Brando.Query
+
+  import Ecto.Query
+
+  alias Brando.RedactedTransferTest.Station
+
+  query :single, Station, do: fn query -> from(q in query) end
+
+  matches Station do
+    fn
+      {:id, id}, query -> from t in query, where: t.id == ^id
+    end
+  end
+
+  query :list, Station, do: fn query -> from(q in query) end
+
+  mutation :create, Station
+  mutation :update, Station
+end

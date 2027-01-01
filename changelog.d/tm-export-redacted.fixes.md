@@ -1,0 +1,1 @@
+- An entry whose content type has an attribute named as a password, such as `relay_password`, can be exported and imported. Its value stays out of the bundle.

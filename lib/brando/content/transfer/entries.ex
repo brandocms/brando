@@ -26,10 +26,10 @@ defmodule Brando.Content.Transfer.Entries do
   alias BrandoAdmin.Components.Form.LockedFields
   alias Ecto.Changeset
 
-  def take!(selectors, actor, opts) do
+  def take!(selectors, state) do
     Enum.uniq_by(selectors, &{&1.schema, &1.id})
-    |> Enum.map_reduce(Dependencies.new(actor, opts), fn selector, state ->
-      entry = EntryCodec.load!(selector.schema, selector.id, actor, :export)
+    |> Enum.map_reduce(state, fn selector, state ->
+      entry = EntryCodec.load!(selector.schema, selector.id, state.actor, :export)
       description = Catalog.describe(entry)
       {data, state} = EntryCodec.encode(entry, state)
 
@@ -107,7 +107,9 @@ defmodule Brando.Content.Transfer.Entries do
     supplied = Keyword.get(opts, :dependencies, %{})
 
     entries =
-      Enum.with_index(bundle["entries"], 1)
+      bundle["entries"]
+      |> Enum.map(&if opts[:recovery], do: &1, else: leave_out(&1))
+      |> Enum.with_index(1)
       |> Enum.map(fn {source, n} -> preview_entry(source, n, targets, actor) end)
       |> Enum.map(&Map.put(&1, :recovery?, opts[:recovery] == true))
       |> Enum.map(&Map.put(&1, :taken, Map.update!(&1.source, "data", fn data -> taken(data, &1, actor) end)))
@@ -147,6 +149,10 @@ defmodule Brando.Content.Transfer.Entries do
       fingerprint: fingerprint
     }
   end
+
+  # What the Blueprint redacts isn't imported. What a recovery has of it is the entry's own
+  defp leave_out(source),
+    do: Map.update!(source, "data", &EntryCodec.leave_out(&1, EntryCodec.schema!(source["schema"])))
 
   defp preview_entry(source, n, targets, actor) do
     candidates =
@@ -228,15 +234,15 @@ defmodule Brando.Content.Transfer.Entries do
     |> Map.merge(if(mode == "update", do: held(entry), else: %{}))
   end
 
-  # A fingerprint is of what may be shown. What a form locks and may not be shown is
-  # somebody's too, so it is compared by a keyed digest, which can't be guessed from
+  # A fingerprint is of what may be shown. The rest is compared by a keyed digest, which
+  # can't be guessed from
   defp held(%schema{id: id} = entry) do
-    case LockedFields.secrets(entry) do
+    case EntryCodec.redacted_values(entry) do
       [] ->
         %{}
 
-      secrets ->
-        said = :erlang.term_to_binary({schema, id, secrets}, [:deterministic])
+      values ->
+        said = :erlang.term_to_binary({schema, id, values}, [:deterministic])
         %{held: said |> Brando.Crypto.hmac("content transfer") |> Base.encode16(case: :lower)}
     end
   end
@@ -388,19 +394,29 @@ defmodule Brando.Content.Transfer.Entries do
     end)
   end
 
-  # What anyone but a superuser can't put in the rows they import, and isn't in one of
-  # those: somebody else's value, by its row and its input
+  # What a row has that goes, and that isn't in the bundle or that only a superuser can
+  # put in the rows they import: somebody else's value, by its row and its input
   defp lost_values(cs, actor) do
-    for {field, value} <- if(Boundary.superuser?(actor), do: [], else: LockedFields.lost_values(cs)) do
-      before =
-        case value do
-          :secret -> dgettext("content_transfer", "Not shown")
-          {:record, id} -> "##{id}"
-          value -> Params.snapshot(value)
-        end
+    locked =
+      for {field, value} <- if(Boundary.superuser?(actor), do: [], else: LockedFields.lost_values(cs)),
+          do: {field, with({:record, id} <- value, do: "##{id}") |> Params.snapshot()}
 
-      %{field: field, before: before, after: nil, incoming: nil}
-    end
+    redacted = for field <- lost_redacted(cs), do: {field, dgettext("content_transfer", "Not shown")}
+
+    for {field, before} <- Enum.sort_by(locked ++ redacted, fn {{rows, number, _}, _} -> {rows, number} end),
+        do: %{field: field, before: before, after: nil, incoming: nil}
+  end
+
+  defp lost_redacted(cs) do
+    kept =
+      for {_, attribute, value} <- cs |> Changeset.apply_changes() |> EntryCodec.redacted_values(), do: {attribute, value}
+
+    kept = MapSet.new(kept)
+
+    for {field, {schema, _, name} = attribute, value} <- EntryCodec.redacted_values(cs.data),
+        value not in ["", Map.get(struct(schema), name)],
+        {attribute, value} not in kept,
+        do: field
   end
 
   defp changeset!(item, params, actor) do
@@ -432,12 +448,14 @@ defmodule Brando.Content.Transfer.Entries do
   # it in a row. An import that is undone gives the rows back as they were.
   defp held_changeset(%{entry: %schema{} = entry} = item, params, actor) do
     cast = &Transfer.field_changeset(entry, &1, actor)
-    rows = &(&1 |> LockedFields.identify_rows(schema, entry) |> LockedFields.hold_rows(schema, nil, entry))
+    superuser? = Boundary.superuser?(actor)
+    params = if item.recovery?, do: params, else: LockedFields.identify_rows(params, schema, entry, superuser?)
+    held = &LockedFields.cast_held(&1, schema, entry, cast)
 
     cond do
-      Boundary.superuser?(actor) -> cast.(params)
-      item.recovery? -> LockedFields.cast_held(params, schema, entry, cast)
-      true -> params |> rows.() |> LockedFields.cast_held(schema, entry, cast) |> LockedFields.lock_added_rows()
+      superuser? -> cast.(params)
+      item.recovery? -> held.(params)
+      true -> params |> LockedFields.hold_rows(schema, nil, entry) |> held.() |> LockedFields.lock_added_rows()
     end
   end
 
@@ -775,7 +793,8 @@ defmodule Brando.Content.Transfer.Entries do
   end
 
   defp before_snapshot(%{mode: "update"} = item, actor) do
-    {[source], state} = take!([%{schema: item.entry.__struct__, id: item.entry.id}], actor, media: false)
+    state = %{Dependencies.new(actor, media: false) | redacted: true}
+    {[source], state} = take!([%{schema: item.entry.__struct__, id: item.entry.id}], state)
 
     %{
       "entry" => source,

@@ -1174,6 +1174,16 @@ msgstr ""
 msgid "Norwegian"
 msgstr ""
 
+#: lib/brando_admin/live/sites/content_transfer_live.ex
+#, elixir-autogen, elixir-format
+msgid "Not imported: %{fields}. Fill them in after the import."
+msgstr ""
+
+#: lib/brando_admin/live/sites/content_transfer_live.ex
+#, elixir-autogen, elixir-format
+msgid "Not imported: %{fields}. This entry keeps its own."
+msgstr ""
+
 #: lib/brando/content/transfer.ex
 #, elixir-autogen, elixir-format
 msgid "Not imported: in “%{entry}”, %{block} uses a module that is in the trash."
@@ -1182,6 +1192,11 @@ msgstr ""
 #: lib/brando/content/transfer.ex
 #, elixir-autogen, elixir-format
 msgid "Not imported: in “%{entry}”, %{block} uses the module “%{module}”, which is in the trash. Restore the module from the trash, then review the import again."
+msgstr ""
+
+#: lib/brando_admin/live/sites/content_transfer_live.ex
+#, elixir-autogen, elixir-format
+msgid "Not in the bundle: %{fields}"
 msgstr ""
 
 #: lib/brando_admin/live/sites/content_transfer_live.ex
@@ -1629,6 +1644,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/content_transfer_live.ex
 #, elixir-autogen, elixir-format
 msgid "The bundle exceeds 128 MB. Export fewer fields or omit media originals."
+msgstr ""
+
+#: lib/brando/content/transfer/entry_codec.ex
+#, elixir-autogen, elixir-format
+msgid "The bundle leaves out a field that it has to have."
 msgstr ""
 
 #: lib/brando/content/transfer.ex

@@ -394,6 +394,9 @@ defmodule BrandoAdmin.Sites.ContentTransferLive do
                   entry["language"]
                 )}
               </p>
+              <p :if={left_out(entry) != ""}>
+                {dgettext("content_transfer", "Not in the bundle: %{fields}", fields: left_out(entry))}
+              </p>
             </div>
             <span class="badge">{dgettext("content_transfer", "Fields, metadata & content")}</span>
           </article>
@@ -867,6 +870,17 @@ defmodule BrandoAdmin.Sites.ContentTransferLive do
                     "Replace this entry’s authored fields, metadata and owned content with the bundle values."
                   )
               end}
+            </p>
+            <p :if={item.mode != "reuse" && left_out(item.source) != ""} class="transfer-entry-effect">
+              {if item.mode == "create",
+                do:
+                  dgettext("content_transfer", "Not imported: %{fields}. Fill them in after the import.",
+                    fields: left_out(item.source)
+                  ),
+                else:
+                  dgettext("content_transfer", "Not imported: %{fields}. This entry keeps its own.",
+                    fields: left_out(item.source)
+                  )}
             </p>
             <p
               :if={item.status == :published && item.mode != "reuse"}
@@ -1764,6 +1778,16 @@ defmodule BrandoAdmin.Sites.ContentTransferLive do
       nil -> dgettext("content_transfer", "Entry")
       schema -> Labels.schema(schema)
     end
+  end
+
+  # The fields of `entry`, in a bundle, whose values don't come with it
+  defp left_out(entry) do
+    schema = Brando.Authorization.Catalog.schema(entry["schema"])
+
+    Enum.map_join(EntryCodec.left_out(entry["data"]), ", ", fn
+      name when is_binary(name) -> Labels.field(schema, name)
+      in_rows -> Labels.field(in_rows)
+    end)
   end
 
   defp dependency_type(%{"schema" => schema, "kind" => kind}) when kind in ~w(entry identifier fragment),

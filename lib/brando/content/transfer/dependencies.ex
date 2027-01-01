@@ -75,7 +75,14 @@ defmodule Brando.Content.Transfer.Dependencies do
   def schema!(kind),
     do: @schemas[kind] || Error.fail!(dgettext("content_transfer", "Unsupported dependency %{value1}.", value1: kind))
 
-  def new(actor, opts), do: %{actor: actor, include_media: Keyword.get(opts, :media, true), dependencies: %{}, files: %{}}
+  def new(actor, opts),
+    do: %{
+      actor: actor,
+      include_media: Keyword.get(opts, :media, true),
+      redacted: false,
+      dependencies: %{},
+      files: %{}
+    }
 
   def add_entry(schema, id, state) do
     id = Catalog.id!(id)

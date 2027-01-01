@@ -42,10 +42,8 @@ defmodule Brando.Content.Transfer do
     if selectors == [], do: Error.fail!(dgettext("content_transfer", "Select at least one entry."))
     whole_entries? = Keyword.get(opts, :scope) == :entries || Enum.any?(selectors, &(!Map.has_key?(&1, :fields)))
 
-    {entries, state} =
-      if whole_entries?,
-        do: Brando.Content.Transfer.Entries.take!(selectors, actor, opts),
-        else: {nil, Dependencies.new(actor, opts)}
+    state = Dependencies.new(actor, opts)
+    {entries, state} = if whole_entries?, do: Brando.Content.Transfer.Entries.take!(selectors, state), else: {nil, state}
 
     {fields, state} =
       if entries do

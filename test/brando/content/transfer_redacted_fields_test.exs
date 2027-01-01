@@ -1,0 +1,198 @@
+defmodule Brando.Content.TransferRedactedFieldsTest do
+  # What the Blueprint redacts stays out of a bundle, which has its name, and an import
+  # leaves it as it is, in the entry and in its rows.
+  use Brando.ConnCase, async: true
+
+  alias Brando.Content.Transfer
+  alias Brando.Content.Transfer.{Archive, EntryCodec}
+  alias Brando.Factory
+  alias Brando.RedactedTransferTest.{Door, Hinge, Keeper, Stamp, Station}
+  alias Brando.Repo
+  alias Brando.Test.Users
+
+  @values ~w(station-code relay-pass front-key back-key front-pin keeper-phone stamp-seal)
+
+  setup do
+    station =
+      Repo.insert!(%Station{
+        title: "Station",
+        code: "station-code",
+        relay_password: "relay-pass",
+        doors: [
+          %Door{label: "Front", key: "front-key", hinges: [%Hinge{label: "Top", pin: "front-pin"}], sequence: 0},
+          %Door{label: "Back", key: "back-key", sequence: 1},
+          %Door{label: "Side", sequence: 2}
+        ],
+        keeper: %Keeper{name: "Ann", phone: "keeper-phone"},
+        stamps: [%Stamp{text: "Paid", seal: "stamp-seal"}]
+      })
+
+    editor = Factory.insert(:random_user, role: :editor, config: %Brando.Users.UserConfig{})
+    %{station: station, editor: editor, superuser: Users.insert_user(role: :superuser)}
+  end
+
+  defp exported(%{id: id}, user) do
+    assert {:ok, exported} = Transfer.export([%{schema: Station, id: id}], user, media: false)
+    exported
+  end
+
+  # A bundle of `station`, its data changed by `fun`
+  defp bundle(station, user, fun) do
+    exported = exported(station, user)
+    edited = update_in(exported.bundle, ["entries", Access.at(0), "data"], fun)
+    assert {:ok, binary} = Archive.export(edited, exported.files)
+    assert {:ok, archive} = Transfer.read(binary)
+    {archive, hd(edited["entries"])["key"]}
+  end
+
+  defp plan({archive, key}, target, user) do
+    assert {:ok, plan} = Transfer.preview(archive, %{key => target}, user)
+    plan
+  end
+
+  defp import_bundle(bundle, target, user) do
+    plan = plan(bundle, target, user)
+    assert plan.problems == [], inspect(plan.problems)
+    assert {:ok, receipt} = Transfer.apply(plan, user)
+    receipt
+  end
+
+  defp saved(%{id: id}), do: Station |> Repo.get!(id) |> Repo.preload([:doors, :keeper])
+
+  # The rows in `relation` of a bundle's data
+  defp rows(data, relation, fun), do: update_in(data, ["owned", relation], fun)
+  defp attributes(node, attributes), do: Map.update!(node, "attributes", &Map.merge(&1, attributes))
+
+  defp put_places(rows), do: for({row, place} <- Enum.with_index(rows), do: attributes(row, %{"sequence" => place}))
+
+  defp lost(plan), do: for(%{field: {_, _, _} = field, after: nil} <- hd(plan.entries).changes, do: field)
+
+  test "a bundle has the names of what is redacted, and not the values", %{station: station, superuser: user} do
+    exported = exported(station, user)
+    for value <- @values, do: refute(inspect(exported.bundle, limit: :infinity, printable_limit: :infinity) =~ value)
+
+    %{"attributes" => own, "owned" => owned} = data = hd(exported.bundle["entries"])["data"]
+    assert own == %{"title" => "Station"}
+    assert Enum.sort(data["left_out"]) == ["code", "relay_password"]
+
+    # One that has nothing in it isn't named
+    assert [%{"left_out" => ["key"]} = front, %{"left_out" => ["key"]}, side] = owned["doors"]
+    refute is_map_key(side, "left_out")
+    assert [%{"left_out" => ["pin"], "attributes" => %{"label" => "Top"}}] = front["owned"]["hinges"]
+    assert %{"left_out" => ["phone"], "attributes" => %{"name" => "Ann"}} = owned["keeper"]
+    assert [%{"left_out" => ["seal"]}] = owned["stamps"]
+  end
+
+  for role <- [:superuser, :editor] do
+    test "an entry that is here keeps its own, in its rows too, for #{role}", %{station: station} = context do
+      user = context[unquote(role)]
+
+      # Another order, a hinge more, and the keeper under another name
+      bundle =
+        bundle(station, user, fn data ->
+          data
+          |> attributes(%{"title" => "Renamed"})
+          |> rows("doors", fn [front, back, side] ->
+            front = rows(front, "hinges", fn [top] -> [attributes(top, %{"label" => "New"}), top] end)
+            put_places([side, back, front])
+          end)
+          |> rows("keeper", &attributes(&1, %{"name" => "Bo"}))
+        end)
+
+      target = %{"mode" => "update", "id" => station.id}
+      # Nothing tells the stamps apart
+      assert bundle |> plan(target, user) |> lost() == [{:stamps, 1, :seal}]
+      import_bundle(bundle, target, user)
+
+      assert %{title: "Renamed", code: "station-code", relay_password: "relay-pass"} = now = saved(station)
+
+      assert [{"Side", nil}, {"Back", "back-key"}, {"Front", "front-key"}] =
+               for(door <- now.doors, do: {door.label, door.key})
+
+      assert [%{label: "New", pin: nil}, %{label: "Top", pin: "front-pin"}] = List.last(now.doors).hinges
+      assert %{name: "Bo", phone: "keeper-phone"} = now.keeper
+      assert Enum.sort(Enum.map(now.doors, & &1.id)) == Enum.map(station.doors, & &1.id)
+    end
+
+    test "the review names what goes with a row, for #{role}, and a recovery puts it back",
+         %{station: station} = context do
+      user = context[unquote(role)]
+
+      bundle =
+        bundle(
+          station,
+          user,
+          &rows(&1, "doors", fn [front, back, _] -> [attributes(front, %{"label" => "Gate"}), back] end)
+        )
+
+      target = %{"mode" => "update", "id" => station.id}
+      plan = plan(bundle, target, user)
+      assert [{:doors, 1, :key}, {:doors, 1, {:hinges, 1, :pin}}, {:stamps, 1, :seal}] = lost(plan)
+      changes = inspect(hd(plan.entries).changes)
+      for value <- @values, do: refute(changes =~ value)
+
+      receipt = import_bundle(bundle, target, user)
+      assert [%{label: "Gate", key: nil, hinges: [%{pin: nil}]}, %{label: "Back", key: "back-key"}] = saved(station).doors
+
+      # One that somebody has set since
+      back = Repo.get_by!(Door, label: "Back")
+      back |> Ecto.Changeset.change(key: "newer") |> Repo.update!()
+      assert {:error, _} = Transfer.restore(receipt.id, user)
+      Door |> Repo.get!(back.id) |> Ecto.Changeset.change(key: "back-key") |> Repo.update!()
+
+      assert {:ok, _} = Transfer.restore(receipt.id, user)
+      assert %{code: "station-code", doors: [front, back, side], stamps: [%{seal: "stamp-seal"}]} = now = saved(station)
+      assert {"front-key", "back-key", nil} = {front.key, back.key, side.key}
+      assert [%{pin: "front-pin"}] = front.hinges
+      assert now.keeper.phone == "keeper-phone"
+    end
+
+    test "a new entry has none, for #{role}", %{station: station} = context do
+      user = context[unquote(role)]
+      renamed = &attributes(&1, %{"title" => "Copied"})
+
+      # The keeper needs a phone
+      assert %{problems: [problem]} = station |> bundle(user, renamed) |> plan(%{"mode" => "create"}, user)
+      assert problem =~ "Phone"
+
+      station
+      |> bundle(user, &(&1 |> renamed.() |> rows("keeper", fn _ -> nil end)))
+      |> import_bundle(%{"mode" => "create"}, user)
+
+      assert %{code: nil, relay_password: nil, doors: [%{label: "Front", key: nil} | _]} =
+               Station |> Repo.get_by!(title: "Copied") |> saved()
+    end
+
+    test "a value in a bundle from before isn't written, for #{role}", %{station: station} = context do
+      user = context[unquote(role)]
+
+      bundle =
+        bundle(station, user, fn data ->
+          data
+          |> Map.delete("left_out")
+          |> attributes(%{"code" => "theirs"})
+          |> rows("doors", fn [front | _] -> [front |> Map.delete("left_out") |> attributes(%{"key" => "theirs"})] end)
+        end)
+
+      for target <- [%{"mode" => "update", "id" => station.id}, %{"mode" => "create"}] do
+        plan = plan(bundle, target, user)
+        item = hd(plan.entries)
+        refute inspect({item.changes, item.source, item.params}, limit: :infinity) =~ "theirs"
+        assert ["code", {"doors", nil, "key"} | _] = EntryCodec.left_out(item.source["data"])
+      end
+
+      import_bundle(bundle, %{"mode" => "update", "id" => station.id}, user)
+      assert %{code: "station-code", doors: [%{key: "front-key"}]} = saved(station)
+    end
+  end
+
+  test "a bundle can only name what the Blueprint redacts", %{station: station, superuser: user} do
+    exported = exported(station, user)
+
+    for names <- [["title"], "code", [1]] do
+      edited = put_in(exported.bundle, ["entries", Access.at(0), "data", "left_out"], names)
+      assert {:ok, binary} = Archive.export(edited, exported.files)
+      assert {:error, _} = Transfer.read(binary)
+    end
+  end
+end

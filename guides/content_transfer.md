@@ -39,6 +39,9 @@ not deploy application code or service credentials.
    originals to transfer images and uploaded files; include definitions to make
    missing module lineages available on the destination. Unsaved editor changes
    are excluded: save the entry before exporting. Saved draft entries can be exported.
+   Attributes with `redact: true`, and those named as a password (`relay_password`),
+   stay out of the bundle, in the rows of subforms too. It has their names, and the
+   page lists them under **Not in the bundle**.
    **Related entries** shows each entry's content type and which selected entry
    and field reference it. **Include entry** moves it into the main export; its
    own references can then appear in the related list. References left outside
@@ -89,7 +92,12 @@ not deploy application code or service credentials.
    with the row. Recovering the import puts
    it back. The record of a one-to-one subform is always the saved one. A new entry
    that needs such a value, as an image needs its `path`, is refused; images
-   come over as media dependencies instead. A module put in the trash since
+   come over as media dependencies instead.
+   What isn't in the bundle because its Blueprint redacts it is listed in the review
+   as **Not imported**, for a superuser too. An entry that is updated keeps its own, and
+   so does a row that is a saved one, as above, or that no form shows and has the same
+   in its other attributes. A new entry and a new row start without it, and are refused
+   if they need it. A value that an older bundle has is not written. A module put in the trash since
    the review refuses the import, naming the entry, the block and the module:
    restore the module from the trash, then review the import again. A preview
    that maps a module in the trash names it as a problem to whoever may read
