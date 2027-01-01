@@ -1588,9 +1588,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp tell_deleted(%{assigns: %{current_user: %{id: me}} = assigns} = socket, %{op: {:delete, uid}, by: by}, before) do
     uids = [uid | Ops.descendants(before, uid)]
     mine? = Enum.any?(uids, &(me in Authors.accounts(before.authors[&1] || %{})))
-    in? = assigns[:local_block] in uids
-    # The element that had the focus is gone, and says nothing
-    if in?, do: send(self(), :clear_block_focus)
+    in? = left_with?(socket, uids)
 
     if Ops.known?(before, uid) and by[:author_id] != me and (mine? or in?) do
       deleted = %{field: assigns.block_field, by: by[:author_id], text?: mine?}
@@ -1612,6 +1610,14 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   defp tell_deleted(socket, _message, _before), do: socket
+
+  # Whether this editor was in one of them. The element that had the focus is gone with it,
+  # and says nothing: it is told here that they aren't any more.
+  defp left_with?(%{assigns: %{local_block: uid}}, uids) do
+    in? = uid != nil and uid in uids
+    if in?, do: send(self(), :clear_block_focus)
+    in?
+  end
 
   # Text goes to the session from the input's own binding, also when nobody else is
   # there, and comes here as any op does. Its author has the rows it was typed over,
@@ -4221,6 +4227,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       if parent_uid = shown.parents[uid],
         do: send_update(Block, id: component_id(shown, parent_uid), event: "release_children", uids: [uid])
 
+      left_with?(socket, [uid | Ops.descendants(shown, uid)])
       socket |> update(:seed_forms, &Map.delete(&1, uid)) |> refresh_live_preview()
     else
       socket

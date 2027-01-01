@@ -45,6 +45,14 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
     assert is_nil(:sys.get_state(c.b.pid).socket.assigns.current_focused_block_uid)
   end
 
+  test "nobody is in a block they have deleted themselves", c do
+    render_hook(c.a, "block_focused", %{"uid" => "two", "field" => "f", "label" => "L"})
+    settle(c.a)
+    blocks(c.a, event: "delete_block", uid: "two")
+    await(fn -> is_nil(:sys.get_state(c.a.pid).socket.assigns.current_focused_block_uid) end)
+    refute has_element?(c.a, @notice)
+  end
+
   test "it is no news once the colleague has taken it back, nor to somebody who wasn't there", c do
     type(c.b, "one", "<p>Bob writes</p>")
     await(fn -> shown_text(c.a, "one") == "<p>Bob writes</p>" end)

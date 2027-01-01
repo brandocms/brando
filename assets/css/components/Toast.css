@@ -133,14 +133,9 @@
   font-size: var(--brando-text-sm);
   background-color: var(--brando-ink);
   color: var(--brando-ink-inverse);
-  width: 400px;
-  height: 60px;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  text-align: left;
-  padding: 12px;
+  padding: 12px 20px;
   border: none;
+  border-radius: 8px;
 }
 
 /* Background work (BrandoAdmin.Work): a spinner while it runs, a bar when
