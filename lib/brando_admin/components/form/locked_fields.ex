@@ -227,24 +227,15 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
 
   # What each row says is read once, and looked up
   defp identify(rows, stored, open, related) when is_list(rows) do
-    said = Enum.map(rows, &Map.take(&1, open))
-    fields = fields_in(said, related)
+    fields = rows |> Enum.map(&Map.take(&1, open)) |> fields_in(related)
 
     left =
-      stored
-      |> List.wrap()
-      |> Enum.map(&{&1, comparable(&1, fields)})
-      |> Enum.group_by(fn {_row, {key, _asked}} -> key end)
+      stored |> List.wrap() |> Enum.map(&{&1, comparable(&1, fields)}) |> Enum.group_by(fn {_row, {key, _}} -> key end)
 
     {rows, _left} =
-      Enum.map_reduce(Enum.zip(rows, said), left, fn {row, said}, left ->
-        {key, asked} = comparable(said, fields)
-        alike = Map.get(left, key, [])
-
-        case Enum.find(alike, fn {_stored, {_key, other}} -> same_values?(asked, other) end) do
-          nil -> {row, left}
-          {stored, _} = found -> {identify(row, stored, open, related), Map.put(left, key, List.delete(alike, found))}
-        end
+      Enum.map_reduce(rows, left, fn row, left ->
+        {stored, left} = take_alike(left, comparable(row, fields))
+        {identify(row, stored, open, related), left}
       end)
 
     rows
@@ -254,6 +245,15 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
     do: for(key <- related.__schema__(:primary_key), into: row, do: {to_string(key), Map.get(stored, key)})
 
   defp identify(row, _stored, _open, _related), do: row
+
+  defp take_alike(left, {key, asked}) do
+    alike = Map.get(left, key, [])
+
+    case Enum.find(alike, fn {_stored, {_key, other}} -> same_values?(asked, other) end) do
+      nil -> {nil, left}
+      {stored, _} = found -> {stored, Map.put(left, key, List.delete(alike, found))}
+    end
+  end
 
   # The params of the inputs in these rows that some form offers
   defp open_keys(schema, name, related) do
@@ -515,6 +515,8 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
       try do
         default.(entry, asset)
       rescue
+        # The site's function, and the write goes on without what it gives
+        # credo:disable-for-next-line ExSlop.Check.Warning.RescueWithoutReraise
         error ->
           Logger.warning("A subform's default row can't be made outside its form: #{inspect(error.__struct__)}")
           nil
