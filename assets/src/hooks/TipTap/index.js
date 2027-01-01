@@ -11,6 +11,7 @@ import { resolveCapabilities } from '../../components/TipTap/config'
 import { defaultLabels } from '../../components/TipTap/labels'
 import { write } from '../../Presence/drawn'
 import pending from '../../Presence/pending'
+import { unheard } from '../../Presence/unstored'
 import RichTextPreview from './preview'
 import visitBlock from '../Form/visitBlock'
 import { ONE_INPUT } from '../Form/oneInput'
@@ -368,6 +369,9 @@ export default app => ({
   },
 
   reconnected() {
+    // LiveView has had the answer to the form as it was, before it says so. What is typed in
+    // an entry has an answer of its own (`Form/draftRecovery.js`).
+    if (!unheard(this._input)) pending.answered(this._input)
     this.release(this._heldPatches > 1 ? this._heldValue : null)
     // The Form hook may already have switched this editor to local mode
     // on disconnect. Rejoin even if the old collaboration is gone.
