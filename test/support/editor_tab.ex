@@ -148,7 +148,7 @@ defmodule Brando.Test.EditorTab do
   @doc """
   Types `value` in the input at `path` (as the form's params have it) of the form with
   the ID `form`. LiveView sends the form, as it is drawn with the one value changed.
-  With `behind: true` the page hasn't drawn what came since `hear/1`.
+  With `behind: true` the page hasn't drawn what came since `hear/1` (`late/2`).
   """
   def type(tab, form, path, value, opts \\ []) do
     input = [form: form, name: name(path)]
@@ -169,11 +169,32 @@ defmodule Brando.Test.EditorTab do
     {added, tab} =
       if tab.port, do: tab |> script(:type, [value: value] ++ input) |> command(:push, input), else: {%{}, tab}
 
-    # Nobody hears what is sent to a block that the page doesn't know is gone
-    if !behind? or has_element?(tab.view, "##{form}"),
-      do: tab.view |> element("##{form}") |> render_change(Map.merge(params, added["form"] || %{}))
-
+    params = Map.merge(params, added["form"] || %{})
+    if behind?, do: push_drawn(tab, form, params), else: tab.view |> element("##{form}") |> render_change(params)
     tab
+  end
+
+  # To the component the page was drawn with, as LiveView does
+  defp push_drawn(%{view: view, html: html}, form, params) do
+    drawn = html |> Floki.parse_document!() |> Floki.find("##{form}")
+    [[event], [cid]] = for name <- ["phx-change", "phx-target"], do: Floki.attribute(drawn, name)
+
+    payload = %{"type" => "form", "event" => event, "value" => Plug.Conn.Query.encode(params)}
+    payload = Map.put(payload, "cid", String.to_integer(cid))
+    send(view.pid, %Phoenix.Socket.Message{topic: "lv:" <> view.id, event: "event", payload: payload})
+  end
+
+  @doc """
+  Has the page type, in `fun`, before it is sent what came in `fun` before that: the server
+  has both in that order. A block that is taken out has its component until the page has
+  drawn that, where LiveViewTest would end it at once.
+  """
+  @spec late(t(), (-> result)) :: result when result: term()
+  def late(%{view: view}, fun) do
+    :sys.suspend(view.pid)
+    fun.()
+  after
+    :sys.resume(view.pid)
   end
 
   @doc "Its editor clicks somewhere, and is out of the input they typed in."
