@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV, workStored } from '../../utils'
+import { caretTo, syncLV, workStored } from '../../utils'
 
 test.describe('Entry recovery copies', () => {
   test.setTimeout(90000)
@@ -263,7 +263,7 @@ test.describe('Entry recovery copies', () => {
       }).observe(form, { attributes: true, attributeFilter: ['data-phx-ref-lock'], subtree: true })
     })
     await title.click()
-    await page.keyboard.press('End')
+    await page.keyboard.press(caretTo.lineEnd)
     await page.keyboard.press('ControlOrMeta+s')
     await page.keyboard.type(', still typing', { delay: 40 })
     await syncLV(page)

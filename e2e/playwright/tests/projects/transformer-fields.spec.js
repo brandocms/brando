@@ -1,6 +1,6 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { replies } from '../../test-support/latency'
-import { awaitFieldDebounce, syncLV } from '../../utils'
+import { caretTo, awaitFieldDebounce, syncLV } from '../../utils'
 
 const rows = page => page.locator('[phx-hook="Brando.TransformerFields"]')
 const field = (row, name) => row.locator(`[name="transformer_item[${name}]"]`)
@@ -165,14 +165,14 @@ for (const [firstText, editNotes] of [['A', false], ['A', true], ['  ', true]]) 
     if (editNotes) await page.keyboard.type('N')
     await content.focus()
     if (other) await other
-    await page.keyboard.press('End')
+    await page.keyboard.press(caretTo.lineEnd)
     await page.keyboard.type('B')
     await expect(input).toHaveValue(firstText + 'B')
     socket.release()
     await expect(editor('key')).toHaveAttribute('data-value', normalized ? '' : firstText)
     await expect(content).toHaveText(firstText + 'B')
     await expect(input).toHaveValue(firstText + 'B')
-    await page.keyboard.press('End')
+    await page.keyboard.press(caretTo.lineEnd)
     await page.keyboard.type('C')
     await page.keyboard.press('Escape')
     await expect(rows(page)).toHaveCount(0)

@@ -1,5 +1,6 @@
 import Sortable from 'sortablejs'
 import { destroySortable } from '../shared/destroySortable'
+import { inInnerList } from '../shared/innerList'
 import { renumberFootnotes } from '../../components/TipTap/extensions/Footnote'
 import { beside } from '../PushSource'
 
@@ -14,6 +15,8 @@ export default app => ({
       group: group ? { name: group, pull: true, put: [group] } : undefined,
       animation: 150,
       handle: handle,
+      filter: e => inInnerList(this.el, e.target),
+      preventOnFilter: false,
       dragClass: 'drag-item',
       ghostClass: 'is-sorting',
       // Fallback (synthetic mouse) dragging like the other sortable hooks —

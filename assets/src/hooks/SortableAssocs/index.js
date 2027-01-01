@@ -1,5 +1,6 @@
 import Sortable from 'sortablejs'
 import { destroySortable } from '../shared/destroySortable'
+import { inInnerList } from '../shared/innerList'
 import { detachFallback } from '../shared/sortableFallback'
 import { sorted } from '../shared/sorted'
 
@@ -22,6 +23,7 @@ export default (app) => ({
       // the source, and the server refuses a new one.
       filter: (evt) =>
         !!this.el.closest('.is-source-locked') ||
+        inInnerList(this.el, evt.target) ||
         !!evt.target.closest(this.sortableFilter),
       preventOnFilter: false,
       swapThreshold: 0.5,
