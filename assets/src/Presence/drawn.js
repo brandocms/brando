@@ -18,9 +18,12 @@ const noted = input => {
   return note && note.value === input.value ? note.over : undefined
 }
 
+// Of this one input, also where it has no form. Undefined when it isn't known
+export const drawnIn = input => hidden(input) ? noted(input) : input.defaultValue
+
 const NOW = { value: el => el.value, on: el => el.checked, chosen: el => el.selected }
 const DRAWN = {
-  value: el => hidden(el) ? noted(el) : el.defaultValue, on: el => el.defaultChecked, chosen: el => el.defaultSelected,
+  value: drawnIn, on: el => el.defaultChecked, chosen: el => el.defaultSelected,
 }
 
 // A transformer's card is in the entry's form, and every one of them gives its

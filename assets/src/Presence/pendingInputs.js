@@ -9,8 +9,10 @@
 // A value the server sends that this editor never typed is another
 // editor's: it is noted, and when this editor leaves the field without
 // typing again, the input takes it (last arrival wins). The server's answer
-// to one of this editor's own earlier keystrokes is not noted, and a value
-// equal to the input's clears the note: the server holds what is shown.
+// to one of this editor's own earlier keystrokes is not noted, nor is what the
+// server had there before, drawn again by an answer to something typed
+// elsewhere in the block. A value equal to the input's clears the note: the
+// server holds what is shown.
 //
 // A block that mounts again (moved to another row, by this editor or
 // another) is a new element: what was typed into the old one in the last
@@ -25,7 +27,7 @@
 //
 // It runs in Node too (`test/javascript/pending_inputs.test.mjs`).
 
-import { draw } from './drawn.js'
+import { draw, drawnIn } from './drawn.js'
 
 export const PENDING_INPUT_MS = 2000
 // An element taken out of the page lost the focus in the same patch
@@ -185,18 +187,18 @@ export default function pendingInputs({ now = () => Date.now(), activeElement = 
 
     if (from === active && from.value !== to.value) retain(from, to)
     if (!blockInput(from)) return
+    const before = rendered.has(from) ? rendered.get(from) : drawnIn(from)
     rendered.set(from, to.value)
     const focused = from === active
     const richText = !focused && editorInUse(from, active)
-    if (!focused && !richText) return
-
-    if (from.value === to.value) {
+    // Out of use it shows what is drawn, also before `left` has had its turn
+    if ((!focused && !richText) || from.value === to.value) {
       serverValue.delete(from)
       return
     }
 
     const own = (typedValues.get(from) || []).includes(to.value)
-    if (!own) serverValue.set(from, { value: to.value, at: now() })
+    if (!own && to.value !== before) serverValue.set(from, { value: to.value, at: now() })
 
     const typedAt = lastInput.get(from)
     if (richText && (own || (typedAt && now() - typedAt < PENDING_INPUT_MS))) {
