@@ -11,8 +11,11 @@ defmodule BrandoAdmin.BlocksInTurnTest do
   alias Brando.BlockFixtures
   alias Brando.EditSession
   alias Brando.ProposalFixtures, as: Fixtures
+  alias BrandoAdmin.Components.Form.BlockField
+  alias Phoenix.LiveView
 
   @name ~w(vars 0 value)
+  @field "page_form-blocks-blocks"
 
   setup %{current_user: user} do
     options = for value <- ~w(one two), do: %{label: value, value: value}
@@ -78,8 +81,7 @@ defmodule BrandoAdmin.BlocksInTurnTest do
       await(fn -> all_typed(view) == all_typed(colleague) end)
       assert %{"b10" => "Changed", "b3" => "Mine", "b101" => "101"} = typed = all_typed(view)
       assert map_size(typed) == 18
-      assert attributes(view, "#block-box-children > div", "data-uid") == ~w(b41 b101 b42)
-      assert attributes(view, "#block-top-children > div", "data-uid") == ["b102"]
+      assert {in_block(view, "top"), in_block(view, "box")} == {["b102"], ~w(b41 b101 b42)}
     end
 
     test "has what a colleague has done and not saved, as the first ones have", c do
@@ -161,6 +163,78 @@ defmodule BrandoAdmin.BlocksInTurnTest do
       assert map_size(saved) == 12
     end
 
+    test "is drawn with a block in it that still shows where a colleague took it from", c do
+      put_test_env(:remote_refresh_ms, 60_000)
+      roots!(c, [container(c, "top", 101..102)] ++ named(c, 1..6) ++ [container(c, "box", 41..42)])
+      {view, colleague} = {open(c), c |> colleague() |> open()}
+      more(colleague, "box")
+      move(colleague, "b101", {"top", 0}, {"box", 1})
+      await(fn -> field(view).block_ops.parents["b101"] == "box" end)
+      assert in_block(view, "top") == ~w(b101 b102)
+
+      assert more(view, "box") == 0
+      assert {in_block(view, "top"), in_block(view, "box")} == {["b102"], ~w(b41 b101 b42)}
+      refresh(view)
+      assert {in_block(view, "top"), in_block(view, "box")} == {["b102"], ~w(b41 b101 b42)}
+    end
+
+    test "has the first thing that is typed in it taken as it is, also where a colleague has typed", c do
+      put_test_env(:remote_refresh_ms, 60_000)
+      roots!(c, named(c, 1..12))
+      {view, colleague} = {open(c), c |> colleague() |> open()}
+      more(colleague, "b10")
+      type(colleague, "b10", "Theirs")
+      await(fn -> is_map_key(field(view).block_ops.diffs, "b10") end)
+      refresh(view)
+
+      more(view, "b10")
+      assert typed(view, "b10") == "Theirs"
+
+      sent =
+        forms_sent(view, fn ->
+          type(view, "b10", "Mine")
+          refresh(view)
+        end)
+
+      assert {sent, typed(view, "b10")} == {[], "Mine"}
+    end
+
+    test "goes on waiting after a save that stays, which sends nothing for it", c do
+      put_test_env(:remote_refresh_ms, 60_000)
+      roots!(c, [container(c, "top", 101..102)] ++ named(c, 1..6) ++ [container(c, "box", 41..42)])
+      {view, colleague} = {open(c), c |> colleague() |> open()}
+      more(colleague, "box")
+      type(view, "b2", "Changed")
+      # Not shown yet when the save is through
+      move(colleague, "b101", {"top", 0}, {"box", 1})
+      await(fn -> field(view).block_ops.parents["b101"] == "box" end)
+
+      sent = forms_sent(view, fn -> save_and_stay(view) end)
+      # Those in a block get theirs from it
+      assert Enum.sort(sent) == ~w(b102 b2 top)
+      assert waiting(view) == ~w(b4 b5 b6 box)
+      assert [more(view), more(view)] == [2, 0]
+      assert {in_block(view, "top"), in_block(view, "box")} == {["b102"], ~w(b41 b101 b42)}
+      assert %{"b2" => "Changed", "b6" => "6", "b41" => "41"} = all_typed(view)
+    end
+
+    test "goes on waiting when the field starts over", c do
+      roots!(c, named(c, 1..12))
+      view = open(c)
+      rows = Brando.EditSessionEditors.rows(c.page)
+
+      sent =
+        forms_sent(view, fn ->
+          LiveView.send_update(view.pid, BlockField, id: @field, event: "start_over", entry_blocks: rows)
+          settle(view)
+        end)
+
+      assert Enum.sort(sent) == names(1..6)
+      assert waiting(view) == names(7..12)
+      assert more(view, "b12") == 0
+      assert typed(view, "b12") == "12"
+    end
+
     test "is sent once: a save that stays sends the forms of what was changed again, and no others", c do
       roots!(c, named(c, 1..12))
       view = open(c)
@@ -208,6 +282,18 @@ defmodule BrandoAdmin.BlocksInTurnTest do
     left
   end
 
+  # What others have done is shown now
+  defp refresh(view) do
+    LiveView.send_update(view.pid, BlockField, id: @field, event: "flush_remote_refresh")
+    settle(view)
+  end
+
+  defp field(view) do
+    {components, _, _} = :sys.get_state(view.pid).components
+    Enum.find_value(components, fn {_cid, {module, _id, assigns, _, _}} -> module == BlockField && assigns end)
+  end
+
+  defp in_block(view, uid), do: attributes(view, "#block-#{uid}-children > div", "data-uid")
   defp order(view), do: attributes(view, "#block-field-blocks > .entry-block", "data-uid")
   defp drawn(view), do: order(view) -- waiting(view)
 

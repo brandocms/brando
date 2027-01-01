@@ -46,13 +46,15 @@ test.describe('A long entry', () => {
     expect(await text(page).evaluate(input => input.getBoundingClientRect().top)).toBe(top)
   })
 
-  test('is saved with the blocks that wait', async ({ page }) => {
-    await open(page)
+  test('is saved with the blocks that wait, which come after as before', async ({ page }) => {
+    const { letGo } = await open(page)
     const roots = page.locator('.entry-block')
     const uids = await roots.evaluateAll(all => all.map(el => el.dataset.uid))
     await text(page).fill('Jonathan')
     await page.keyboard.press('ControlOrMeta+s')
     await expect(page.locator('.draft-save-state').first()).toHaveAttribute('data-state', 'clean')
+    await expect(waiting(page)).not.toHaveCount(0)
+    letGo()
     await expect(waiting(page)).toHaveCount(0)
     await page.goto('/admin/pages/update/1')
     await syncLV(page)

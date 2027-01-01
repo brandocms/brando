@@ -33,6 +33,8 @@ defmodule Brando.Test.ScopedEnvTest do
     {:ai_blocks_collect_ms, 1, 2, &__MODULE__.ai_blocks_collect_ms/0},
     # BrandoAdmin.EntryPlacesSweepTest and BrandoAdmin.WorkingCopyDocumentsTest
     {:blocks_in_turn, {1, 1}, {2, 2}, &__MODULE__.blocks_in_turn/0},
+    # BrandoAdmin.BlocksInTurnTest
+    {:remote_refresh_ms, 1, 2, &__MODULE__.remote_refresh_ms/0},
     {:default_site_frontend, A, B, &Brando.Site.Frontend.current/0},
     {:site_frontends, %{"a" => A}, %{"b" => B}, &__MODULE__.site_frontends/0},
     {:page_html_module, A, B, &Brando.Site.Frontend.page_html/0},
@@ -104,6 +106,7 @@ defmodule Brando.Test.ScopedEnvTest do
   def hmac, do: Brando.Crypto.hmac("data", "scoped env test")
   def ai_blocks_collect_ms, do: Brando.RuntimeConfig.get_or(:ai_blocks_collect_ms, nil)
   def blocks_in_turn, do: Brando.RuntimeConfig.get_or(:blocks_in_turn, nil)
+  def remote_refresh_ms, do: Brando.RuntimeConfig.get_or(:remote_refresh_ms, nil)
 
   def site_frontends do
     Brando.Site.Frontend.validate_config!()

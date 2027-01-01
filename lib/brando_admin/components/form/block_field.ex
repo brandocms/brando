@@ -879,8 +879,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     user_id = assigns.current_user.id
     entry_blocks = assigns.entry_blocks || []
     ops = Ops.from_entry_blocks(entry_blocks)
-    # A field that starts over has its blocks on the page
-    first = if is_map_key(socket.assigns, :drawn_forms), do: ops.order, else: opening(socket, ops)
+    # A field that starts over has its blocks on the page, but for those that wait
+    first = if is_map_key(socket.assigns, :drawn_forms), do: ops.order -- waiting(socket), else: opening(socket, ops)
 
     entry_blocks_forms =
       for row <- entry_blocks, row.block.uid in first, do: to_change_form(block_module, row, %{}, user_id)
@@ -922,6 +922,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # only its own element is patched: LiveView goes through all there is in the one it
   # patches, and this field's has every block in it. So the form is kept in
   # `@drawn_forms`, which the template doesn't read, and not in `@seed_forms`.
+  #
+  # One that waits (`drawn?/2`) is sent nothing else, and gets no seed.
 
   # So many blocks at first, and then in each step, those in blocks counted. Brando's own
   # tests take fewer, compiled in only where `config :brando, :form_load_gate?, true`.
@@ -947,11 +949,16 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     for {root, blocks} <- Enum.zip(roots, before), blocks < count, do: root
   end
 
-  defp waiting(%{assigns: %{block_ops: ops, seed_forms: seeds, drawn_forms: drawn}}),
-    do: Enum.reject(ops.order, &(is_map_key(seeds, &1) or is_map_key(drawn, &1)))
+  # Whether the page has the blocks of the root `uid`
+  defp drawn?(%{assigns: %{block_ops: ops, seed_forms: seeds, drawn_forms: drawn}}, uid),
+    do: uid in ops.order and (is_map_key(seeds, uid) or is_map_key(drawn, uid))
 
-  # The next ones, as the store has them by now: one step, or all up to the root of the block `to`
-  defp draw_next(%{assigns: %{block_ops: ops}} = socket, to) do
+  defp waiting(%{assigns: %{block_ops: ops}} = socket), do: Enum.reject(ops.order, &drawn?(socket, &1))
+
+  # The next ones, as the store has them by now: one step, or all up to the root of the block
+  # `to`. What they have that still shows in another block is let go of there first.
+  defp draw_next(socket, to) do
+    %{assigns: %{block_ops: ops}} = socket = release_moved_away(socket)
     waiting = waiting(socket)
     root = is_binary(to) and Ops.known?(ops, to) and Ops.root_of(ops, to)
 
@@ -2178,7 +2185,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # Brando's own tests refresh sooner (`:remote_refresh_ms`), compiled in
   # only where `config :brando, :form_load_gate?, true`.
   if Application.compile_env(:brando, :form_load_gate?, false) do
-    defp remote_refresh_ms, do: Application.get_env(:brando, :remote_refresh_ms, 120)
+    defp remote_refresh_ms, do: Brando.RuntimeConfig.get_or(:remote_refresh_ms, 120)
   else
     defp remote_refresh_ms, do: 120
   end
@@ -2233,7 +2240,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # typed, and only a render puts the session's value into it.
   defp refresh_roots(socket, roots, remount \\ true, targets \\ %{}) do
     roots
-    |> Enum.filter(&(&1 in socket.assigns.block_ops.order))
+    |> Enum.filter(&drawn?(socket, &1))
     |> Enum.reduce(socket, &replace_root_from_store(&2, &1, remount, Map.get(targets, &1, [&1])))
   end
 
@@ -3748,8 +3755,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     user_id = socket.assigns.current_user.id
     block_module = socket.assigns.block_module
     entry_blocks = socket.assigns.entry_blocks || []
+    waiting = waiting(socket)
 
-    entry_blocks_forms = Enum.map(entry_blocks, &to_change_form(block_module, &1, %{}, user_id))
+    entry_blocks_forms =
+      for row <- entry_blocks, row.block.uid not in waiting, do: to_change_form(block_module, row, %{}, user_id)
+
     base = Ops.from_entry_blocks(entry_blocks)
     shown = shown(socket)
 
@@ -3764,7 +3774,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
           reseed_from_rows(socket, entry_blocks_forms, base)
       end
 
-    hold_back(socket, shown)
+    # Each that is drawn has a seed now
+    socket |> assign(:drawn_forms, %{}) |> hold_back(shown)
   end
 
   # An update moves the session onto the saved rows. A first save moves the
@@ -3812,7 +3823,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
     socket
     |> reseed(again)
-    |> assign(:seed_forms, Map.merge(forms, seeds_for_new_roots(socket, state, Map.keys(forms))))
+    |> assign(:seed_forms, Map.merge(forms, seeds_for_new_roots(socket, state, waiting(socket) ++ Map.keys(forms))))
     |> assign_ops(state)
     |> clear_undo()
     |> blocks_changed(not Ops.pristine?(state, base))
@@ -3831,8 +3842,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> blocks_changed(false)
   end
 
-  defp reseed(socket, forms, opts \\ []),
-    do: Enum.reduce(forms, socket, &send_form(&2, get_form_block_uid(&1), &1, opts))
+  defp reseed(socket, forms, opts \\ []) do
+    for form <- forms, uid = get_form_block_uid(form), drawn?(socket, uid), reduce: socket do
+      socket -> send_form(socket, uid, form, opts)
+    end
+  end
 
   # Whether the mounted root behind `form` (freshly loaded after a save)
   # already holds exactly that row, so re-seeding it would change nothing.

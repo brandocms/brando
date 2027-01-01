@@ -205,10 +205,11 @@ end
    store's render projection and is assigned **only** through `assign_ops/2`.
 4. A long entry is **drawn in turn**: seeds for its first 12 blocks only, and the page asks
    for the others ("more_blocks", six at a time, after it has painted; all up to one it goes
-   to). Every root has its shell and its component from the start. One that waits has no
-   form: it renders `[data-block-waits]` and ignores every message but "draw", which brings
-   the form the store makes then. So a message to a block must carry nothing that isn't in
-   the store, and "is this block here?" in the page goes by an id only a drawn block has
+   to). Only for a page that says it asks (`Form.Tabs.asks_for_blocks?/0`, from the script's
+   connect params): any other, a test's too, gets all at once. Every root has its shell and
+   its component from the start. One that waits has no form and gets no seed (`drawn?/2`): it
+   renders `[data-block-waits]` and ignores every message but "draw", which brings the form
+   the store makes then. So a message to a block must carry nothing that isn't in the store, and "is this block here?" in the page goes by an id only a drawn block has
    (`base-block-<uid>`), not by its shell's `data-uid`. Keep it that a step patches the
    block's own element: LiveView walks through everything in the element it patches, and the
    field's has all the blocks in it (55 ms per patch at 40 blocks, 139 at 115).
