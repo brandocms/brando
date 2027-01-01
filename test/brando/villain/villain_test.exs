@@ -593,6 +593,15 @@ defmodule Brando.VillainTest do
           }
         ],
         # A synchronized type read through a record policy (TranslationWorkTest)
+        # Rows with blocks of their own (Content.TransferRedactedFieldsTest)
+        "Elixir.Brando.RedactedTransferTest.Floor": [
+          %Brando.Blueprint.Relations.Relation{
+            __identifier__: :blocks,
+            name: :blocks,
+            opts: %{module: :blocks},
+            type: :has_many
+          }
+        ],
         "Elixir.Brando.SyncPolicyTest.Article": [
           %Brando.Blueprint.Relations.Relation{
             __identifier__: :blocks,

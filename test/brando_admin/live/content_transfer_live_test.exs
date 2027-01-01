@@ -15,6 +15,7 @@ defmodule BrandoAdmin.ContentTransferLiveTest do
   alias Brando.Galleries.{Gallery, GalleryObject}
   alias Brando.LockedProposalTest.{Note, Quote}
   alias Brando.LockedTransferTest.{Item, Sheet}
+  alias Brando.RedactedTransferTest.{Door, Station}
 
   @path "/admin/config/import-export"
 
@@ -426,6 +427,41 @@ defmodule BrandoAdmin.ContentTransferLiveTest do
     change(view, "#transfer-entry-mappings", "Destination entry", {:option, destination})
     assert texts(view, ".transfer-change-row [role=cell]") == []
     assert Process.alive?(view.pid)
+  end
+
+  test "what the Blueprint redacts is named in the export and in the review, and not shown", %{conn: conn} do
+    doors = [%Door{label: "Front", key: "front-key", sequence: 0}, %Door{label: "Back", key: "back-key", sequence: 1}]
+    station = Repo.insert!(%Station{title: "Lighthouse", code: "station-code", doors: doors})
+    {:ok, _} = Brando.Content.create_identifier(Station, station)
+
+    view = open(conn)
+    click(view, "button[aria-label='Select Lighthouse']")
+    binary = export(view, conn)
+    assert text(view, ".transfer-review-list") =~ "Not in the bundle: Door code, Doors › Key"
+
+    station.doors |> hd() |> Ecto.Changeset.change(label: "Gate") |> Repo.update!()
+    tab(view, "import")
+    import_bundle(view, binary, "station.zip")
+
+    assert text(view, "#transfer-entry-mappings") =~
+             "Not imported: Door code, Doors › Key. Fill them in after the import."
+
+    change(view, "#transfer-entry-mappings", "Import action", "update")
+    [_none, destination] = option_texts(view, "#transfer-entry-mappings", "Destination entry")
+    change(view, "#transfer-entry-mappings", "Destination entry", {:option, destination})
+
+    assert text(view, "#transfer-entry-mappings") =~
+             "Not imported: Door code, Doors › Key. This entry keeps its own. " <>
+               "New rows in Doors start without them: fill them in after the import."
+
+    assert texts(view, ".transfer-change-row [role=cell]") == ["Doors, row 1 › Key", "Not shown", "—"]
+    for value <- ~w(station-code front-key back-key), do: refute(render(view) =~ value)
+
+    # The row is a saved one again
+    Repo.get_by!(Door, label: "Gate") |> Ecto.Changeset.change(label: "Front") |> Repo.update!()
+    change(view, "#transfer-entry-mappings", "Publication", "draft")
+    assert text(view, "#transfer-entry-mappings") =~ "This entry keeps its own."
+    refute text(view, "#transfer-entry-mappings") =~ "New rows"
   end
 
   test "media replacements and moves stay in their block context", %{conn: conn, current_user: user} do

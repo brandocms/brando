@@ -25,8 +25,8 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
 
   A writer past the form (a transfer bundle, a stored revision) holds the same
   fields for anyone but a superuser (`held_keys/2`, `hold/3`), and the locked
-  inputs of the entry's rows (`hold_rows/5`). A bundle's rows are told by what is
-  in their other inputs (`identify_rows/3`). A content proposal that sets a locked
+  inputs of the entry's rows (`hold_rows/5`). A bundle's rows are told by what an
+  import writes in them (`identify_rows/4`). A content proposal that sets a locked
   one is refused (`written_rows/4`), and its added rows are held.
 
   A locked `:slug` input whose value is empty is filled in from its source
@@ -37,6 +37,7 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   alias Brando.Blueprint.Forms.Form
   alias Brando.Blueprint.Forms.Subform
   alias Brando.Blueprint.Sensitive
+  alias Brando.Content.Transfer.{Catalog, EntryCodec}
   alias Brando.HTML.Tree
   alias Brando.Trait.Creator
   alias BrandoAdmin.Components.Form.SlugHook
@@ -213,28 +214,31 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   @doc """
   String-keyed `params` for `entry` whose rows have no ids, a transfer bundle's, with
   the id of the stored row that each is. Two rows are the same when they have the same in
-  every input that some form leaves open and point at the same records; each stored one is
-  used once, in order, and any other row is a new one. A relation of one record has that
-  one.
+  everything that the import writes for whoever imports, whatever a form shows of it: a
+  value that isn't written stays where it is, and would go to another row with one that
+  differs. Each stored row is used once, in order, and any other row is a new one. A
+  relation of one record has that one.
+
+  Those are the rows with something that isn't written: a locked input, but for a
+  superuser, or what the Blueprint redacts (`EntryCodec.redacted/1`).
   """
-  @spec identify_rows(map(), module(), struct()) :: map()
-  def identify_rows(params, schema, entry) do
-    # Forms that lock different inputs each have the relation
-    for {name, related} <- schema |> held_subforms(nil) |> Enum.map(&{&1.subform.name, &1.related}) |> Enum.uniq(),
+  @spec identify_rows(map(), module(), struct(), boolean()) :: map()
+  def identify_rows(params, schema, entry, superuser?) do
+    held = if superuser?, do: [], else: held_in_rows(schema)
+
+    for {name, related, _key} <- EntryCodec.owned(schema),
         rows = params[to_string(name)],
+        stored = Map.get(entry, name),
+        held = for({relation, input} <- held, relation == to_string(name), do: input),
+        held != [] or stored |> List.wrap() |> Enum.any?(&(EntryCodec.redacted_values(&1) != [])),
         reduce: params do
-      params ->
-        Map.put(
-          params,
-          to_string(name),
-          identify(rows, Map.get(entry, name), telling_keys(schema, name, related), related)
-        )
+      params -> Map.put(params, to_string(name), identify(rows, stored, held, related))
     end
   end
 
   # What each row says is read once, and looked up
-  defp identify(rows, stored, open, related) when is_list(rows) do
-    fields = rows |> Enum.map(&Map.take(&1, open)) |> fields_in(related)
+  defp identify(rows, stored, held, related) when is_list(rows) do
+    fields = rows |> Enum.map(&Map.drop(&1, held)) |> fields_in(related) |> unnumbered()
 
     left =
       stored |> List.wrap() |> Enum.map(&{&1, comparable(&1, fields)}) |> Enum.group_by(fn {_row, {key, _}} -> key end)
@@ -242,16 +246,18 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
     {rows, _left} =
       Enum.map_reduce(rows, left, fn row, left ->
         {stored, left} = take_alike(left, comparable(row, fields))
-        {identify(row, stored, open, related), left}
+        {identify(row, stored, held, related), left}
       end)
 
     rows
   end
 
-  defp identify(row, %{__struct__: related} = stored, _open, related),
-    do: for(key <- related.__schema__(:primary_key), into: row, do: {to_string(key), Map.get(stored, key)})
+  defp identify(row, %{__struct__: related} = stored, _held, related) do
+    row = row |> EntryCodec.keep_passwords(stored) |> identify_rows(related, stored, true)
+    for key <- related.__schema__(:primary_key), into: row, do: {to_string(key), Map.get(stored, key)}
+  end
 
-  defp identify(row, _stored, _open, _related), do: row
+  defp identify(row, _stored, _held, _related), do: row
 
   defp take_alike(left, {key, asked}) do
     alike = Map.get(left, key, [])
@@ -262,48 +268,31 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
     end
   end
 
-  # The params that tell a row: of the inputs that some form leaves open, and of the
-  # records it points at, which no input need show
-  defp telling_keys(schema, name, related) do
-    held = for {relation, input} <- held_in_rows(schema), relation == to_string(name), do: input
-
-    inputs =
-      for form <- forms(schema),
-          %{name: ^name, sub_fields: inputs} <- inputs(form),
-          %{name: input} <- inputs,
-          do: names(related, input)
-
-    records =
-      for name <- related.__schema__(:associations), assoc = related.__schema__(:association, name) do
-        case assoc do
-          %Ecto.Association.BelongsTo{owner_key: key} -> [name, key]
-          %Ecto.Association.ManyToMany{} -> [name]
-          _rows -> []
-        end
-      end
-
-    for names <- inputs ++ records,
-        names = Enum.map(names, &to_string/1),
-        not Enum.any?(names, &(&1 in held)),
-        name <- names,
-        uniq: true,
-        do: name
-  end
-
   # The fields that the params of rows have: each with its type, or with the fields in it
   # for a gallery, a record or a list of them. The order of a list tells, and not its numbers.
+  # Data that is cast by the type it says it has can't be told from the stored one, and is
+  # another (`:anew`). An import doesn't write the blocks of a row.
   defp fields_in(rows, related) do
     # A record that isn't there is an empty text
     rows = Enum.filter(rows, &is_map/1)
-    keys = related.__schema__(:fields) ++ related.__schema__(:associations)
+    blocks = for %{association: association} <- Catalog.fields(related), do: association
+    keys = related.__schema__(:fields) ++ (related.__schema__(:associations) -- blocks)
     names = rows |> Enum.flat_map(&Map.keys/1) |> Enum.uniq() |> Enum.sort()
 
     for name <- names, key = Enum.find(keys, &(to_string(&1) == name)) do
       case row_key(related, key) != key && (related.__schema__(:association, key) || related.__schema__(:embed, key)) do
-        false -> {name, key, related.__schema__(:type, key)}
+        false -> {name, key, type_of(related, key)}
         %Ecto.Association.ManyToMany{} -> {name, key, :ids}
         inner -> {name, key, rows |> Enum.flat_map(&List.wrap(&1[name])) |> fields_in(inner.related) |> unnumbered()}
       end
+    end
+  end
+
+  defp type_of(related, key) do
+    case related.__schema__(:type, key) do
+      {:parameterized, {PolymorphicEmbed, _}} -> :anew
+      {:array, {:parameterized, {PolymorphicEmbed, _}}} -> :anew
+      type -> type
     end
   end
 
@@ -317,13 +306,14 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   end
 
   defp comparable(value, _fields, asked) when value in [nil, "", []], do: {nil, asked}
+  defp comparable(_value, :anew, asked), do: {make_ref(), asked}
   # A many-to-many has no order
   defp comparable(records, :ids, asked), do: {Enum.sort(for(record <- records, do: id_of(record))), asked}
   defp comparable(rows, fields, asked) when is_list(rows), do: Enum.map_reduce(rows, asked, &comparable(&1, fields, &2))
 
   defp comparable(%{} = row, fields, asked) do
     Enum.map_reduce(fields, asked, fn
-      {name, key, inner}, asked when is_list(inner) or inner == :ids ->
+      {name, key, inner}, asked when is_list(inner) or inner in [:ids, :anew] ->
         row |> value_in(name, key) |> comparable(inner, asked)
 
       {name, key, type}, asked ->
@@ -335,7 +325,7 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   defp id_of(%{id: id}), do: id
   defp id_of(id), do: id
 
-  defp value_in(row, _name, key) when is_struct(row), do: Map.get(row, key)
+  defp value_in(row, _name, key) when is_struct(row), do: row |> Map.get(key) |> EntryCodec.without_passwords()
   defp value_in(row, name, _key), do: row[name]
 
   # Whether two values of `type` are the same when they are equal terms. A type of its own
@@ -373,8 +363,8 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
   What is stored in the locked inputs of the rows that `changeset`, one of a writer past
   the form, takes out of its entry: `{{relation, number of the row, input}, value}`, without
   the number for a relation of one record. Not a value that an empty row has too, nor one
-  that a new row has: a default. A picked record is `{:record, id}`, and what may not be
-  shown (`Brando.Blueprint.Sensitive`) is `:secret`.
+  that a new row has: a default. Nor what may not be shown, which
+  `EntryCodec.redacted_values/1` has. A picked record is `{:record, id}`.
   """
   @spec lost_values(Changeset.t()) :: [{{atom(), pos_integer() | nil, atom()}, term()}]
   def lost_values(%Changeset{data: %schema{} = entry} = changeset) do
@@ -390,43 +380,20 @@ defmodule BrandoAdmin.Components.Form.LockedFields do
     added = Enum.reject(written, &(row_id(&1, related) in before))
 
     inputs =
-      for %{name: input} <- inputs, key = row_key(related, input) || input, do: {input, key, given(key, added, related)}
+      for %{name: input} <- inputs,
+          key = row_key(related, input) || input,
+          not Sensitive.field?(related, key),
+          do: {input, key, given(key, added, related)}
 
     for {row, number} <- Enum.with_index(stored, 1),
         row_id(row, related) not in now,
         {input, key, given} <- inputs,
         value <- [Map.get(row, key)],
         value not in given,
-        do: {{name, if(kind == :many, do: number), input}, lost_value(value, input, key, related)}
+        do: {{name, if(kind == :many, do: number), input}, if(key == input, do: value, else: {:record, value})}
   end
 
   defp given(key, added, related), do: MapSet.new(["", [] | Enum.map([struct(related) | added], &Map.get(&1, key))])
-
-  defp lost_value(value, input, key, related) do
-    cond do
-      Sensitive.field?(related, key) -> :secret
-      key != input -> {:record, value}
-      true -> value
-    end
-  end
-
-  @doc """
-  What `entry` has in the fields that `hold/3` and `hold_rows/5` hold and that may not be
-  shown (`Brando.Blueprint.Sensitive`), its rows' in their order. Not for anybody to see.
-  """
-  @spec secrets(struct()) :: [{term(), term()}]
-  def secrets(%schema{} = entry) do
-    own = for key <- held_keys(schema, nil), Sensitive.field?(schema, key), do: {key, Map.get(entry, key)}
-
-    in_rows =
-      for %{subform: %{name: name}, related: related, locked: inputs} <- held_subforms(schema, nil),
-          %{name: input} <- inputs,
-          key = row_key(related, input) || input,
-          Sensitive.field?(related, key),
-          do: {{name, key}, entry |> Map.get(name) |> List.wrap() |> Enum.map(&Map.get(&1, key))}
-
-    Enum.sort(own ++ in_rows)
-  end
 
   @doc "Where `written_rows/4` looks without a form: the relations and embeds of `schema` with a locked input in their rows."
   @spec held_relations(module()) :: [String.t()]
