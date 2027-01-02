@@ -1367,6 +1367,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
     assert find.([%{"uid" => "a", "name" => "body", "value" => "a"}], %{"uid" => "b"}) == nil
   end
 
+  test "named_by_page/2: a name is a text or a number" do
+    rows = [%{"id" => 5, "key" => "lead"}]
+    assert Ops.named_by_page(rows, %{"id" => 5}) == hd(rows)
+    assert Ops.named_by_page(rows, %{"id" => %{"5" => "5"}, "key" => "lead"}) == hd(rows)
+
+    for none <- [%{"key" => ["lead"]}, %{"id" => nil, "key" => ""}, %{}, "lead", nil],
+        do: refute(Ops.named_by_page(rows, none))
+  end
+
   describe "with_saved_ids/2" do
     test "gives rows the ids of the saved ones of their names, and leaves out one that is gone" do
       vars = for {id, key} <- [{1, "one"}, {2, "two"}, {3, "two"}], do: %Var{id: id, key: key}

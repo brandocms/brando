@@ -3507,8 +3507,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   def find_item(rows, identity), do: rows |> named(identity) |> List.first()
 
   @doc "What a page has for a row (`blockItems` in `unstored.js`), the names that are never another's first."
-  @spec page_names(map()) :: [{String.t(), term()}]
-  def page_names(names), do: for(name <- ~w(uid sync_uid id key), value = names[name], do: {name, value})
+  @spec page_names(term()) :: [{String.t(), String.t() | number()}]
+  def page_names(%{} = names) do
+    for name <- ~w(uid sync_uid id key),
+        value = names[name],
+        (is_binary(value) and value != "") or is_number(value),
+        do: {name, value}
+  end
+
+  def page_names(_none), do: []
 
   @doc """
   The one of `rows` that a page has `names` for; nil when it is gone. Another can have its
