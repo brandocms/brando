@@ -215,7 +215,7 @@ defmodule BrandoAdmin.Presence do
         Phoenix.PubSub.local_broadcast(
           pubsub_server,
           topic,
-          {BrandoAdmin.Presence, {:uri_presence, %{user_joined: user_data}}}
+          {BrandoAdmin.Presence, {:uri_presence, %{topic: topic, user_joined: user_data}}}
         )
       end
 
@@ -241,7 +241,7 @@ defmodule BrandoAdmin.Presence do
         Phoenix.PubSub.local_broadcast(
           pubsub_server,
           topic,
-          {BrandoAdmin.Presence, {:uri_presence, %{user_left: user_data}}}
+          {BrandoAdmin.Presence, {:uri_presence, %{topic: topic, user_left: user_data}}}
         )
       end
     end

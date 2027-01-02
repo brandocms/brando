@@ -48,27 +48,28 @@ defmodule BrandoAdmin.Hooks do
       # tracks itself at the admin form of the entry it edits (see
       # `BrandoAdmin.FrontendEdit.EditorLive`).
       path = socket.assigns[:presence_path] || present_at(socket, uri.path)
+      topic = Brando.Tenant.Topic.scoped("url:#{path}")
       previous = socket.assigns[:previous_presence_path]
 
       if previous && previous != path do
         Brando.presence().untrack_url(previous, user_id)
-        Phoenix.PubSub.unsubscribe(Brando.pubsub(), Brando.Tenant.Topic.scoped("url:#{previous}"))
+        Phoenix.PubSub.unsubscribe(Brando.pubsub(), socket.assigns.presence_topic)
       end
 
       socket =
         if previous == path do
           socket
         else
-          Phoenix.PubSub.subscribe(Brando.pubsub(), Brando.Tenant.Topic.scoped("url:#{path}"))
+          Phoenix.PubSub.subscribe(Brando.pubsub(), topic)
           Brando.presence().track_url(path, user_id, socket.assigns[:presence_meta] || %{})
           # A new meta has no active field, and a write still pending was
           # for the page left (see `LiveView.Form.Hooks`).
           Process.delete(:brando_active_field_written)
           Process.delete(:brando_active_field_write)
-          assign_uri_presences(socket, path)
+          assign_uri_presences(socket, topic)
         end
 
-      {:cont, assign(socket, previous_uri: uri, previous_presence_path: path)}
+      {:cont, assign(socket, previous_uri: uri, previous_presence_path: path, presence_topic: topic)}
     else
       {:cont, socket}
     end
@@ -148,6 +149,11 @@ defmodule BrandoAdmin.Hooks do
 
   def handle_content_language(_message, socket), do: {:cont, socket}
 
+  # Who came to the place the page has left, or went from it, while the page was saving:
+  # that says nothing of who is here
+  def handle_info({_, {:uri_presence, %{topic: topic}}}, %{assigns: %{presence_topic: here}} = socket) when topic != here,
+    do: {:halt, socket}
+
   def handle_info({_, {:uri_presence, %{user_joined: presence}}}, socket) do
     {:halt, assign_uri_presence(socket, presence)}
   end
@@ -181,11 +187,11 @@ defmodule BrandoAdmin.Hooks do
 
   defp present_at(_socket, path), do: path
 
-  defp assign_uri_presences(socket, path) do
+  defp assign_uri_presences(socket, topic) do
     socket = assign(socket, presences: %{}, presence_ids: %{})
 
     Enum.reduce(
-      Brando.presence().list(Brando.Tenant.Topic.scoped("url:#{path}")),
+      Brando.presence().list(topic),
       socket,
       fn
         {_, %{user: nil}}, updated_socket ->
