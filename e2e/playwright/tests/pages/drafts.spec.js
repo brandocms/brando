@@ -198,7 +198,8 @@ test.describe('Entry recovery copies', () => {
     const dialogPromise = page.waitForEvent('dialog')
     const click = page.getByRole('link', { name: 'Pages & Sections' }).click()
     const dialog = await dialogPromise
-    expect(dialog.message()).toContain('have not reached recovery storage')
+    // Without a connection a link is the browser's, which asks with its own words
+    expect(dialog.type()).toBe('beforeunload')
     await dialog.dismiss()
     await click
     await expect(page).toHaveURL(/\/pages\/create$/)

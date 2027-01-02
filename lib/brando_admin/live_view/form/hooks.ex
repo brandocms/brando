@@ -32,9 +32,14 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
         |> WorkingCopy.mount(schema, entry_id, params)
         |> attach_translate_with_ai()
 
-      subscribe_entry_topics(socket.assigns.schema, entry_id)
-
-      {:cont, assign(socket, :current_focused_block_uid, nil)}
+      # Drawn without its form, a page that is back would lose what is written in it
+      if (get_connect_params(socket)["_mounts"] || 0) > 0 and
+           is_nil(Brando.Repo.one(from(e in schema, where: e.id == ^entry_id, select: e.id))) do
+        {:halt, BrandoAdmin.Components.Form.entry_not_found(socket)}
+      else
+        subscribe_entry_topics(socket.assigns.schema, entry_id)
+        {:cont, assign(socket, :current_focused_block_uid, nil)}
+      end
     else
       # The dead render gets a title too, so the tab isn't "Admin" first, and
       # the form as a skeleton for the layout to show until LiveView connects
@@ -1577,7 +1582,8 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
       send_update(BrandoAdmin.Components.Form,
         id: "#{schema.__naming__().singular}_form",
         event: "take_saved_entry",
-        confirmed: if(saved[:node] == node(), do: saved[:confirmed])
+        confirmed: if(saved[:node] == node(), do: saved[:confirmed]),
+        version: saved[:version]
       )
     end
 

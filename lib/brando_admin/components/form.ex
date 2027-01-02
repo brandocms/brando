@@ -62,6 +62,7 @@ defmodule BrandoAdmin.Components.Form do
   alias BrandoAdmin.Components.Form.BlockField.Ground
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.Settlement
+  alias BrandoAdmin.Components.Form.DraftRecovery
   alias BrandoAdmin.Components.Form.DraftRecoveryComponent
   alias BrandoAdmin.Components.Form.Drafts
   alias BrandoAdmin.Components.Form.EntryHeader
@@ -346,6 +347,8 @@ defmodule BrandoAdmin.Components.Form do
       else: {:ok, Drafts.received(socket, number)}
   end
 
+  def update(%{event: "store"}, socket), do: {:ok, tap(socket, &SharedText.flush/1)}
+
   # A block field is without its session, and takes nothing (`BlockField`). The page
   # sends what it has typed there once more, which is kept in a draft.
   def update(%{event: "block_session", field: field, closed?: true}, socket),
@@ -492,7 +495,7 @@ defmodule BrandoAdmin.Components.Form do
   # Another tab saved the entry (`{:entry_saved, …}` in LiveView.Form): the
   # fields this editor has not edited take the saved values.
   def update(%{event: "take_saved_entry"} = message, socket),
-    do: {:ok, take_saved_entry(socket, Map.take(message, [:confirmed]))}
+    do: {:ok, socket |> Translation.stored(message[:version]) |> take_saved_entry(Map.take(message, [:confirmed]))}
 
   # The editor's permissions changed (`BrandoAdmin.Authorization`): the
   # fields draw again, and inputs that keep read decisions decide anew.
@@ -1659,6 +1662,10 @@ defmodule BrandoAdmin.Components.Form do
 
   defp lead_to(socket, _path, _id), do: socket
 
+  # The page goes to the entry it has just saved, and takes along what was typed meanwhile
+  defp lead_on(socket, path),
+    do: socket |> push_event("b:recovery", %{id: socket.assigns.id, leads_to: path}) |> push_navigate(to: path)
+
   # The page goes to the one of a working copy, and this document stays as it is. What the
   # page holds goes in it first, and what can't be stored goes along (`leave_when_taken/1`).
   # `note` tells the entry's session what the copy replaces.
@@ -1781,11 +1788,12 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  # A missing entry (a stale link, or one deleted in another tab) is not a crash.
-  # Raising for it took the LiveView down after it had connected, and the
-  # client's rejoin mounted it again straight into the same load — forever. Say
-  # so and go back to the listing instead.
-  defp entry_not_found(socket) do
+  @doc """
+  Says that the entry is missing (a stale link, or one deleted in another tab) and goes back
+  to the listing. That is not a crash: raising for it took the LiveView down after it had
+  connected, and the client's rejoin mounted it again straight into the same load, forever.
+  """
+  def entry_not_found(socket) do
     %{schema: schema, current_user: current_user} = socket.assigns
 
     BrandoAdmin.Toast.send_to(
@@ -3810,7 +3818,8 @@ defmodule BrandoAdmin.Components.Form do
            tab: BrandoAdmin.Presence.tab(),
            user_id: socket.assigns.current_user.id,
            node: node(),
-           confirmed: confirmed
+           confirmed: confirmed,
+           version: save.version
          }}
       )
     end
@@ -4489,6 +4498,7 @@ defmodule BrandoAdmin.Components.Form do
         data-draft-enabled={@holds_typing? && "true"}
         data-draft-form-id={@id}
         data-draft-leave-message={leave_message()}
+        data-line-lost={DraftRecovery.line_lost()}
         data-save-closes={@layout == :entry}
         data-notes={notes?(@layout, @entry_id) && "#{@id}-notes"}
         data-closed={@closed?}
@@ -4762,8 +4772,13 @@ defmodule BrandoAdmin.Components.Form do
             </div>
           </div>
 
-          <TabNotice.closed :if={@closed?} id={"#{@id}-closed"} />
-          <TabNotice.deleted :if={@deleted && !@closed?} id={"#{@id}-deleted"} deleted={@deleted} />
+          <%!-- The element is always there, and the lines come in it. With a new one in
+                between, LiveView takes out all that is below it and puts it in again, and the
+                browser no longer knows what to keep in its place. --%>
+          <div id={"#{@id}-lines"} class="tab-notice-lines">
+            <TabNotice.closed :if={@closed?} id={"#{@id}-closed"} />
+            <TabNotice.deleted :if={@deleted && !@closed?} id={"#{@id}-deleted"} deleted={@deleted} />
+          </div>
 
           <.live_component
             :if={@layout == :entry}
@@ -5353,8 +5368,9 @@ defmodule BrandoAdmin.Components.Form do
         %{typed | of: Drafts.typed_in(socket, replaced, Drafts.another_entry(socket, input["entry"]))}
       end
 
-    # The session of the entry it was typed in can have it since
-    others = for %{of: {:entry, _}, page: page} <- inputs, uniq: true, do: page
+    # The session it was typed in can have it since: of another entry, or of this one before
+    # it was saved
+    others = for %{page: page} <- inputs, page != socket.assigns.page_token, uniq: true, do: page
     socket = if others == [], do: socket, else: assign(socket, :stored_streams, Drafts.streams(socket, others))
 
     typed = %{inputs: inputs, number: number, part?: params["part"] == true}
@@ -5362,6 +5378,13 @@ defmodule BrandoAdmin.Components.Form do
     if socket.assigns.tab_release && not typed.part?,
       do: {:noreply, socket |> forget_typing(inputs) |> hand_over_tab(inputs)},
       else: {:noreply, socket |> add_typed(:typed_waiting, typed) |> take_waiting()}
+  end
+
+  # The page is about to be left. What it has sent of a block can still be on its way to the
+  # session, so this goes after that (`tell_received/2`).
+  def handle_event("store", _params, socket) do
+    send_update(__MODULE__, id: socket.assigns.id, event: "store")
+    {:noreply, socket}
   end
 
   # An old page (`OldPages`) collects its forms, and holds its text nowhere
@@ -6853,7 +6876,8 @@ defmodule BrandoAdmin.Components.Form do
               save_target: [:save, :save_redirect_target]
             )
   defp saved_entry(socket, entry, save) do
-    save = record_written_rows(socket, entry, save)
+    version = socket.assigns[:translation_review][:version_id]
+    save = socket |> record_written_rows(entry, save) |> Map.put(:version, version)
     %{schema: schema, current_user: current_user} = save
 
     {socket, save} = render_failed_after_save(socket, entry, save)
@@ -6944,6 +6968,8 @@ defmodule BrandoAdmin.Components.Form do
     if save.save_redirect_target in [:listing, :new] and is_nil(socket.assigns.copy),
       do: EditSession.saved(entry, left_in_session(save), SharedText.session_ref(socket.assigns))
 
+    socket = if save.save_redirect_target == :self, do: socket, else: Drafts.leaves(socket)
+
     maybe_redirected_socket =
       case save.save_redirect_target do
         :self ->
@@ -6971,7 +6997,7 @@ defmodule BrandoAdmin.Components.Form do
 
   # Without blocks, the page opens anew on the entry
   defp refresh_saved_entry(%{assigns: %{has_blocks?: false}} = socket, entry, %{schema: schema, mutation_type: :create}),
-    do: push_navigate(socket, to: schema.__admin_route__(:update, [entry.id]))
+    do: socket |> Drafts.leaves() |> lead_on(schema.__admin_route__(:update, [entry.id]))
 
   defp refresh_saved_entry(socket, entry, %{schema: schema, mutation_type: :create} = save) do
     update_url = schema.__admin_route__(:update, [entry.id])
@@ -8446,7 +8472,7 @@ defmodule BrandoAdmin.Components.Form do
   # one was quicker. What has been typed since is on offer in the entry.
   defp open_saved_entry(%{assigns: %{schema: schema}} = socket, id) do
     if session = EditSession.whereis(SharedText.session_ref(socket.assigns)), do: EditSession.flush(session)
-    {:noreply, push_navigate(socket, to: schema.__admin_route__(:update, [id]))}
+    {:noreply, lead_on(socket, schema.__admin_route__(:update, [id]))}
   end
 
   defp check_save(_, _, %{refusal: reason}), do: {:error, reason}

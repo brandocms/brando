@@ -90,8 +90,10 @@ const entrySaved = page => page.evaluate(() => new Promise(resolve => {
 
 // The server has stored everything typed on the page: the page holds nothing it
 // hasn't heard of, and the form says so. The page alone tells of the last
-// keystroke, which the server may not have got yet.
+// keystroke, which the server may not have got yet, and it does in the next frame:
+// that is when LiveView puts the class on.
 const workStored = async (page, timeout = 25000) => {
+  await page.evaluate(() => new Promise(requestAnimationFrame))
   await expect(page.locator('.draft-pending')).toHaveCount(0, { timeout })
   await expect(page.getByTestId('draft-status')).toContainText('Recovery copy saved at', { timeout })
 }
@@ -134,11 +136,18 @@ const liveConnection = page => (page.__liveConnection ??= { refused: false, sock
 const routeLiveSocket = async page => {
   const live = liveConnection(page)
   let hold = null
+  let refuses = false
   const held = []
   await page.routeWebSocket(/\/live\/websocket/, ws => {
     if (live.refused) return ws.close({ code: 4001, reason: 'e2e: connection lost' })
     const server = ws.connectToServer()
     live.sockets.add({ ws, server })
+    ws.onMessage(message => {
+      const [joinRef, ref, topic, event] = refuses && typeof message === 'string' ? JSON.parse(message) : []
+      if (event !== 'phx_join') return server.send(message)
+      const response = { reason: 'join crashed' }
+      ws.send(JSON.stringify([joinRef, ref, topic, 'phx_reply', { status: 'error', response }]))
+    })
     server.onMessage(message => {
       if (hold?.waits && String(message).includes(hold.from)) hold.begin()
       if (hold && !hold.waits) held.push({ text: String(message), send: () => ws.send(message) })
@@ -146,6 +155,8 @@ const routeLiveSocket = async page => {
     })
   })
   return {
+    // The server takes no page in, as one that is stopping
+    refuseJoins: is => { refuses = is },
     // From the message that has `from` on, what the server sends waits until `release`.
     // Resolves when that one is there.
     holdFrom: from => new Promise(resolve => {
@@ -196,6 +207,17 @@ const restoreConnection = async page => {
 const caretTo = process.platform === 'darwin'
   ? { lineStart: 'Meta+ArrowLeft', lineEnd: 'Meta+ArrowRight', start: 'Meta+ArrowUp', end: 'Meta+ArrowDown' }
   : { lineStart: 'Home', lineEnd: 'End', start: 'ControlOrMeta+Home', end: 'ControlOrMeta+End' }
+
+// Presses `key` in a rich text that may not have the focus. ProseMirror puts its own caret
+// back 20 ms after it gets that, over a key it hasn't heard of by then. Nobody is so quick,
+// but a test is. Of two such timers the first is set by the focus.
+const putCaret = async (editor, key) => {
+  await editor.evaluate(el => new Promise(settled => {
+    el.focus()
+    setTimeout(settled, 20)
+  }))
+  await editor.press(key)
+}
 
 export async function dragAndDrop(page, dragLocator, dropLocator, targetPosition) {
   const dragBoundingBox = await dragLocator.boundingBox()
@@ -447,6 +469,7 @@ const withRealMotion = page =>
 module.exports = {
   syncLV,
   caretTo,
+  putCaret,
   withRealMotion,
   awaitFieldDebounce,
   awaitBlockDebounce: awaitFieldDebounce,

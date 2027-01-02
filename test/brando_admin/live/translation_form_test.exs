@@ -2519,6 +2519,33 @@ defmodule BrandoAdmin.TranslationFormTest do
       await(fn -> not has_element?(view, line) end)
     end
 
+    test "the line goes at another editor's save of what it tells of, and stays for what came later", %{conn: conn} = c do
+      line = "[data-testid=source-changes]"
+      first = change_source(c)
+      view = open_version(conn, c.target.id, first)
+      {_other, other_conn} = other_conn()
+      other = open_version(other_conn, c.target.id, first)
+
+      add_block = &TranslationFixtures.add_block(c.source, c.module, c.current_user, &1, &2)
+      add_block.("Tredje", 2)
+      rename_source(c, "Ny tittel", 2030)
+      for form <- [view, other], do: await(fn -> shown_year(form) == "2030" end)
+      for told <- ["Title", "Year", "added, moved or removed"], do: assert(other |> element(line) |> render() =~ told)
+
+      save_and_stay(view)
+      await(fn -> not has_element?(other, line) end)
+
+      # The title comes once the page that saves has sent what it has
+      change_year(c, 2031)
+      for form <- [view, other], do: await(fn -> shown_year(form) == "2031" end)
+      push_save(view, "article_form", %{"stay" => true})
+      rename_source(c, "Nyere tittel", 2031)
+      await(fn -> other |> element(line) |> render() =~ "Title" end)
+      answer_submits(view)
+      await(fn -> not (other |> element(line) |> render() =~ "Year") end)
+      assert other |> element(line) |> render() =~ "Title"
+    end
+
     defp told_places(view) do
       for link <- view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query("[data-testid=source-changes] a"),
           [click] = LazyHTML.attribute(link, "phx-click"),

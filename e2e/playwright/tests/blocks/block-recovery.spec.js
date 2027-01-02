@@ -161,6 +161,24 @@ test.describe('Block recovery', () => {
     await expect(page.getByTestId('draft-notice')).toBeVisible()
   })
 
+  test('the buttons stay in sight under a long text that is on offer, and the faces in the corner leave them free', async ({ page }) => {
+    const text = Array.from({ length: 80 }, (_, line) => `Line ${line}`).join('\n')
+    await createUnsavedBlock(page, { name: 'Long', uri: 'long', text })
+    await workStored(page)
+    await page.reload()
+    await syncLV(page)
+    await page.getByTestId('draft-notice').getByRole('button', { name: 'Have a look' }).click()
+    const panel = page.getByTestId('draft-panel')
+    const back = panel.getByRole('button', { name: 'Bring it back' })
+    await expect(panel).toContainText('Line 79')
+    await expect(back).toBeInViewport({ ratio: 1 })
+    const [button, faces] = await Promise.all([back, page.locator('.presences')].map(el => el.boundingBox()))
+    expect(button.y + button.height).toBeLessThanOrEqual(faces.y)
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect(back).toBeInViewport({ ratio: 1 })
+  })
+
   test('what was typed in one entry never reaches another', async ({ page }) => {
     await createUnsavedBlock(page, { name: 'Entry A', uri: 'entry-a', text: 'In A' })
     await saveAndContinue(page)

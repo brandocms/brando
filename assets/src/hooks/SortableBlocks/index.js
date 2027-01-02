@@ -72,9 +72,14 @@ export default app => ({
           if (!releasedInTarget) return
         }
         let params = { old: e.oldIndex, new: e.newIndex, to: {...e.to.dataset}, from: {...e.from.dataset}, ...e.item.dataset }
-        // Not pushed from the list, which would lock the blocks in it
-        // (`PushSource`), so a drop in it is held here.
+        // Not pushed from the list, which would lock the blocks in it (`PushSource`), so a
+        // drop in it is held here
         const answer = beside(this).pushEventTo(this.el, this.el.dataset['drop'] || 'reposition', params)
+        const stood = { uid: params.uid, after: [...e.from.children].filter(el => el !== e.item)[e.oldIndex - 1]?.dataset.uid }
+        this.unanswered = stood
+        answer.then(([result]) => {
+          if (result?.status === 'fulfilled' && this.unanswered === stood) this.unanswered = null
+        })
         if (e.from === e.to && e.oldIndex !== e.newIndex) this.hold(answer)
         renumberFootnotes(this.el)
       }
@@ -95,6 +100,14 @@ export default app => ({
   // Back with a new process, which draws the list as the server has it
   disconnected() {
     drops.delete(this.el)
+  },
+
+  // The server can have had the last drop, and then it isn't where it stood
+  reconnected() {
+    const { uid, after } = this.unanswered ?? {}
+    this.unanswered = null
+    const block = uid && [...this.el.children].find(el => el.dataset.uid === uid)
+    if (block && block.previousElementSibling?.dataset.uid === after) app.toast.notification('error', document.body.dataset.notMoved)
   },
 
   destroyed() {

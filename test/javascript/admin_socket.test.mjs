@@ -246,3 +246,82 @@ test('binary data with many new byte pairs stays whole, a repeated window still 
   channel.push('chunk', bytes.buffer)
   assert.equal(sent.length, 32)
 })
+
+test('a connection that has gone quiet is given up, and its channels join over a new one', t => {
+  const { socket, sent, join, reply } = fixture(t)
+  t.mock.method(socket, 'waitForBufferDone', (_transport, done) => done())
+  t.mock.method(socket, 'waitForSocketClosed', (_transport, done) => done())
+  const channel = join('lv:page')
+  const [quiet, errors] = [socket.conn, []]
+  let closed = 0
+  quiet.close = () => closed++
+  channel.onError(reason => errors.push(reason.reason ?? reason))
+  socket.breakOff()
+  assert.deepEqual([closed, errors.length, socket.isConnected()], [1, 1, false])
+
+  t.mock.timers.tick(50)
+  assert.notEqual(socket.conn, quiet)
+  socket.conn.onopen()
+  const message = sent.findLast(({ event }) => event === 'phx_join')
+  reply(message)
+  assert.equal(channel.isJoined(), true)
+})
+
+test('the page is told of what goes out, and not of what waits for a connection', t => {
+  const { socket } = fixture(t)
+  let out = 0
+  socket.onSent = () => out++
+  socket.push({ topic: 'lv:page', event: 'event', payload: {} })
+  assert.equal(out, 1)
+  socket.conn.readyState = 3
+  socket.push({ topic: 'lv:page', event: 'event', payload: {} })
+  assert.equal(out, 1)
+})
+
+test('a connection that does not open in time is given up for a new one', t => {
+  const { socket } = fixture(t)
+  // The next attempt, after the connection that there is has gone
+  const begin = () => {
+    t.mock.timers.tick(3000)
+    Object.assign(socket.conn, { readyState: 3, close() {} })
+    socket.breakOff()
+    t.mock.timers.tick(3000)
+    const attempt = socket.conn
+    attempt.readyState = 0
+    let closed = 0
+    attempt.close = () => { closed++; attempt.readyState = 3 }
+    return { attempt, closed: () => closed }
+  }
+  const hangs = begin()
+  t.mock.timers.tick(10000)
+  assert.deepEqual([hangs.closed(), socket.conn === hangs.attempt], [0, true])
+  t.mock.timers.tick(10000)
+  assert.equal(hangs.closed(), 1)
+  assert.notEqual(socket.conn, hangs.attempt)
+
+  // The next have longer
+  for (const slow of [begin, begin]) {
+    const { closed } = slow()
+    t.mock.timers.tick(25000)
+    assert.equal(closed(), 0)
+    t.mock.timers.tick(5000)
+    assert.equal(closed(), 1)
+  }
+
+  // The line is another when the browser says that there is one
+  const gone = begin()
+  socket.online()
+  t.mock.timers.tick(3000)
+  const again = socket.conn
+  assert.notEqual(again, gone.attempt)
+  again.readyState = 0
+  again.close = () => { again.readyState = 3 }
+  t.mock.timers.tick(15000)
+  assert.equal(again.readyState, 3)
+
+  const opens = begin()
+  opens.attempt.readyState = 1
+  opens.attempt.onopen()
+  t.mock.timers.tick(70000)
+  assert.equal(socket.conn, opens.attempt)
+})

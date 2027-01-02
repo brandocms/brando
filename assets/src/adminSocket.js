@@ -7,6 +7,9 @@ const PART_SIZE = 2_000
 const DEFLATE_WINDOW = 32_768 // RFC 1951, section 3.2.5
 const PERMESSAGE_DEFLATE = /(?:^|,)\s*permessage-deflate\s*(?:;|,|$)/i
 const timedOut = new WeakSet()
+// How long a connection has to open, and the next after one that hung, as the line can be slow
+const OPENING_MS = 15_000
+const NEXT_OPENING_MS = 30_000
 
 // Keep ordinary large binary chunks in a single push. Past DEFLATE's maximum
 // lookback, a byte pair new to this chunk cannot lie inside a back-reference.
@@ -132,6 +135,31 @@ export default class AdminSocket extends Socket {
     if (message.event === 'phx_leave' && timedOut.delete(channel)) {
       if (globalThis.BrandoUploads?._hook?.timeoutEntry?.(message.topic.slice(4))) return
     }
-    return super.push(message, channel)
+    super.push(message, channel)
+    if (this.isConnected()) this.onSent?.()
+  }
+
+  // One that is begun while the line is quiet can hang for minutes after that is back
+  transportConnect() {
+    super.transportConnect()
+    const begun = this.connection
+    clearTimeout(this.opening)
+    this.opening = setTimeout(() => {
+      this.hung = this.connection === begun && begun.isConnecting()
+      if (this.hung) this.breakOff()
+    }, this.hung ? NEXT_OPENING_MS : OPENING_MS)
+  }
+
+  // The browser has a network again: the line is another
+  online() {
+    this.hung = false
+    this.handleVisibilityChange()
+  }
+
+  // Gives up a connection that has gone quiet and makes a new one, as Phoenix does when
+  // a heartbeat has no answer.
+  breakOff() {
+    this.pendingHeartbeatRef ||= this.makeRef()
+    this.heartbeatTimeout()
   }
 }

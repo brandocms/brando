@@ -94,7 +94,7 @@ defmodule Brando.Environments.ArchiveUpgradeTest do
   @built "archive_upgrade_built"
 
   setup_all do
-    owner = Sandbox.start_owner!(Repo)
+    owner = Sandbox.start_owner!(Repo, ownership_timeout: :infinity)
     on_exit(fn -> Sandbox.stop_owner(owner) end)
 
     directory = Path.join(System.tmp_dir!(), "brando_archive_upgrade_#{System.unique_integer([:positive])}")

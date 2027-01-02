@@ -301,7 +301,7 @@ export default function unstored(main, number = counter()) {
   const carry = held => {
     const push = number()
     const inputs = held.map(([key, entry]) => {
-      const { input, sent, refused, inForm, pushed, unheard, drew, ...typed } = entry
+      const { input, sent, refused, inForm, saving, pushed, unheard, drew, ...typed } = entry
       const its = { key, ...typed, ...sentOf(entry) }
       if (unheard) entry.unheard = { stamp: entry.stamp, push }
       goes(entry, push)
@@ -315,6 +315,8 @@ export default function unstored(main, number = counter()) {
 
     // The server could not keep some of it
     get refused() { return [...entries.values()].some(({ refused }) => refused) },
+    // What is held though the push that had it is stored is a secret, or markup that is refused
+    get refuses() { return [...entries.values()].some(({ refused, sent }) => refused || (sent !== null && sent <= last)) },
 
     // `stamp`: which input of this page it is (`stream:sequence`), so that one
     // that did arrive is not taken twice. `draft`: what the form names its draft,
@@ -525,6 +527,11 @@ export default function unstored(main, number = counter()) {
       }
     },
 
+    // A save takes all that is held then, whatever push it was in. What is typed after it is
+    // held anew, and left when that save has gone through.
+    saves() { for (const entry of entries.values()) entry.saving = true },
+    saved() { drop(entry => entry.saving) },
+
     clear() { entries.clear() },
   }
 }
@@ -547,7 +554,25 @@ export function unstoredOn(page, main) {
   return entry.buffer
 }
 
-const some = asks => [...pages.values()].some(({ buffer }) => asks(buffer))
+// An address names one document: the entry, or with `copy` a working copy of one of
+// its revisions. A page is that and its form: `document#form`.
+export const documentAt = href => {
+  const { pathname, searchParams } = new URL(href, window.location.href)
+  return [pathname, searchParams.get('copy')].filter(Boolean).join('?')
+}
+
+const some = asks => [...pages].some(([page, { buffer }]) => asks(buffer, page))
+// Whether any form on the page does
+export const holdsAny = () => some(buffer => buffer.waiting)
+// Whether that is left behind on the way to `to`. It goes along where the server leads it
+// (`leadsTo`), and in the same document when the page `stays`.
+export const leavesBehind = (to, stays) => {
+  const next = to && documentAt(to)
+  return some((buffer, page) => buffer.waiting && !(next && (buffer.leadsTo === next || (stays && page.startsWith(`${next}#`)))))
+}
+// Whether some of it can't be stored, so that nobody need wait for it
+export const refuses = () => some(buffer => buffer.refuses)
+export const letGo = () => pages.forEach(({ buffer }) => buffer.clear())
 export const holds = input => some(buffer => buffer.holds(input))
 export const unheard = (input, to) => some(buffer => buffer.unheard(input, to))
 export const keeps = input => some(buffer => buffer.keeps(input))

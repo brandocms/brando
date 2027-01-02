@@ -98,3 +98,32 @@ export const replies = async page => {
     },
   }
 }
+
+// A line that hangs, as on a train: what either side sends waits until it is back, in
+// order, a new connection doesn't open, and neither side is told. What waits on a
+// connection that the page gives up is lost. Install before the page opens its socket.
+export const hangingLine = async page => {
+  let back = null
+  let waiting = []
+  await page.routeWebSocket('**/live/websocket*', async socket => {
+    await back?.promise
+    const server = socket.connectToServer()
+    const pass = send => (back ? waiting.push({ socket, send }) : send())
+    socket.onMessage(message => pass(() => server.send(message)))
+    server.onMessage(message => pass(() => socket.send(message)))
+    server.onClose((code, reason) => pass(() => socket.close({ code, reason })))
+    socket.onClose((code, reason) => {
+      waiting = waiting.filter(sent => sent.socket !== socket)
+      pass(() => server.close({ code, reason }))
+    })
+  })
+  return {
+    hang() { back = Promise.withResolvers() },
+    release() {
+      const { resolve } = back
+      back = null
+      waiting.splice(0).forEach(({ send }) => send())
+      resolve()
+    },
+  }
+}
