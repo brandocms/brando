@@ -69,7 +69,7 @@ defmodule E2eProject.MixProject do
       # {:exsync, "~> 0.2", only: :dev},
 
       # live view
-      {:phoenix_live_view, "1.2.16"},
+      {:phoenix_live_view, "1.2.18"},
       # Brando parses HTML with lazy_html at runtime (an optional Brando
       # dependency), and Phoenix.LiveViewTest does in tests
       {:lazy_html, "~> 0.1.13"},
