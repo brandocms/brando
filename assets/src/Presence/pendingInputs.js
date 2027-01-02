@@ -216,7 +216,11 @@ export default function pendingInputs({
     rendered.set(from, to.value)
     const focused = from === active
     const richText = !focused && editorInUse(from, active)
-    if (!focused && !richText) return
+    // LiveView draws it: what was noted there before is older
+    if (!focused && !richText) {
+      serverValue.delete(from)
+      return
+    }
 
     if (from.value === to.value) {
       serverValue.delete(from)

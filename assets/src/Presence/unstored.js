@@ -267,6 +267,11 @@ export default function unstored(main, number = counter()) {
       !list && samePlace({ form, name, items: rows }, at)))
   }
 
+  const waits = () => {
+    for (const { unheard } of entries.values()) if (unheard) return true
+    return false
+  }
+
   const drop = condition => {
     for (const [key, entry] of entries) if (condition(entry, key)) entries.delete(key)
   }
@@ -427,7 +432,9 @@ export default function unstored(main, number = counter()) {
     // The server hasn't answered about what is held of `input` since the connection was
     // lost. With `to`, LiveView is about to draw that in it, made without what was typed:
     // not when it is another row's, or the input has something else by now.
+    // Asked of every input in every patch, so it costs nothing in a page that waits for none.
     unheard(input, to) {
+      if (!waits()) return false
       const held = heldOf(input)
       if (!held?.unheard || held.list) return false
       if (!to) return true

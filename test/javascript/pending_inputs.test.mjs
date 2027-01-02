@@ -237,6 +237,23 @@ test('what was typed before the connection was lost is no echo of what is typed 
   assert.equal(el.value, 'A', 'a colleague has set it back to that')
 })
 
+test('what was noted in a field is no news once LiveView has drawn another value there itself', () => {
+  const { clock, inputs } = setup()
+  const el = input('')
+  clock.active = el
+  el.value = 'Typed'
+  inputs.typed(el)
+  // The answer to a change that was made before the typing
+  clock.now += 10
+  patch(inputs, el, '')
+  // Its editor is elsewhere, and the answer to the typing is drawn before the page sees to that
+  clock.active = null
+  clock.now += 10
+  patch(inputs, el, 'Typed')
+  inputs.left(el)
+  assert.equal(el.value, 'Typed')
+})
+
 test('inputs outside blocks and without the focus are left to LiveView', () => {
   const { clock, inputs } = setup()
   const outside = { ...input('Mine'), closest: () => null }
