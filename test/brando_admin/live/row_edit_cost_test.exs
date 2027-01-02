@@ -6,6 +6,7 @@ defmodule BrandoAdmin.RowEditCostTest do
 
   import Brando.EditSessionEditors, only: [await: 1]
   import Brando.Test.Support, only: [put_test_env: 2]
+  import Ecto.Query, only: [from: 2]
 
   alias Brando.RowsTest.Tour
   alias Brando.RowsTest.TourStop
@@ -151,6 +152,40 @@ defmodule BrandoAdmin.RowEditCostTest do
       assert [row] = for(%{c: %{^cid => row}} <- patches, do: row)
       # That of the input for each language, in a loop of its own
       assert bytes(templates(row)) < 200
+    end
+  end
+
+  test "a letter in a row asks once what its editor may do, and the next one asks again" do
+    [a, b] = editors(2)
+    assert roles_read(a, fn -> change(a, 1, "One") end) == 1
+    assert roles_read(a, fn -> change(a, 1, "Two") end) == 1
+    await(fn -> Enum.at(labels(b), 1) == "Two" end)
+
+    [_, a_id | _] = Repo.all(from(u in Brando.Users.User, order_by: [desc: u.id], select: u.id))
+    Repo.update_all(from(u in Brando.Users.User, where: u.id == ^a_id), set: [role: :user])
+    change(a, 1, "Three")
+    settle(a)
+    assert Enum.at(labels(b), 1) == "Two"
+  end
+
+  # How often the process of `view` reads the role of an account while `fun` runs
+  defp roles_read(view, fun) do
+    {id, test, pid} = {make_ref(), self(), view.pid}
+    event = [:brando_integration, :repo, :query]
+    read = fn _, _, %{query: query}, _ -> if self() == pid and query =~ ~s(SELECT u0."role"), do: send(test, id) end
+    settle(view)
+    :telemetry.attach(id, event, read, nil)
+    fun.()
+    settle(view)
+    :telemetry.detach(id)
+    received_times(id)
+  end
+
+  defp received_times(id) do
+    receive do
+      ^id -> 1 + received_times(id)
+    after
+      0 -> 0
     end
   end
 
