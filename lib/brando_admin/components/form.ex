@@ -306,8 +306,15 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  # What the edit session says of its writes (`Drafts.stored/2`)
+  # What the edit session says of its writes (`Drafts.stored/2`). What it has refused before
+  # that comes by way of a block field (`"typed_unseen"`), and this goes after it: the page
+  # holds that text until it is kept.
   def update(%{event: "edit_text", pid: pid, message: {:recovery, event}}, socket) do
+    send_update(__MODULE__, id: socket.assigns.id, event: "told", pid: pid, told: event)
+    {:ok, socket}
+  end
+
+  def update(%{event: "told", pid: pid, told: event}, socket) do
     if SharedText.joined?(socket, pid), do: {:ok, Drafts.stored(socket, event)}, else: {:ok, socket}
   end
 

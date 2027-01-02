@@ -12,6 +12,7 @@ defmodule BrandoAdmin.TypedAtOnceTest do
   import Brando.Test.EditSessionFlushes, only: [edits: 1, flush_all: 0, stored_drafts: 1]
   import Brando.TwoArticleEditors, only: [save: 1, save: 3]
 
+  alias Brando.EditSession
   alias Brando.Test.EditorTab
 
   setup :article_with_places
@@ -89,6 +90,18 @@ defmodule BrandoAdmin.TypedAtOnceTest do
     |> then(fn {a, b} -> {heard(a), heard(b)} end)
   end
 
+  # The session has the last of `fun` and says nothing until then
+  defp answered_at_once(c, %{view: view}, fun) do
+    session = c.article |> EditSession.ref_for() |> EditSession.whereis()
+    :sys.suspend(session)
+    result = fun.()
+    :sys.suspend(view.pid)
+    :sys.resume(session)
+    flush_all()
+    :sys.resume(view.pid)
+    result
+  end
+
   for place <- @places do
     @tag place: place
     test "what was on its way in a #{place} when a colleague's came is no later than that", %{place: place} = c do
@@ -99,6 +112,30 @@ defmodule BrandoAdmin.TypedAtOnceTest do
       assert [_kept] = kept(c, :bob) |> Enum.filter(&(&1 =~ "Bob 1"))
       assert script_shows(b, place) == in_place(place, "Bob 1")
       assert b |> EditorTab.blur() |> script_shows(place) == in_place(place, "Ann 1")
+    end
+  end
+
+  # The session has refused his, and stored all it has of his, before his form hears of either
+  for place <- @places do
+    @tag place: place
+    test "what was refused in a #{place} is nothing his page takes for stored", %{place: place} = c do
+      {a, b} = editors(c)
+      {form, path} = input(a.html, place, 0)
+      was = EditorTab.value(a, form, path)
+      a = a |> type(place, "Ann 1") |> heard()
+
+      b =
+        answered_at_once(c, b, fn ->
+          b = type(b, place, "Bob 1", behind: true)
+          for _hop <- 1..2, do: EditorTab.settle(b)
+          b
+        end)
+
+      b = heard(b)
+      assert [_kept] = kept(c, :bob) |> Enum.filter(&(&1 =~ "Bob 1"))
+      a = a |> EditorTab.type(form, path, was) |> heard()
+      b = b |> heard() |> type(place, "Bob 12") |> heard()
+      shows?([a, b], place, "Bob 12")
     end
   end
 
