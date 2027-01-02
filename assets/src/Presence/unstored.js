@@ -32,12 +32,16 @@ const sameRows = (a, b) => a.length === b.length &&
 const withoutPlaces = name => name.replace(/\[\d+\]/g, '[]')
 
 // Whether two elements are of the same input in a block: of two, only the names of their
-// rows can tell. A block that has moved has no ids, and a row that is saved has more.
+// rows can tell. A block that has moved has no ids, and a row that is saved has more. A
+// variable can have no name in both: nobody moves those, and their places tell.
 const LASTING = ['id', 'uid', 'sync_uid']
 const sameItem = (a, b) => LASTING.every(name => !a[name] || !b[name] || a[name] === b[name]) &&
   NAMES.some(name => a[name] && a[name] === b[name])
+const listsOf = name => name.match(/[^[\]]+\]\[\d+/g) || []
+const sameVariable = (a, b, at, other) => at === other && at.startsWith('vars]') && !NAMES.some(name => a[name] && b[name])
 const sameInBlock = (a, b) => !!a.items && a.items.length === b.items?.length &&
-  withoutPlaces(a.name) === withoutPlaces(b.name) && a.items.every((item, i) => sameItem(item, b.items[i]))
+  withoutPlaces(a.name) === withoutPlaces(b.name) && a.items.every((item, i) =>
+    sameItem(item, b.items[i]) || sameVariable(item, b.items[i], listsOf(a.name)[i], listsOf(b.name)[i]))
 
 // Two places as `where` gives them
 export const samePlace = (a, b) => !!a && !!b && a.form === b.form && (a.key === b.key || sameInBlock(a, b))

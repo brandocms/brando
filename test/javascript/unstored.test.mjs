@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { draw, write } from '../../assets/src/Presence/drawn.js'
 import pendingInputs from '../../assets/src/Presence/pendingInputs.js'
-import unstored, { print, rowKeys, unstoredOn, forget } from '../../assets/src/Presence/unstored.js'
+import unstored, { print, rowKeys, unstoredOn, forget, samePlace } from '../../assets/src/Presence/unstored.js'
 
 // What the page holds until the server says it is stored
 // (`assets/src/Presence/unstored.js`). The forms are stand-ins with the parts
@@ -984,6 +984,21 @@ test('a part of a form that LiveView draws by itself is no other than it', () =>
   const { buffer, field } = returned('Hers')
   const alone = Object.assign(title('Restored'), { form: null })
   assert.equal(buffer.unheard(field, alone), true)
+})
+
+test('a variable that is drawn without a name it had is told by its place, and a row that can move is not', () => {
+  const buffer = unstored(() => form())
+  const at = (list, index, ids) => {
+    const owner = form({ block: 'b1' })
+    const row = `child_block${list}[${index}]`
+    for (const [name, value] of Object.entries(ids)) input(owner, `${row}[${name}]`, value, { type: 'hidden' })
+    return buffer.where(input(owner, `${row}[value]`, 'Hers'))
+  }
+  const saved = at('[vars]', 0, { id: '7' })
+  assert.equal(samePlace(saved, at('[vars]', 0, { key: 'name' })), true)
+  assert.equal(samePlace(saved, at('[vars]', 1, { key: 'role' })), false)
+  assert.equal(samePlace(saved, at('[vars]', 0, { id: '8' })), false)
+  assert.equal(samePlace(at('[table_rows]', 0, { id: '7' }), at('[table_rows]', 0, { sync_uid: 'one' })), false)
 })
 
 test('another row drawn in the element of one is not taken for it', () => {
