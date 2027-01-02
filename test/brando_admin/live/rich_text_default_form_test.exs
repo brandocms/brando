@@ -8,6 +8,7 @@ defmodule BrandoAdmin.RichTextDefaultFormTest do
   use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.Test.EntryPages, only: [form_source: 1]
   import Ecto.Query, only: [from: 2]
   import ExUnit.CaptureLog, only: [capture_log: 1]
 
@@ -60,15 +61,6 @@ defmodule BrandoAdmin.RichTextDefaultFormTest do
     )
 
     await(fn -> Ecto.Changeset.get_field(form_source(view), :subtitle) == html end)
-  end
-
-  defp form_source(view) do
-    {components, _, _} = :sys.get_state(view.pid).components
-
-    Enum.find_value(components, fn
-      {_cid, {BrandoAdmin.Components.Form, _id, assigns, _private, _prints}} -> assigns.form.source
-      _ -> nil
-    end)
   end
 
   defp revisions(note), do: Repo.aggregate(from(r in Revision, where: r.entry_id == ^note.id), :count)

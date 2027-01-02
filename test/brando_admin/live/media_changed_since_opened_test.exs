@@ -5,6 +5,7 @@ defmodule BrandoAdmin.MediaChangedSinceOpenedTest do
   use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors, only: [set: 4]
+  import Brando.Test.EntryPages, only: [open_page: 2, submit_page: 1]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Content.Ref
@@ -92,7 +93,7 @@ defmodule BrandoAdmin.MediaChangedSinceOpenedTest do
       {kind, path} = c.changed
       change(kind, get_in(c, path), c)
       type(view, c, "Typed")
-      save(view)
+      submit_page(view)
       assert Repo.get!(Page, c.page.id).rendered_blocks == drawn(c)
     end
   end
@@ -157,19 +158,9 @@ defmodule BrandoAdmin.MediaChangedSinceOpenedTest do
     gallery
   end
 
-  defp open(c) do
-    {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
-    await_selector(view, "[data-block-uid]")
-    view
-  end
+  defp open(c), do: open_page(c.conn, c.page)
 
   # A save is two submits: the first collects the blocks, the second writes
-  defp save(view) do
-    view |> form("#page_form_form") |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 5_000)
-    view |> form("#page_form_form") |> render_submit()
-  end
-
   # Waits for the next render of this kind, which shows what the stored page does
   defp assert_preview(key, event, c) do
     assert_receive %Phoenix.Socket.Broadcast{event: ^event, payload: payload}, 5_000

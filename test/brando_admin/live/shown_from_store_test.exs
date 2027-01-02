@@ -7,6 +7,7 @@ defmodule BrandoAdmin.ShownFromStoreTest do
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1, count_drawn: 1]
+  import Brando.Test.EntryPages, only: [attributes: 3, submit_page: 1]
   import Ecto.Query, only: [from: 2]
   import Phoenix.LiveView, only: [send_update: 3]
 
@@ -288,7 +289,7 @@ defmodule BrandoAdmin.ShownFromStoreTest do
       {[pending], here} = taken(view)
       assert pending =~ "(last changed by #{c.name})"
 
-      submit(c.colleague)
+      submit_page(c.colleague)
       assert_redirect(c.colleague)
       settle(view)
       assert {["<b>Title</b>: taken"], _} = taken(view, here)
@@ -323,7 +324,7 @@ defmodule BrandoAdmin.ShownFromStoreTest do
 
   # What the alert says, and where the cursor stays out
   defp refused(view) do
-    submit(view)
+    submit_page(view)
     assert_push_event(view, "b:alert", %{title: "It isn’t saved yet", html: html}, 5_000)
     assert_push_event(view, "b:scroll_to_first_error", %{theirs: theirs}, 5_000)
     {for(item <- html |> Floki.parse_fragment!() |> Floki.find("li"), do: Floki.text(item)), theirs}
@@ -472,9 +473,6 @@ defmodule BrandoAdmin.ShownFromStoreTest do
   defp drawn(view), do: attributes(view, ~s|[phx-hook="Brando.Block"]:not(.ref_block)|, "data-block-uid")
   defp in_note(view), do: attributes(view, "#block-slot-drawer-note [data-parent_uid]", "data-uid")
 
-  defp attributes(view, selector, name),
-    do: view |> render() |> Floki.parse_document!() |> Floki.attribute(selector, name)
-
   defp shown(view, uid, [form | _] = path), do: view |> render() |> form_params("##{form}_form-#{uid}") |> get_in(path)
 
   defp set(view, uid, [form | _] = path, value) do
@@ -490,20 +488,14 @@ defmodule BrandoAdmin.ShownFromStoreTest do
   end
 
   defp save(view) do
-    submit(view)
+    submit_page(view)
     assert_redirect(view)
   end
 
   defp refuse_save(view) do
-    submit(view)
+    submit_page(view)
     assert_push_event(view, "b:scroll_to_first_error", %{}, 5_000)
     settle(view)
-  end
-
-  defp submit(view) do
-    view |> element("#page_form_form") |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 5_000)
-    view |> element("#page_form_form") |> render_submit()
   end
 
   # The blocks that show an error

@@ -6,13 +6,14 @@ defmodule BrandoAdmin.TransformerUnsavedRowsTest do
 
   @moduletag :capture_log
 
+  import Brando.EditSessionEditors, only: [await: 1]
   import Brando.Factory
   import Brando.Test.EditSessionFlushes, only: [flush_all: 0]
+  import Brando.Test.EntryPages, only: [form_assigns: 1]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.SyncTest
   alias Brando.SyncTest.ArticleItem
-  alias BrandoAdmin.Components.Form
   alias BrandoAdmin.Components.Form.Transformer
 
   setup %{current_user: me} do
@@ -42,21 +43,12 @@ defmodule BrandoAdmin.TransformerUnsavedRowsTest do
     components
   end
 
-  defp form_assigns(view), do: Enum.find(components(view), &(&1.module == Form and &1.id == "article_form")).assigns
   defp transformer(%{view: view}), do: Enum.find(components(view), &(&1.module == Transformer)).assigns
 
   defp transformer_target(%{view: view} = form),
     do: with_target(view, cid_of(view, "##{transformer(form).id}-uploader"))
 
   defp form_target(%{view: view}), do: with_target(view, cid_of(view, "#article_form-el"))
-
-  defp await(fun, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
-    cond do
-      fun.() -> :ok
-      tries == 0 -> flunk("never came true")
-      true -> Process.sleep(20) && await(fun, tries - 1)
-    end
-  end
 
   defp new_dom_ids(form, fun) do
     before = Enum.map(transformer(form).items, & &1.dom_id)

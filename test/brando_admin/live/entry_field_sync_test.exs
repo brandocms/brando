@@ -5,6 +5,7 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
   use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.Test.EntryPages, only: [form_source: 1]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Pages.Page
@@ -160,12 +161,12 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
     edit_dates(a, "publish_at", %{"publish_at" => "2026-04-01T10:00:00Z", "unpublish_at" => "2026-03-01T10:00:00Z"})
     await(fn -> form_field(b, :publish_at) == ~U[2026-04-01 10:00:00Z] end)
     assert Keyword.has_key?(form_errors(b), :unpublish_at)
-    refute source(b).valid?
+    refute form_source(b).valid?
 
     edit_dates(a, "publish_at", %{"publish_at" => "2026-02-01T10:00:00Z", "unpublish_at" => "2026-03-01T10:00:00Z"})
     await(fn -> form_field(b, :publish_at) == ~U[2026-02-01 10:00:00Z] end)
     refute Keyword.has_key?(form_errors(b), :unpublish_at)
-    assert source(b).valid?
+    assert form_source(b).valid?
   end
 
   test "an invalid date and its correction reach the other editor as input", c do
@@ -185,7 +186,7 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
     settle(a) && settle(b)
 
     assert Keyword.has_key?(form_errors(b), :unpublish_at)
-    assert source(b).params["unpublish_at"] == "not a date"
+    assert form_source(b).params["unpublish_at"] == "not a date"
     edit_dates(b, "unpublish_at", %{"unpublish_at" => "2026-07-01T10:00:00Z"})
     await(fn -> form_field(a, :unpublish_at) == ~U[2026-07-01 10:00:00Z] end)
     refute Keyword.has_key?(form_errors(a), :unpublish_at)
@@ -257,16 +258,7 @@ defmodule BrandoAdmin.EntryFieldSyncTest do
     blur(view, field)
   end
 
-  defp form_errors(view), do: source(view).errors
-
-  defp source(view) do
-    {components, _, _} = :sys.get_state(view.pid).components
-
-    Enum.find_value(components, fn
-      {_cid, {BrandoAdmin.Components.Form, _id, assigns, _private, _prints}} -> assigns.form.source
-      _ -> nil
-    end)
-  end
+  defp form_errors(view), do: form_source(view).errors
 
   test "another editor's new title survives the first editor's next field", c do
     edit(c.a, "title", "Om oss, A")

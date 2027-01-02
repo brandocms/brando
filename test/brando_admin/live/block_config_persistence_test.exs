@@ -4,6 +4,8 @@ defmodule BrandoAdmin.BlockConfigPersistenceTest do
   # just inserted, unsaved, as an editor adds one.
   use Brando.LiveCase, async: true
 
+  import Brando.Test.EntryPages, only: [open_page: 2, save_page: 1]
+
   alias Brando.ProposalFixtures, as: Fixtures
 
   @ref ["entry_block", "block", "refs", "0", "data", "data"]
@@ -40,7 +42,7 @@ defmodule BrandoAdmin.BlockConfigPersistenceTest do
       open_config(view, uid)
       assert has_element?(view, "#{select} .select-label", "New choice")
       close_config(view)
-      save(view)
+      save_page(view)
       assert Map.fetch!(saved_block(c.page), field) == choice.id
     end
   end
@@ -81,7 +83,7 @@ defmodule BrandoAdmin.BlockConfigPersistenceTest do
       set_in_config(view, uid, config)
 
       change(view, uid, @ref ++ ["text"], "Heading two")
-      save(view)
+      save_page(view)
 
       assert %{text: "Heading two", id: "anchor-one", link: "https://example.com/one", level: 3} = saved_ref_data(c.page)
       assert_in_config(open(c), uid, config)
@@ -92,7 +94,7 @@ defmodule BrandoAdmin.BlockConfigPersistenceTest do
       set_in_config(view, uid, %{"type" => "lede"})
 
       change(view, uid, @ref ++ ["text"], "<p>Edited with the config closed</p>")
-      save(view)
+      save_page(view)
 
       assert %{text: "<p>Edited with the config closed</p>", type: type} = saved_ref_data(c.page)
       assert to_string(type) == "lede"
@@ -118,7 +120,7 @@ defmodule BrandoAdmin.BlockConfigPersistenceTest do
         # whole form, with the ref's config closed
         change(view, uid, ["entry_block", "block", "collapsed"], "true")
         change(view, uid, ["entry_block", "block", "collapsed"], "false")
-        save(view)
+        save_page(view)
 
         data = saved_ref_data(c.page)
 
@@ -144,7 +146,7 @@ defmodule BrandoAdmin.BlockConfigPersistenceTest do
     close_config(view)
 
     change(view, uid, @vars ++ ["0", "value"], "Body two")
-    save(view)
+    save_page(view)
 
     assert %{description: "Described block", vars: vars} = saved_block(c.page)
 
@@ -160,7 +162,7 @@ defmodule BrandoAdmin.BlockConfigPersistenceTest do
     change(view, uid, @vars ++ ["1", "value"], "Config two")
     close_config(view)
     change(view, uid, @vars ++ ["0", "value"], "Body three")
-    save(view)
+    save_page(view)
 
     assert %{vars: vars} = saved_block(c.page)
 
@@ -184,11 +186,7 @@ defmodule BrandoAdmin.BlockConfigPersistenceTest do
     )
   end
 
-  defp open(c) do
-    {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
-    await_selector(view, "[data-block-uid]")
-    view
-  end
+  defp open(c), do: open_page(c.conn, c.page)
 
   # A block picked from "All modules" on the empty page, still unsaved
   defp insert_new(c, block) do
@@ -307,13 +305,6 @@ defmodule BrandoAdmin.BlockConfigPersistenceTest do
   end
 
   # A save is two submits: the first collects the blocks, the second writes
-  defp save(view) do
-    view |> element("#page_form_form") |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 5_000)
-    view |> element("#page_form_form") |> render_submit()
-    assert_redirect(view)
-  end
-
   defp saved_block(page) do
     [%{block: block}] = Brando.EditSessionEditors.rows(page)
     %{block | vars: Enum.sort_by(block.vars, & &1.sequence)}

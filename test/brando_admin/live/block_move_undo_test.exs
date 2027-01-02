@@ -10,6 +10,7 @@ defmodule BrandoAdmin.BlockMoveUndoTest do
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1, with_call_timeout: 2]
+  import Brando.Test.EntryPages, only: [open_page: 2, root_uids: 1]
 
   alias Brando.EditSession
 
@@ -24,13 +25,7 @@ defmodule BrandoAdmin.BlockMoveUndoTest do
 
     # ⌘Z and ⌘⇧Z wait for the session to confirm each change (`undo/1`)
     Process.put(:undo_test_entry, c.work)
-    c |> Map.put(:extra_uids, extra) |> Map.put(:a, open(conn, c.work))
-  end
-
-  defp open(conn, page) do
-    {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
-    await_selector(view, "[data-block-uid]")
-    view
+    c |> Map.put(:extra_uids, extra) |> Map.put(:a, open_page(conn, c.work))
   end
 
   defp move(view, uid, direction) do
@@ -68,14 +63,6 @@ defmodule BrandoAdmin.BlockMoveUndoTest do
 
   defp roots(view, c), do: view |> render() |> order("base", [c.intro_uid, c.multi_uid | c.extra_uids])
   defp children(view, c), do: view |> render() |> order("child", c.child_uids)
-
-  defp root_forms(view) do
-    view
-    |> render()
-    |> Floki.parse_document!()
-    |> Floki.attribute("form[id^=entry_block_form-]", "id")
-    |> Enum.map(&String.replace_prefix(&1, "entry_block_form-", ""))
-  end
 
   defp notice?(view), do: has_element?(view, "[data-testid=block-moved]")
 
@@ -176,17 +163,17 @@ defmodule BrandoAdmin.BlockMoveUndoTest do
     delete_block(a, c.intro_uid)
     a |> element(".blocks-content > .block-plus-wrapper .block-plus") |> render_click()
     a |> element(~s(button[phx-click*="insert_module"][phx-value-module-id$="#{c.text_module.id}"])) |> render_click()
-    [inserted] = root_forms(a) -- [c.multi_uid]
+    [inserted] = root_uids(a) -- [c.multi_uid]
 
     undo(a)
-    assert root_forms(a) == [c.multi_uid, inserted]
+    assert root_uids(a) == [c.multi_uid, inserted]
     assert has_element?(a, "[data-testid=block-bin]")
   end
 
   describe "with another editor" do
     setup c do
       other = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
-      b = open(log_in_user(Phoenix.ConnTest.build_conn(), other), c.work)
+      b = open_page(log_in_user(Phoenix.ConnTest.build_conn(), other), c.work)
       Brando.endpoint().subscribe("user:#{c.current_user.id}")
       %{b: b}
     end

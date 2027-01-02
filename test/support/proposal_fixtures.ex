@@ -1,6 +1,7 @@
 defmodule Brando.ProposalFixtures do
   @moduledoc false
   alias Brando.Content.Block
+  alias Brando.Content.Proposals
   alias Brando.{Factory, Repo}
   alias Brando.Pages.Page
 
@@ -296,5 +297,10 @@ defmodule Brando.ProposalFixtures do
       "source_digest" => Brando.Translations.Work.token(scope, units),
       "texts" => %{kicker => "Our projects"}
     }
+  end
+
+  def approve_and_apply(proposal, user) do
+    with {:ok, _} <- Proposals.approve(proposal.id, proposal.version, user),
+         do: Proposals.apply(proposal.id, proposal.version, user)
   end
 end

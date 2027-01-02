@@ -8,6 +8,7 @@ defmodule BrandoAdmin.RenderStoreOrderTest do
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors
+  import Brando.Test.EntryPages, only: [open_page: 2]
   import Brando.Test.Users
 
   alias Brando.Content.Blocks
@@ -27,7 +28,7 @@ defmodule BrandoAdmin.RenderStoreOrderTest do
         Oban.Testing.with_testing_mode(:manual, fn -> change_module(c) end)
         render = start_held_render(c.identity)
 
-        view = open(c.conn, c.identity)
+        view = open_page(c.conn, c.identity)
         type(view, c.first, "<p>Saved by the editor</p>")
         save(view)
         await(fn -> rendered(c.identity) =~ "Saved by the editor" end)
@@ -41,7 +42,7 @@ defmodule BrandoAdmin.RenderStoreOrderTest do
       end
 
       test "a render that stored while the save rendered gets another after the save", c do
-        view = open(c.conn, c.identity)
+        view = open_page(c.conn, c.identity)
         type(view, c.first, "<p>Saved by the editor</p>")
         save_read(view)
         hold = hold_inline_render(view)
@@ -79,12 +80,6 @@ defmodule BrandoAdmin.RenderStoreOrderTest do
     put_test_env(:tenancy_mode, :none)
     {conn, _user} = log_in_as(conn, permissions: ~w(brando.pages.read brando.pages.update brando.pages.publish))
     conn
-  end
-
-  defp open(conn, page) do
-    {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
-    await_selector(view, "[data-block-uid]")
-    view
   end
 
   # A save is two submits: the first collects the blocks, the second writes

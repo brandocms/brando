@@ -11,6 +11,8 @@ defmodule BrandoAdmin.MediaDropLiveTest do
   # this test ends.
   use Brando.LiveCase, async: true, group: :shared_locks
 
+  import Brando.EditSessionEditors, only: [await: 1]
+
   alias Brando.Content
   alias BrandoAdmin.Components.Assets.MediaField
   alias BrandoAdmin.Components.Form.Block
@@ -81,14 +83,6 @@ defmodule BrandoAdmin.MediaDropLiveTest do
   defp root_uid(view) do
     [uid] = component(view, BlockField).assigns.root_order
     uid
-  end
-
-  defp await(fun, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
-    cond do
-      fun.() -> :ok
-      tries == 0 -> flunk("never came true")
-      true -> Process.sleep(20) && await(fun, tries - 1)
-    end
   end
 
   defp drop(view, uid, kinds) do

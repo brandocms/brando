@@ -8,6 +8,8 @@ defmodule BrandoAdmin.BlockRemountWorkTest do
   # what else these modules share has not been audited
   use Brando.LiveCase, async: true, group: :shared_locks
 
+  import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.Test.EntryPages, only: [open_page: 2, submit_page: 1]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Content.Block
@@ -17,12 +19,6 @@ defmodule BrandoAdmin.BlockRemountWorkTest do
     c = Brando.ProposalFixtures.multi_context(c)
     row = Brando.ProposalFixtures.root_block!(c, :module, c.projects_module, 2)
     Map.put(c, :row_uid, row.uid)
-  end
-
-  defp open(conn, page) do
-    {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
-    await_selector(view, "[data-block-uid]")
-    view
   end
 
   defp children(row_uid), do: ~s(.block-children[data-parent-uid="#{row_uid}"])
@@ -67,12 +63,6 @@ defmodule BrandoAdmin.BlockRemountWorkTest do
 
   def send_during(_name, _measurements, _metadata, _config), do: :ok
 
-  defp save(view) do
-    view |> element("#page_form_form") |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 5_000)
-    view |> element("#page_form_form") |> render_submit()
-  end
-
   defp saved_ref(block_uid, name) do
     Repo.one(
       from(r in Brando.Content.Ref,
@@ -81,20 +71,6 @@ defmodule BrandoAdmin.BlockRemountWorkTest do
         where: b.uid == ^block_uid and r.name == ^name
       )
     )
-  end
-
-  defp assert_eventually(fun, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 50)) do
-    cond do
-      fun.() ->
-        :ok
-
-      tries == 0 ->
-        flunk("condition never held")
-
-      true ->
-        Process.sleep(50)
-        assert_eventually(fun, tries - 1)
-    end
   end
 
   defp shows_video?(view, row_uid, block_uid, video_id) do
@@ -112,21 +88,21 @@ defmodule BrandoAdmin.BlockRemountWorkTest do
   describe "an upload into a child block's ref" do
     test "that finishes after the block moved to another row lands in the block", %{conn: conn} = c do
       [_alpha, beta, _gamma] = c.child_uids
-      view = open(conn, c.work)
+      view = open_page(conn, c.work)
 
       drop_on_canvas(view, beta, c.multi_uid, 1, c.row_uid, 0)
       render(view)
       send(view.pid, video_ready(c, beta))
-      assert_eventually(fn -> shows_video?(view, c.row_uid, beta, c.video.id) end)
+      await(fn -> shows_video?(view, c.row_uid, beta, c.video.id) end)
 
-      save(view)
+      submit_page(view)
 
-      assert_eventually(fn -> saved_ref(beta, "clip").video_id == c.video.id end)
+      await(fn -> saved_ref(beta, "clip").video_id == c.video.id end)
     end
 
     test "that finishes as the block moves to another row lands in the block", %{conn: conn} = c do
       [_alpha, beta, _gamma] = c.child_uids
-      view = open(conn, c.work)
+      view = open_page(conn, c.work)
       ready = video_ready(c, beta)
 
       during(view, "reposition", ready, fn ->
@@ -134,10 +110,10 @@ defmodule BrandoAdmin.BlockRemountWorkTest do
       end)
 
       # in the block's form where it went
-      assert_eventually(fn -> shows_video?(view, c.row_uid, beta, c.video.id) end)
-      save(view)
+      await(fn -> shows_video?(view, c.row_uid, beta, c.video.id) end)
+      submit_page(view)
 
-      assert_eventually(fn -> saved_ref(beta, "clip").video_id == c.video.id end)
+      await(fn -> saved_ref(beta, "clip").video_id == c.video.id end)
     end
   end
 end

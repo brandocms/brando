@@ -5,6 +5,7 @@ defmodule BrandoAdmin.FormEntryOpenTest do
   use Brando.LiveCase, async: true
 
   import Brando.Test.EditSessionFlushes, only: [flush_all: 0, stored_edits: 1]
+  import Brando.Test.EntryPages, only: [form_assigns: 1]
 
   alias Brando.Content.Blocks
   alias Brando.Factory
@@ -103,11 +104,6 @@ defmodule BrandoAdmin.FormEntryOpenTest do
       assert retry.assigns.save_mode == :stay
       assert {:noreply, ^retry} = Form.handle_event("save_form", %{"form" => params, "token" => token}, retry)
     end
-  end
-
-  defp form_assigns(view) do
-    {:ok, components} = Phoenix.LiveView.Debug.live_components(view.pid)
-    Enum.find(components, &(&1.module == Form and &1.id == "page_form")).assigns
   end
 
   test "the block count includes nested blocks", c do

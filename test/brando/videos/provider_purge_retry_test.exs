@@ -148,7 +148,9 @@ defmodule Brando.Videos.ProviderPurgeRetryTest do
         started = System.monotonic_time(:millisecond)
         log = capture_log([level: :info], fn -> assert purge_videos() == 0 end)
 
-        assert System.monotonic_time(:millisecond) - started < 2_000
+        # The delete would wait ten seconds without the setting. Less than that says
+        # nothing of the setting, only of how busy the machine is.
+        assert System.monotonic_time(:millisecond) - started < 10_000
         assert_received {:hanging_provider, "DELETE", _path}
         assert Repo.get!(Video, video.id).deleted_at
         assert log =~ "Video #{video.id} kept for the next purge"
@@ -225,17 +227,17 @@ defmodule Brando.Videos.ProviderPurgeRetryTest do
     end
 
     test "wins over the timeouts in a configured Finch pool's options" do
-      finch = [name: Req.Finch, receive_timeout: 3_000, request_timeout: 3_000]
+      finch = [name: Req.Finch, receive_timeout: 10_000, request_timeout: 10_000]
       started = System.monotonic_time(:millisecond)
 
       assert {{:error, %Req.TransportError{reason: :timeout}}, _log} =
                delete_at(HangingProvider.silent(), [finch: finch], delete_receive_timeout: 100)
 
-      assert System.monotonic_time(:millisecond) - started < 1_500
+      assert System.monotonic_time(:millisecond) - started < 10_000
     end
 
     test "wins over a connect timeout in the configured transport options, and keeps the others" do
-      connect_options = [transport_opts: [timeout: 3_000, nodelay: true]]
+      connect_options = [transport_opts: [timeout: 10_000, nodelay: true]]
       started = System.monotonic_time(:millisecond)
 
       assert {{:error, %Req.TransportError{reason: :timeout}}, _log} =
@@ -243,20 +245,20 @@ defmodule Brando.Videos.ProviderPurgeRetryTest do
                  delete_connect_timeout: 200
                )
 
-      assert System.monotonic_time(:millisecond) - started < 1_500
+      assert System.monotonic_time(:millisecond) - started < 10_000
 
       opts = ReqOptions.merge(Mux, method: :delete, url: "https://api.mux.com/video/v1/assets/a")
       assert opts[:connect_options][:transport_opts] == [timeout: 200, nodelay: true]
     end
 
     test "keeps a Finch pool in Req's default options, and wins over its timeouts" do
-      put_req_default_options(finch: [name: Req.Finch, receive_timeout: 3_000])
+      put_req_default_options(finch: [name: Req.Finch, receive_timeout: 10_000])
       started = System.monotonic_time(:millisecond)
 
       assert {{:error, %Req.TransportError{reason: :timeout}}, _log} =
                delete_at(HangingProvider.silent(), [], delete_receive_timeout: 100)
 
-      assert System.monotonic_time(:millisecond) - started < 1_500
+      assert System.monotonic_time(:millisecond) - started < 10_000
     end
 
     test "gives up on a proxy that never answers its CONNECT within the connect timeout" do
@@ -266,7 +268,7 @@ defmodule Brando.Videos.ProviderPurgeRetryTest do
       # tunnel, which it never answers, so nothing leaves the machine.
       assert {{:error, error}, _log} = delete_through_proxy(HangingProvider.silent(), delete_connect_timeout: 200)
 
-      assert System.monotonic_time(:millisecond) - started < 1_500
+      assert System.monotonic_time(:millisecond) - started < 5_000
       assert %Req.HTTPError{reason: {:proxy, :tunnel_timeout}} = error
       assert Uploader.transient_error?(error)
     end
@@ -277,7 +279,7 @@ defmodule Brando.Videos.ProviderPurgeRetryTest do
       assert {{:error, error}, _log} =
                delete_through_proxy(HangingProvider.unanswered_connect(), delete_connect_timeout: 200)
 
-      assert System.monotonic_time(:millisecond) - started < 1_500
+      assert System.monotonic_time(:millisecond) - started < 5_000
       assert %Req.TransportError{reason: :timeout} = error
       assert Uploader.transient_error?(error)
     end

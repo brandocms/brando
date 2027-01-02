@@ -7,6 +7,7 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
 
   import Brando.EditSessionEditors
   import Brando.Test.EditSessionFlushes, only: [flush_all: 0, stored_edits: 1]
+  import Brando.Test.EntryPages, only: [open_page: 2, save_and_stay: 1]
 
   alias Brando.Content.Ref
   alias Brando.Content.Seed
@@ -34,8 +35,8 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
   # Its fields are drawn before its blocks have loaded
   test "a revision of an entry with 22 blocks opens, and comes back with what was changed in it", c do
     page = c.current_user |> page_of(c.body, 22) |> Map.put(:title, "Of the revision")
-    [first | _] = uids(open(c.conn, page))
-    copy = open_revision(open(c.conn, page), page)
+    [first | _] = uids(open_page(c.conn, page))
+    copy = open_revision(open_page(c.conn, page), page)
     await_selector(copy, "[data-block-uid]")
     assert form_params(render(copy), "#page_form_form")["page"]["title"] == "Of the revision"
     type(copy, first, "<p>In the copy</p>")
@@ -57,12 +58,12 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
       # More than an entry opens with (`BlockField`, "Drawn in turn")
       test "a block added after 21 others is there once, last, with its text", c do
         page = page_of(c.current_user, c.body, 21)
-        saved = uids(view = open(c.conn, page))
+        saved = uids(view = open_page(c.conn, page))
         new = insert(view, c.body, 21)
         type(view, new, "<p>Twenty-second</p>")
         html = leave(view, page, c.back)
 
-        view = open(c.conn, page)
+        view = open_page(c.conn, page)
         typed = [typed_in_block(html, new, "blocks", text_path(), "<p>Twenty-second, on</p>")]
         page_returns(view, html, "page_form", typed)
         await(fn -> uids(view) == saved ++ [new] end)
@@ -74,7 +75,7 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
         assert uids(view) == saved ++ [new]
         refute has_element?(view, "[data-testid=draft-notice]")
 
-        save(view)
+        save_and_stay(view)
         assert [{^new, "<p>Twenty-second, on</p>"} | rest] = page |> saved() |> Enum.reverse()
         assert length(rest) == 21
         await(fn -> flush_all() == :ok and stored_edits(c.current_user) == %{} end)
@@ -82,16 +83,16 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
 
       test "a new block has the ref its template shows by a condition", c do
         page = page_of(c.current_user, c.body, 1)
-        view = open(c.conn, page)
+        view = open_page(c.conn, page)
         new = insert(view, c.aside, 1)
         type(view, new, "<p>Typed</p>")
         html = leave(view, page, c.back)
 
-        view = open(c.conn, page)
+        view = open_page(c.conn, page)
         page_returns(view, html, "page_form")
         await(fn -> new in uids(view) end)
 
-        save(view)
+        save_and_stay(view)
         block = Enum.find(rows(page), &(&1.block.uid == new)).block
 
         assert Map.new(block.refs, &{&1.name, &1.data.data.text}) == %{
@@ -105,7 +106,7 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
         # a text, and three projects in a row
         %{work: page, multi_uid: multi, child_uids: [child | _] = saved} = Fixtures.multi_context(Fixtures.context())
         with_bodies(page, c.body, c.current_user, 4)
-        view = open(c.conn, page)
+        view = open_page(c.conn, page)
         view |> element("#block-#{child}-dropdown button[phx-click=duplicate_block]") |> render_click()
         await(fn -> length(child_uids(view)) == 4 end)
         [new] = child_uids(view) -- saved
@@ -126,10 +127,10 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
             typed_in_block(document, uid, "blocks", path, text)
           end
 
-        view = open(c.conn, page)
+        view = open_page(c.conn, page)
         page_returns(view, html, "page_form", inputs)
         await(fn -> child_uids(view) == children end)
-        save(view)
+        save_and_stay(view)
 
         assert Enum.map(saved(page), &elem(&1, 0)) == roots
         row = Enum.find(rows(page), &(&1.block.uid == multi)).block
@@ -169,7 +170,7 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
     b |> element("[data-testid=draft-notice] button", "Have a look") |> render_click()
     b |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
     await(fn -> shown_text(b, new) == "<p>Offline #{new}</p>" end)
-    save(b)
+    save_and_stay(b)
     stored = Map.new(saved(page))
     assert map_size(stored) == 22
     assert Map.take(stored, [saved, new]) == Map.new([saved, new], &{&1, "<p>Offline #{&1}</p>"})
@@ -177,13 +178,13 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
 
   test "typing in a field and a block that comes back after its editor lost access stays with the page alone", c do
     page = page_of(c.current_user, c.body, 1)
-    view = open(c.conn, page)
+    view = open_page(c.conn, page)
     [uid] = uids(view)
     html = leave(view, page, :restart)
     superuser = c.current_user.role
     c.current_user |> Ecto.Changeset.change(role: :user) |> Repo.update!()
 
-    view = open(c.conn, page)
+    view = open_page(c.conn, page)
 
     typed = [
       typed_input("page[title]", "Typed offline"),
@@ -205,7 +206,7 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
     |> Repo.update!()
 
     kill_live(view)
-    view = open(c.conn, page)
+    view = open_page(c.conn, page)
     page_returns(view, html, "page_form", typed)
     assert shown_text(view, uid) == "<p>Typed offline</p>"
     assert view |> render() |> form_params("#page_form_form") |> get_in(~w(page title)) == "Typed offline"
@@ -214,7 +215,7 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
   test "a block sent before its page shows a ref and a variable added elsewhere keeps them", c do
     page = page_of(c.current_user, c.body, 1)
     [%{block: block}] = rows(page)
-    view = open(c.conn, page)
+    view = open_page(c.conn, page)
     form = "#entry_block_form-#{block.uid}"
 
     posted =
@@ -230,7 +231,7 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
     settle(view)
     assert shown_text(view, block.uid) == "<p>Typed</p>"
 
-    save(view)
+    save_and_stay(view)
     [%{block: saved}] = rows(page)
     assert Map.new(saved.refs, &{&1.name, &1.data.data.text}) == %{"body" => "<p>Typed</p>", "aside" => "<p>Added</p>"}
     assert [%{key: "kicker", value: "Added"}] = saved.vars
@@ -243,12 +244,12 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
     refs = [Fixtures.ref("body", %{type: "text", data: %{text: "<p>Body</p>"}})]
     module = Fixtures.module!(c.current_user, "Parity", "{{ headline }}{% ref refs.body %}", refs: refs, vars: vars)
     page = page_of(c.current_user, c.body, 1)
-    view = open(c.conn, page)
+    view = open_page(c.conn, page)
     uid = insert(view, module, 1)
     form = "#entry_block_form-#{uid}"
     path = ~w(entry_block block vars 0 value)
     before = view |> render() |> form_params(form)
-    save(view)
+    save_and_stay(view)
     saved = view |> render() |> form_params(form)
 
     # The first of them was on its way as the save was written
@@ -262,7 +263,7 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
       assert get_in(shown, ["vars", "0", "value"]) == text
     end
 
-    save(view)
+    save_and_stay(view)
     %{block: block} = Enum.find(rows(page), &(&1.block.uid == uid))
     assert Map.new(block.vars, &{&1.key, &1.value || ""}) == %{"headline" => "All", "kicker" => ""}
     assert length(block.refs) == 1
@@ -270,7 +271,7 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
 
   test "typing that is back is in blocks that are not drawn yet", c do
     page = page_of(c.current_user, c.body, 21)
-    view = open(c.conn, page)
+    view = open_page(c.conn, page)
     html = leave(view, page, :restart)
     uids = [first | rest] = uids_in(html)
     typed = Map.new([first | Enum.take(rest, -3)], &{&1, "<p>Offline #{&1}</p>"})
@@ -287,13 +288,13 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
     assert uids(view) == uids
     for {uid, text} <- typed, do: assert(shown_text(view, uid) == text)
 
-    save(view)
+    save_and_stay(view)
     assert page |> saved() |> Map.new() |> Map.take(Map.keys(typed)) == typed
   end
 
   test "the page hears that a rich text it sent as it was left is stored, as it does of any typing", c do
     page = page_of(c.current_user, c.body, 1)
-    view = open(c.conn, page)
+    view = open_page(c.conn, page)
     [uid] = uids(view)
     form = "#entry_block_form-#{uid}"
 
@@ -317,7 +318,7 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
   test "a page that is about to be left has what it just sent of a block stored at once", c do
     put_test_env(EditSession, grace_period: 0, flush_interval: :timer.minutes(1))
     page = page_of(c.current_user, c.body, 1)
-    view = open(c.conn, page)
+    view = open_page(c.conn, page)
     [uid] = uids(view)
     form = "#entry_block_form-#{uid}"
     block = view |> render() |> form_params(form)
@@ -342,7 +343,7 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
 
   test "a push of the entry's form is told of after the block's push before it has reached the session", c do
     page = page_of(c.current_user, c.body, 1)
-    view = open(c.conn, page)
+    view = open_page(c.conn, page)
     [uid] = uids(view)
     html = render(view)
     form = "#entry_block_form-#{uid}"
@@ -374,12 +375,12 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
 
   test "typing in two fields of a block that is gone by then is offered, all of it", c do
     page = page_of(c.current_user, c.body, 2)
-    view = open(c.conn, page)
+    view = open_page(c.conn, page)
     [uid | _] = uids(view)
     html = leave(view, page, :restart)
     page |> rows() |> Enum.find(&(&1.block.uid == uid)) |> Repo.delete!()
 
-    view = open(c.conn, page)
+    view = open_page(c.conn, page)
     refute uid in uids(view)
 
     typed =
@@ -397,10 +398,10 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
   # input still held back when its element goes
   test "the last keystrokes in a block a colleague takes out meanwhile are offered, and heard of", c do
     page = page_of(c.current_user, c.body, 2)
-    view = open(c.conn, page)
+    view = open_page(c.conn, page)
     [uid, other] = uids(view)
     typed = typed_in_block(render(view), uid, "blocks", text_path(), "<p>Not sent yet</p>")
-    bob = build_conn() |> log_in_user(Brando.Test.Users.insert_user(role: :superuser)) |> open(page)
+    bob = build_conn() |> log_in_user(Brando.Test.Users.insert_user(role: :superuser)) |> open_page(page)
     bob |> element("#block-#{uid}-dropdown button[phx-click=delete_block]") |> render_click()
     await(fn -> uids(view) == [other] end)
 
@@ -415,7 +416,7 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
 
   test "typing that comes back in several blocks of a container draws each of its blocks once", c do
     %{work: page, multi_uid: multi, child_uids: children} = Fixtures.multi_context(Fixtures.context())
-    view = open(c.conn, page)
+    view = open_page(c.conn, page)
     drawn = count_drawn(view)
     typed = for uid <- children, do: typed_input("child_block[description]", "Typed", in: {uid, "blocks"})
     hand_typing(view, "page_form", typed)
@@ -433,7 +434,7 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
   # sent before
   test "typing sent twice, one right after the other, is all in the form or on offer", c do
     page = page_of(c.current_user, c.body, 2)
-    view = open(c.conn, page)
+    view = open_page(c.conn, page)
     [uid, gone] = uids(view)
     html = render(view)
     view |> element("#block-#{gone}-dropdown button[phx-click=delete_block]") |> render_click()
@@ -463,7 +464,7 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
   # them after that.
   test "a page opened before the upgrade is offered what was typed in a field and a block during the deploy", c do
     page = page_of(c.current_user, c.body, 2)
-    view = open(c.conn, page)
+    view = open_page(c.conn, page)
     [uid, other] = uids(view)
     form = "#entry_block_form-#{uid}"
     html = render(view)
@@ -476,7 +477,7 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
 
     # LiveView sends the forms whose id and `phx-change` are what the page has:
     # as 0.54 drew them. The event's name is the new markup's.
-    view = open(c.conn, page)
+    view = open_page(c.conn, page)
     assert has_element?(view, ~s(form#page_form_form[phx-change="validate"][phx-auto-recover="recover_form"]))
     assert has_element?(view, ~s(form#{form}[phx-change="validate_block"][phx-auto-recover="ignore"]))
     target = with_target(view, cid_of(view, "#page_form-el"))
@@ -527,15 +528,9 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
     html
   end
 
-  defp open(conn, page) do
-    {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
-    await_selector(view, "[data-block-uid]")
-    view
-  end
-
   defp open_tab(conn, page, tab) do
     params = %{"brando_tab" => tab, "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}
-    conn |> put_connect_params(params) |> open(page)
+    conn |> put_connect_params(params) |> open_page(page)
   end
 
   defp insert(view, module, at) do
@@ -545,13 +540,6 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
     await(fn -> length(uids(view)) > length(before) end)
     [uid] = uids(view) -- before
     uid
-  end
-
-  defp save(view) do
-    push_save(view, "page_form", %{"stay" => true})
-    assert_push_event(view, "b:submit", %{token: token}, 5_000)
-    push_save(view, "page_form", %{"token" => token})
-    settle(view)
   end
 
   defp uids(view), do: view |> render() |> uids_in()

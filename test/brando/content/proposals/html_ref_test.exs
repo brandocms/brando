@@ -14,7 +14,7 @@ defmodule Brando.Content.Proposals.HtmlRefTest do
   alias Brando.Content.Transfer.Catalog
   alias Brando.Pages.Page
 
-  import Brando.ProposalFixtures, only: [module!: 4, ref: 2]
+  import Brando.ProposalFixtures, only: [approve_and_apply: 2, module!: 4, ref: 2]
 
   @template ~s(<div data-checkin="{{ checkin_id }}"></div>)
 
@@ -32,11 +32,6 @@ defmodule Brando.Content.Proposals.HtmlRefTest do
       )
 
     Map.put(c, :checkin, module)
-  end
-
-  defp approve_and_apply(proposal, user) do
-    with {:ok, _} <- Proposals.approve(proposal.id, proposal.version, user),
-         do: Proposals.apply(proposal.id, proposal.version, user)
   end
 
   defp embed(c) do

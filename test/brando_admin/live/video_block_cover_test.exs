@@ -8,6 +8,8 @@ defmodule BrandoAdmin.VideoBlockCoverTest do
   """
   use Brando.LiveCase, async: true
 
+  import Brando.Test.EntryPages, only: [save_page: 1]
+
   alias Brando.Content.Block
   alias Brando.Content.Ref
   alias Brando.Pages.Page
@@ -71,7 +73,7 @@ defmodule BrandoAdmin.VideoBlockCoverTest do
 
     assert cover_image_id(view) == to_string(ctx.image.id)
 
-    save(view)
+    save_page(view)
     assert saved_cover_image_id(ctx) == ctx.image.id
   end
 
@@ -86,7 +88,7 @@ defmodule BrandoAdmin.VideoBlockCoverTest do
     |> render_click("select_video", %{"id" => to_string(video.id)})
 
     assert cover_shown(view) =~ cover_file(ctx.image)
-    save(view)
+    save_page(view)
     assert saved_cover_image_id(ctx) == ctx.image.id
     assert Repo.get_by!(Ref, uid: ctx.ref_uid).video_id == video.id
     assert Repo.reload!(video).thumbnail_id == shared.id
@@ -136,13 +138,6 @@ defmodule BrandoAdmin.VideoBlockCoverTest do
   end
 
   # A save is two submits: the first collects the blocks, the second writes
-  defp save(view) do
-    view |> element("#page_form_form") |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 5_000)
-    view |> element("#page_form_form") |> render_submit()
-    assert_redirect(view)
-  end
-
   defp cover_shown(view) do
     view
     |> render()

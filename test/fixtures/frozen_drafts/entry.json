@@ -1,216 +1,22 @@
 {
   "edits": {
     "ann": [
-      {
-        "address": [
-          "cover_id"
-        ],
-        "base": "150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd",
-        "label": null,
-        "operation": 1,
-        "value": {
-          "cover_id": 40
-        }
-      },
-      {
-        "address": [
-          "featured"
-        ],
-        "base": "c302bc3f963852a470550c0e363efeddc3ff92649e022ea61c36d913032008a3",
-        "label": null,
-        "operation": 2,
-        "value": {
-          "featured": false
-        }
-      },
-      {
-        "address": [
-          "rows",
-          "leaf",
-          "photos",
-          "id-9",
-          "gallery_objects",
-          "id-3",
-          "config",
-          "alt"
-        ],
-        "base": "a7c5428a6f0e4fdbc9492a2afe787bb60c2ba4eaab20145983baf6848f39d273",
-        "label": null,
-        "operation": 3,
-        "value": {
-          "config": {
-            "alt": "Ann's"
-          }
-        }
-      },
-      {
-        "address": [
-          "rows",
-          "leaf",
-          "photos",
-          "id-9",
-          "gallery_objects",
-          "new-2",
-          "image_id"
-        ],
-        "base": "150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd",
-        "label": null,
-        "operation": 4,
-        "value": {
-          "image_id": 40
-        }
-      },
-      {
-        "address": [
-          "rows",
-          "leaf",
-          "quotes",
-          "id-1",
-          "label",
-          "en"
-        ],
-        "base": "a7c5428a6f0e4fdbc9492a2afe787bb60c2ba4eaab20145983baf6848f39d273",
-        "label": null,
-        "operation": 5,
-        "value": {
-          "label": {
-            "en": "Ann's"
-          }
-        }
-      },
-      {
-        "address": [
-          "rows",
-          "leaf",
-          "quotes",
-          "new-1",
-          "text"
-        ],
-        "base": "150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd",
-        "label": null,
-        "operation": 6,
-        "value": {
-          "text": "Ann's"
-        }
-      },
-      {
-        "address": [
-          "rows",
-          "member",
-          "photos",
-          "id-9",
-          "gallery_objects",
-          "new-2"
-        ],
-        "base": null,
-        "label": null,
-        "operation": 7,
-        "value": {
-          "after": "id-4",
-          "at": 1,
-          "op": "add"
-        }
-      },
-      {
-        "address": [
-          "rows",
-          "member",
-          "quotes",
-          "id-2"
-        ],
-        "base": null,
-        "label": null,
-        "operation": 8,
-        "value": {
-          "op": "remove"
-        }
-      },
-      {
-        "address": [
-          "rows",
-          "member",
-          "quotes",
-          "new-1"
-        ],
-        "base": null,
-        "label": null,
-        "operation": 9,
-        "value": {
-          "after": "id-1",
-          "at": 1,
-          "id": 12,
-          "op": "add"
-        }
-      },
-      {
-        "address": [
-          "rows",
-          "order",
-          "photos",
-          "id-9",
-          "gallery_objects"
-        ],
-        "base": null,
-        "label": null,
-        "operation": 10,
-        "value": {
-          "moves": [
-            [
-              "id-4",
-              null
-            ]
-          ]
-        }
-      },
-      {
-        "address": [
-          "subtitle"
-        ],
-        "base": "a7c5428a6f0e4fdbc9492a2afe787bb60c2ba4eaab20145983baf6848f39d273",
-        "label": null,
-        "operation": 11,
-        "value": {
-          "subtitle": null
-        }
-      },
-      {
-        "address": [
-          "summary",
-          "en"
-        ],
-        "base": "150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd",
-        "label": null,
-        "operation": 12,
-        "value": {
-          "summary": {
-            "en": "Ann's"
-          }
-        }
-      },
-      {
-        "address": [
-          "year"
-        ],
-        "base": "b674216bf7446004bdb5a6591cda353b3a6f4f20a0c6c37eee03ee208a1a99c9",
-        "label": null,
-        "operation": 13,
-        "value": {
-          "year": 2027
-        }
-      }
+      {"address":["cover_id"],"base":"150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd","label":null,"operation":1,"value":{"cover_id":40}},
+      {"address":["featured"],"base":"c302bc3f963852a470550c0e363efeddc3ff92649e022ea61c36d913032008a3","label":null,"operation":2,"value":{"featured":false}},
+      {"address":["rows","leaf","photos","id-9","gallery_objects","id-3","config","alt"],"base":"a7c5428a6f0e4fdbc9492a2afe787bb60c2ba4eaab20145983baf6848f39d273","label":null,"operation":3,"value":{"config":{"alt":"Ann's"}}},
+      {"address":["rows","leaf","photos","id-9","gallery_objects","new-2","image_id"],"base":"150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd","label":null,"operation":4,"value":{"image_id":40}},
+      {"address":["rows","leaf","quotes","id-1","label","en"],"base":"a7c5428a6f0e4fdbc9492a2afe787bb60c2ba4eaab20145983baf6848f39d273","label":null,"operation":5,"value":{"label":{"en":"Ann's"}}},
+      {"address":["rows","leaf","quotes","new-1","text"],"base":"150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd","label":null,"operation":6,"value":{"text":"Ann's"}},
+      {"address":["rows","member","photos","id-9","gallery_objects","new-2"],"base":null,"label":null,"operation":7,"value":{"after":"id-4","at":1,"op":"add"}},
+      {"address":["rows","member","quotes","id-2"],"base":null,"label":null,"operation":8,"value":{"op":"remove"}},
+      {"address":["rows","member","quotes","new-1"],"base":null,"label":null,"operation":9,"value":{"after":"id-1","at":1,"id":12,"op":"add"}},
+      {"address":["rows","order","photos","id-9","gallery_objects"],"base":null,"label":null,"operation":10,"value":{"moves":[["id-4",null]]}},
+      {"address":["subtitle"],"base":"a7c5428a6f0e4fdbc9492a2afe787bb60c2ba4eaab20145983baf6848f39d273","label":null,"operation":11,"value":{"subtitle":null}},
+      {"address":["summary","en"],"base":"150fe982bcb5a537fb89f0b857176b1617bce3a258ffb54f6181d1d7431fd3fd","label":null,"operation":12,"value":{"summary":{"en":"Ann's"}}},
+      {"address":["year"],"base":"b674216bf7446004bdb5a6591cda353b3a6f4f20a0c6c37eee03ee208a1a99c9","label":null,"operation":13,"value":{"year":2027}}
     ],
     "bob": [
-      {
-        "address": [
-          "title"
-        ],
-        "base": "a7c5428a6f0e4fdbc9492a2afe787bb60c2ba4eaab20145983baf6848f39d273",
-        "label": null,
-        "operation": 14,
-        "value": {
-          "title": "Bob's"
-        }
-      }
+      {"address":["title"],"base":"a7c5428a6f0e4fdbc9492a2afe787bb60c2ba4eaab20145983baf6848f39d273","label":null,"operation":14,"value":{"title":"Bob's"}}
     ]
   },
   "payload": {
@@ -218,13 +24,7 @@
       "cover_id"
     ],
     "names": [
-      [
-        [
-          "quotes"
-        ],
-        "new-1",
-        "id-12"
-      ]
+      [["quotes"],"new-1","id-12"]
     ]
   }
 }

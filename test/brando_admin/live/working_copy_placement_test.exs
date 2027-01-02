@@ -11,6 +11,7 @@ defmodule BrandoAdmin.WorkingCopyPlacementTest do
 
   import Brando.EditSessionEditors, only: [await: 1]
   import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1]
+  import Brando.Test.EntryPages, only: [open_page: 2]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Content.Block
@@ -96,11 +97,7 @@ defmodule BrandoAdmin.WorkingCopyPlacementTest do
     stamp!(uid, sync_uid: old.sync_uid, module_version: old.module_version)
   end
 
-  defp open(c) do
-    {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
-    await_selector(view, "[data-block-uid]")
-    view
-  end
+  defp open(c), do: open_page(c.conn, c.page)
 
   defp restore(view, draft) do
     view |> with_target(cid_of(view, "#page_form-el")) |> render_hook("draft_restore", %{"id" => draft.id})

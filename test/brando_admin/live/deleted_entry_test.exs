@@ -4,6 +4,7 @@ defmodule BrandoAdmin.DeletedEntryTest do
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1, type: 3]
+  import Brando.Test.EntryPages, only: [save_and_stay: 1]
   import Brando.TwoArticleEditors, only: [two_editors: 1]
 
   alias Brando.Authorization.Boundary
@@ -14,13 +15,6 @@ defmodule BrandoAdmin.DeletedEntryTest do
   defp open(conn, page) do
     {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
     view
-  end
-
-  defp save(view) do
-    push_save(view, "page_form", %{"stay" => true})
-    assert_push_event(view, "b:submit", %{token: token}, 5_000)
-    push_save(view, "page_form", %{"token" => token})
-    settle(view)
   end
 
   test "its editors are told who did it, go on and save, and hear when it is back", %{conn: conn, current_user: ann} do
@@ -39,7 +33,7 @@ defmodule BrandoAdmin.DeletedEntryTest do
 
     params = %{"page" => %{"title" => "Bob goes on"}, "_target" => ~w(page title)}
     b |> element("#page_form_form") |> render_change(params)
-    save(b)
+    save_and_stay(b)
     assert %{title: "Bob goes on", deleted_at: %DateTime{}} = Repo.get!(Page, page.id)
     assert has_element?(b, @deleted)
 

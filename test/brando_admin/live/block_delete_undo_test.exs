@@ -5,6 +5,8 @@ defmodule BrandoAdmin.BlockDeleteUndoTest do
   # and for a child.
   use Brando.LiveCase, async: true
 
+  import Brando.Test.EntryPages, only: [open_page: 2, save_page: 1]
+
   alias Brando.EditSessionEditors
   alias Brando.ProposalFixtures, as: Fixtures
 
@@ -33,7 +35,7 @@ defmodule BrandoAdmin.BlockDeleteUndoTest do
     assert EditSessionEditors.shown_text(view, block.uid) == "Keep me around"
     refute has_element?(view, "[data-testid=block-bin]")
 
-    save(view)
+    save_page(view)
     assert [%{block: saved}] = EditSessionEditors.rows(c.page)
     assert saved.id == before.id
     assert [%{id: ref_id, data: %{data: %{text: "Keep me around"}}}] = saved.refs
@@ -67,7 +69,7 @@ defmodule BrandoAdmin.BlockDeleteUndoTest do
     child_uid = child.uid
     assert_push_event(view, "b:visit_block", %{uid: ^child_uid})
 
-    save(view)
+    save_page(view)
     assert [%{block: %{children: [saved]}}] = EditSessionEditors.rows(c.page)
     assert saved.id == child.id
 
@@ -99,11 +101,7 @@ defmodule BrandoAdmin.BlockDeleteUndoTest do
     block
   end
 
-  defp open(c) do
-    {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
-    await_selector(view, "[data-block-uid]")
-    view
-  end
+  defp open(c), do: open_page(c.conn, c.page)
 
   defp delete_block(view, uid) do
     view |> element("#block-#{uid}-dropdown button[phx-click=delete_block]") |> render_click()
@@ -124,10 +122,4 @@ defmodule BrandoAdmin.BlockDeleteUndoTest do
   end
 
   # A save is two submits: the first collects the blocks, the second writes
-  defp save(view) do
-    view |> element("#page_form_form") |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 5_000)
-    view |> element("#page_form_form") |> render_submit()
-    assert_redirect(view)
-  end
 end

@@ -8,6 +8,7 @@ defmodule BrandoAdmin.OtherEditorsReceiveTest do
 
   import Brando.EditSessionEditors, only: [await: 1]
   import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1]
+  import Brando.Test.EntryPages, only: [form_source: 1]
 
   alias Brando.SyncTest
 
@@ -89,15 +90,6 @@ defmodule BrandoAdmin.OtherEditorsReceiveTest do
     |> Floki.attribute(".page-presences [data-presence-user-id]", "data-presence-user-id")
     |> Enum.map(&String.to_integer/1)
     |> Enum.sort()
-  end
-
-  defp form_source(view) do
-    {components, _, _} = :sys.get_state(view.pid).components
-
-    Enum.find_value(components, fn
-      {_cid, {BrandoAdmin.Components.Form, _id, assigns, _private, _prints}} -> assigns.form.source
-      _ -> nil
-    end)
   end
 
   defp safe_draft(c, name) do

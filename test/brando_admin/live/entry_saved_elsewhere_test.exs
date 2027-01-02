@@ -10,6 +10,7 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
 
   import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1]
   import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.Test.EntryPages, only: [form_assigns: 1]
 
   alias Brando.Content.ModuleSet
   alias Brando.Content.ModuleSetModule
@@ -71,15 +72,6 @@ defmodule BrandoAdmin.EntrySavedElsewhereTest do
   end
 
   # The Form component's assigns.
-  defp form_assigns(view) do
-    {components, _, _} = :sys.get_state(view.pid).components
-
-    Enum.find_value(components, fn
-      {_cid, {BrandoAdmin.Components.Form, _id, assigns, _private, _prints}} -> assigns
-      _ -> nil
-    end)
-  end
-
   # Another tab of the entry saved it.
   defp announce_save(schema, id) do
     Phoenix.PubSub.broadcast(

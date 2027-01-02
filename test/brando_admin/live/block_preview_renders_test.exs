@@ -7,6 +7,7 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
   use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors, only: [set: 4]
+  import Brando.Test.EntryPages, only: [open_page: 2, submit_page: 1]
 
   alias Brando.ProposalFixtures, as: Fixtures
   alias Phoenix.Socket.Broadcast
@@ -129,7 +130,7 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
       assert has_element?(view, heading, "1 / 1")
       assert has_element?(view, heading, "2 of 2")
       assert Repo.get!(Brando.Content.Block, first.id).sequence == 0
-      save(view)
+      submit_page(view)
       assert Repo.get!(Brando.Content.Block, first.id).sequence == 1
       assert Repo.get!(Brando.Pages.Page, c.page.id).rendered_blocks =~ "1 / 1"
     end
@@ -280,7 +281,7 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
       assert_block_preview(key, block.uid, &(&1 =~ "Hello Ada"))
 
       set(view, block.uid, @vars ++ ["0", "value"], "")
-      save(view)
+      submit_page(view)
       assert_push_event(view, "b:alert", %{type: "error", html: html}, 5_000)
       assert html =~ "Missing interpolation argument name for t.greeting [en]"
       assert Repo.get!(Brando.Pages.Page, c.page.id).rendered_blocks == stored
@@ -450,7 +451,7 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
     block = insert_block!(c, header_module(c.current_user))
     view = open(c)
     set(view, block.uid, @vars ++ ["0", "value"], "center")
-    save(view)
+    submit_page(view)
 
     view = open(c)
 
@@ -507,7 +508,7 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
       set_child(view, member.uid, ["child_block", "vars", "0", "value"], "Grace Hopper")
       assert_preview(key, &(&1 =~ "<h3>Grace Hopper</h3>"))
 
-      save(view)
+      submit_page(view)
       view = open(c)
       key = open_preview(view)
       assert {:ok, document} = Brando.LivePreview.get_cache(key)
@@ -897,11 +898,7 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
   defp insert_block!(c, module, opts \\ []),
     do: Brando.Test.Blocks.insert_block(c.page, module, Keyword.put(opts, :user, c.current_user))
 
-  defp open(c) do
-    {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
-    await_selector(view, "[data-block-uid]")
-    view
-  end
+  defp open(c), do: open_page(c.conn, c.page)
 
   defp set_child(view, uid, path, value), do: set_any(view, uid, "child_block", path, value)
 
@@ -936,12 +933,6 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
   end
 
   # A save is two submits: the first collects the blocks, the second writes
-  defp save(view) do
-    view |> element("#page_form_form") |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 5_000)
-    view |> element("#page_form_form") |> render_submit()
-  end
-
   # The HTML of the first preview render in `events` that `accept?` takes:
   # a block's (`update_block`), the page's `<main>` (`update`, `rerender`),
   # or the cached page a `reload` loads.

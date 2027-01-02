@@ -5,6 +5,7 @@ defmodule Brando.Content.Proposals.TranslateTest do
   # (Brando.Authorization.Groups.lock!/0) until they end.
   use Brando.ConnCase, async: true, group: :shared_locks
 
+  import Brando.ProposalFixtures, only: [approve_and_apply: 2]
   import Brando.Test.Support, only: [put_test_env: 2]
   import Ecto.Query, only: [from: 2]
 
@@ -139,11 +140,6 @@ defmodule Brando.Content.Proposals.TranslateTest do
       texts: texts,
       reviewed: Keyword.get(opts, :reviewed, [])
     }
-  end
-
-  defp approve_and_apply(proposal, user) do
-    with {:ok, _} <- Proposals.approve(proposal.id, proposal.version, user),
-         do: Proposals.apply(proposal.id, proposal.version, user)
   end
 
   defp problems(ops, user) do

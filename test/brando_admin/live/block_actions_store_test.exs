@@ -6,6 +6,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
 
   import Brando.EditSessionEditors, only: [await: 1, in_order: 2, rows: 1, shared_edit: 4, type_shared: 4]
   import Brando.Test.Combinations
+  import Brando.Test.EntryPages, only: [attributes: 3, open_page: 2, save_page: 1]
   import Brando.Test.Support, only: [put_test_env: 2]
   import Ecto.Query, only: [from: 2]
 
@@ -119,7 +120,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
         unless c.mounted?, do: unmount_children(view, c.uids.box)
 
         click(view, c.uids.box, "duplicate_block")
-        save(view)
+        save_page(view)
 
         assert [box, copy, _other] = saved(c.page)
         assert_copy(box, copy)
@@ -133,7 +134,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
 
         click(view, c.uids.box, "copy_block")
         view |> element(".blocks-content > .block-plus-wrapper .block-paste") |> render_click()
-        save(view)
+        save_page(view)
 
         assert [box, _other, copy] = saved(c.page)
         assert_copy(box, copy)
@@ -150,7 +151,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       assert [text, team, table] == [c.uids.text, c.uids.team, c.uids.table]
       assert Enum.map(shown_children(view, copied), &shown_name(view, &1)) == ["Ann typed", "Bob", "New"]
 
-      save(view)
+      save_page(view)
       assert [%{children: [_text, team, copy, _table]}, _other] = saved(c.page)
       assert_copy(team, copy)
     end
@@ -162,7 +163,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
 
       assert [ann, _copy, bob] = shown_children(view, c.uids.team)
       assert [ann, bob] == [c.uids.ann, c.uids.bob]
-      save(view)
+      save_page(view)
       assert c.page |> saved() |> team_names() == ["Ann typed", "Ann typed", "Bob"]
     end
 
@@ -176,7 +177,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       await(fn -> Map.has_key?(field_assigns(view).block_ops.diffs, c.uids.note_text) end)
 
       click(view, c.uids.box, "duplicate_block")
-      save(view)
+      save_page(view)
 
       assert [box, copy, _other] = saved(c.page)
       assert_copy(box, copy)
@@ -190,7 +191,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       view = open(c)
       type_shared(view, "#child_block_form-#{c.uids.ann}", @name, "Shared ")
       click(view, c.uids.team, "duplicate_block")
-      save(view)
+      save_page(view)
 
       assert [%{children: [_text, team, copy, _table]}, _other] = saved(c.page)
       assert Enum.map(team.children, &name/1) == ["Shared Ann", "Bob"]
@@ -211,7 +212,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       view |> element(~s(button[phx-click*="insert_module"][phx-value-module-id$="#{c.plain.id}"])) |> render_click()
       to_field(view, event: "paste_child_block", uid: c.uids.box)
       to_field(view, event: "duplicate_block", uid: c.uids.bob)
-      save(view)
+      save_page(view)
 
       assert [%{children: [_text, team, _table, inserted, pasted]}, _other] = saved(c.page)
       assert Enum.map(team.children, &name/1) == ["Ann", "Bob", "Bob"]
@@ -229,7 +230,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
 
       view |> element(~s(button[phx-click*="insert_module"][phx-value-module-id$="#{c.plain.id}"])) |> render_click()
       assert_receive %Broadcast{event: "toast", payload: %{payload: "Another editor removed the block" <> _}}
-      save(view)
+      save_page(view)
       assert [%{uid: other}] = saved(c.page)
       assert other == c.uids.other
     end
@@ -244,7 +245,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       assert outlined(view, c.uids.team) == [c.uids.bob, c.uids.ann]
 
       view |> element("[data-testid=block-moved] .block-bin-undo") |> render_click()
-      save(view)
+      save_page(view)
 
       assert BlockFixtures.saved_children(c.uids.box) == [c.uids.table, c.uids.text, c.uids.team]
       assert BlockFixtures.saved_children(c.uids.team) == [c.uids.ann, c.uids.bob]
@@ -256,7 +257,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       unmount_block(view, c.uids.box)
       unmount_block(view, c.uids.other)
       outline(view, c.uids.text, 0, 1, c.uids.box, c.uids.other)
-      save(view)
+      save_page(view)
 
       assert BlockFixtures.saved_children(c.uids.box) == [c.uids.team, c.uids.table]
       assert BlockFixtures.saved_children(c.uids.other) == [c.uids.last, c.uids.text]
@@ -272,7 +273,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       to_field(view, event: "delete_block", uid: c.uids.ann)
       to_field(view, event: "delete_block", uid: c.uids.bob)
       view |> element("#block-field-blocks-bin .block-bin-undo") |> render_click()
-      save(view)
+      save_page(view)
 
       assert c.page |> saved() |> team_names() == ["Bob typed"]
     end
@@ -315,7 +316,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       menu(view, "collapse_root_blocks")
 
       assert has_element?(view, "#base-block-#{c.uids.box}.collapsed")
-      save(view)
+      save_page(view)
       assert Enum.map(saved(c.page), & &1.collapsed) == [true, true]
 
       view = open(c)
@@ -323,7 +324,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       unmount_block(view, c.uids.box)
       menu(view, "expand_root_blocks")
       refute has_element?(view, "#base-block-#{c.uids.other}.collapsed")
-      save(view)
+      save_page(view)
       assert Enum.map(saved(c.page), & &1.collapsed) == [false, false]
     end
 
@@ -337,7 +338,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
 
       assert has_element?(view, "#base-block-#{cid}.collapsed.dirty")
       assert shown_name(view, cid) == "Cid typed"
-      save(view)
+      save_page(view)
 
       assert [_box, _other, %{collapsed: false, children: children}] = saved(c.page)
       assert Enum.map(children, &{name(&1), &1.collapsed}) == [{"Cid typed", true}, {"Dee", true}]
@@ -510,7 +511,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
         push.(box, "click", "duplicate_block", %{})
       end)
 
-      save(view)
+      save_page(view)
       assert [_box, _other, %{children: [photo]}, %{children: [copy]}] = saved(c.page)
       assert {images(photo), images(copy)} == {[nil, nil], [nil, nil]}
     end
@@ -529,7 +530,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
 
       settle(view)
       view |> element(".blocks-content > .block-plus-wrapper .block-paste") |> render_click()
-      save(view)
+      save_page(view)
 
       assert [_box, _other, %{uid: pasted, children: [photo]}] = saved(c.page)
       assert pasted != box_uid
@@ -548,7 +549,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
         push.(team, "click", "duplicate_block", %{})
       end)
 
-      save(view)
+      save_page(view)
       assert [%{children: [_text, team, copy, _table]}, _other] = saved(c.page)
       assert Enum.map(team.children, &name/1) == ["Shared Ann", "Bob"]
       assert_copy(team, copy)
@@ -582,7 +583,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
         push.(solo, "click", "duplicate_block", %{})
       end)
 
-      save(view)
+      save_page(view)
       assert Enum.map(saved(page), &name/1) == ["Shared", "Shared"]
     end
 
@@ -597,7 +598,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
         push.(team, "click", "duplicate_block", %{})
       end)
 
-      save(view)
+      save_page(view)
       assert [%{children: [_text, team, copy, _table]}, _other] = saved(c.page)
       assert Enum.map(team.children, &name/1) == ["Ann", "Bob typed"]
       assert_copy(team, copy)
@@ -724,7 +725,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       view |> element("#unused-collections-#{c.row} [phx-click=delete_unused_collection]") |> render_click()
       settle(view)
       assert shown_children(view, c.row) == []
-      save(view)
+      save_page(view)
       assert [_box, _other, %{children: []}] = saved(c.page)
     end
 
@@ -739,7 +740,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
         push.(row, "click", "delete_unused_collection", %{"uid" => c.note})
       end)
 
-      save(view)
+      save_page(view)
       assert [_box, _other, row] = saved(c.page)
       assert {notes(row), marked(row)} == {[c.note], [c.note]}
     end
@@ -758,7 +759,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
         push.(field, "hook", "outline_reposition", move(c.uids.text, c.uids.box, c.uids.other))
       end)
 
-      save(view)
+      save_page(view)
       assert_moved_text(c)
     end
 
@@ -782,7 +783,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       await(fn -> get_in(shown(view, c.uids.note_text), @body) == "<p>Their note</p>" end)
       # Typed in where it is now
       set(view, c.uids.text, ~w(child_block anchor), "mine")
-      save(view)
+      save_page(view)
       assert %{description: "Mine", anchor: "mine"} = assert_moved_text(c)
     end
 
@@ -799,7 +800,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
 
       await(fn -> get_in(shown(view, c.uids.table), @cell) == "Alba theirs" end)
       set(view, c.uids.table, ~w(child_block table_rows 1 vars 0 value), "Beta mine")
-      save(view)
+      save_page(view)
 
       assert [_box, %{children: [table, _last]}] = saved(c.page)
       assert Enum.map(table.table_rows, &hd(&1.vars).value) == ["Alba theirs", "Beta mine"]
@@ -817,7 +818,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
         push.(field, "hook", "outline_reposition", move(album, box, c.uids.other))
       end)
 
-      save(view)
+      save_page(view)
       assert [_box, %{children: [album, _last]}, %{children: []}] = saved(c.page)
       assert in_gallery(album) == [first.id, second.id]
     end
@@ -838,7 +839,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       assert_redirect(view)
 
       in_session(colleague, c)
-      save(colleague)
+      save_page(colleague)
       assert_moved_text(c)
     end
 
@@ -852,7 +853,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       settle(view)
       set(view, c.uids.text, ~w(child_block anchor), "back")
       id = Repo.get_by!(Block, uid: c.uids.text).id
-      save(view)
+      save_page(view)
 
       assert [%{children: [text, _team, _table]}, _other] = saved(c.page)
       assert %{id: ^id, description: "Before", anchor: "back", children: [%{children: [_note]}]} = text
@@ -869,7 +870,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       outline(view, c.uids.ann, 0, 0, c.uids.team, row.uid)
       await(fn -> hd(shown_children(view, row.uid)) == c.uids.ann end)
       type_shared(view, "#child_block_form-#{c.uids.ann}", @name, "Mine ")
-      save(view)
+      save_page(view)
 
       assert [_box, _other, %{children: [ann, _cid]}] = saved(c.page)
       assert name(ann) == "Mine Theirs Ann"
@@ -880,7 +881,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     {box, _album, [first, _]} = album!(c, "var")
     view = open(c)
     click(view, box, "duplicate_block")
-    save(view)
+    save_page(view)
 
     assert [_box, _other, %{children: [album]}, %{children: [copy]}] = saved(c.page)
     assert {in_gallery(album), in_gallery(copy)} == {[first.id], [first.id]}
@@ -898,7 +899,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
     click(view, row.uid, "duplicate_block")
     [_box, _other, _row, copy] = roots(view)
     set(view, copy, ~w(entry_block block refs 0 data data text), "<p>Typed</p>")
-    save(view)
+    save_page(view)
 
     assert [_box, _other, _row, %{uid: ^copy, refs: refs}] = saved(c.page)
     assert Map.new(refs, &{&1.name, &1.data.data.text}) == %{"body" => "<p>Typed</p>", "more" => "<p>More</p>"}
@@ -922,7 +923,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
 
       queue_events(view, fn push -> for params <- before ++ [later], do: push.(form, "form", "validate_block", params) end)
 
-      save(view)
+      save_page(view)
 
       assert [%{refs: [_only]} = block] = c.page |> saved() |> Enum.flat_map(&tree/1) |> Enum.filter(&(&1.uid == new))
       assert text(block) == "<p>During, and after</p>"
@@ -963,7 +964,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       cid = block_cid(view, uid)
       queue_events(view, fn push -> push.(cid, "form", "validate_block", during) end)
       set(view, uid, form ++ ["anchor"], "after")
-      save(view)
+      save_page(view)
 
       # The same rows, with what was typed
       assert refs_of(uid) == put_in(first["body"].text, "<p>During</p>")
@@ -990,7 +991,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       cid = block_cid(view, uid)
       queue_events(view, fn push -> push.(cid, "form", "validate_block", late) end)
       set(view, uid, form ++ ["description"], "Typed")
-      save(view)
+      save_page(view)
 
       assert %{"body" => %{text: "Default"}, "album" => %{gallery: nil}} = refs = refs_of(uid)
       assert Map.keys(refs) == ~w(album aside body)
@@ -1017,7 +1018,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       ask.(fetched, "fetch_missing_refs", %{})
       ask.(one, "reset_ref", %{"id" => "body"})
       ask.(all, "reset_refs", %{})
-      save(view)
+      save_page(view)
 
       texts = fn uid -> Map.new(refs_of(uid), fn {name, ref} -> {name, ref.text} end) end
       assert texts.(fetched) == %{"body" => "<p>Body</p>", "more" => "More"}
@@ -1054,7 +1055,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
 
       shown = fn view -> view |> render() |> form_params("##{hd(form)}_form-#{uid}") |> get_in(form) |> map_size() end
       for view <- views, do: await(fn -> shown.(view) == 2 end)
-      save(hd(views))
+      save_page(hd(views))
 
       names = for ref <- Repo.preload(Repo.get_by!(Block, uid: uid), :refs).refs, do: ref.name
       assert Enum.sort(names) == ~w(body more)
@@ -1084,7 +1085,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       for view <- [view, other], do: await(fn -> get_in(shown.(view), ~w(0 data data text)) == "<p>Typed</p>" end)
       assert map_size(shown.(view)) == 1
 
-      save(view)
+      save_page(view)
 
       assert [%{name: "body", data: %{data: %{text: "<p>Typed</p>"}}}] =
                Repo.get_by!(Block, uid: uid) |> Ecto.assoc(:refs) |> Repo.all()
@@ -1104,7 +1105,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       shown = fn view -> view |> render() |> form_params("#child_block_form-#{c.uids.last}") |> get_in(@body) end
       for view <- [view, other], do: await(fn -> shown.(view) == "Default" end)
 
-      save(view)
+      save_page(view)
       refs = Repo.get_by!(Block, uid: c.uids.last) |> Ecto.assoc(:refs) |> Repo.all()
       assert for(ref <- refs, do: {ref.name, ref.data.data.text}) == [{"body", "Default"}]
     end
@@ -1143,7 +1144,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
         if c.typed, do: put_var(view, c, "size", c.typed)
         put_var(other, c, "note", "Noted")
         settle(view)
-        save(view)
+        save_page(view)
 
         size = var(uid, "size")
         assert {size.type, size.value, size.label["en"]} == {:select, c.now, "How big"}
@@ -1160,7 +1161,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
         put_size!(uid, type: :select, value: "v3", options: options)
         view = open(c)
         put_var(view, c, "note", "Noted")
-        save(view)
+        save_page(view)
         size = var(uid, "size")
         assert {size.value, length(size.options)} == {"v3", 11}
       end
@@ -1192,7 +1193,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       count = galleries()
       click(view, box, "duplicate_block")
       assert galleries() == count
-      save(view)
+      save_page(view)
 
       assert [_box, _other, %{children: [album]}, %{children: [copy]}] = saved(c.page)
       assert {in_gallery(album), in_gallery(copy)} == {[first.id, second.id], [first.id, second.id]}
@@ -1209,7 +1210,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       assert galleries() == count
 
       to_field(view, event: "paste_child_block", uid: c.uids.box)
-      save(view)
+      save_page(view)
       assert [%{children: [_text, _team, _table, pasted]}, _other] = saved(c.page)
       assert in_gallery(pasted) == [first.id]
     end
@@ -1292,7 +1293,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
       set(view, uid, block ++ ["collapsed"], "true")
       menu(view, event)
       set(view, uid, block ++ ["description"], "Typed again")
-      save(view)
+      save_page(view)
 
       assert [_box, _other, row] = saved(c.page)
       block = row |> tree() |> Enum.find(&(&1.uid == uid))
@@ -1360,11 +1361,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
 
   ## The editor
 
-  defp open(c) do
-    {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
-    await_selector(view, "[data-block-uid]")
-    view
-  end
+  defp open(c), do: open_page(c.conn, c.page)
 
   defp colleague(c) do
     user = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
@@ -1423,7 +1420,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
   defp assert_shown_as_saved(c, view, names) do
     settle(view)
     shown = shown_children(view, c.uids.team)
-    save(view)
+    save_page(view)
     assert [%{children: [_text, team, _table]}, _other] = saved(c.page)
     assert Enum.map(team.children, & &1.uid) == shown
     assert Enum.map(team.children, &name/1) == names
@@ -1497,17 +1494,7 @@ defmodule BrandoAdmin.BlockActionsStoreTest do
   defp shown(view, uid), do: view |> render() |> form_params("#child_block_form-#{uid}")
   defp roots(view), do: attributes(view, "#block-field-blocks > .entry-block", "data-uid")
 
-  defp attributes(view, selector, name),
-    do: view |> render() |> Floki.parse_document!() |> Floki.attribute(selector, name)
-
   # A save is two submits: the first collects the blocks, the second writes
-  defp save(view) do
-    view |> element("#page_form_form") |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 5_000)
-    view |> element("#page_form_form") |> render_submit()
-    assert_redirect(view)
-  end
-
   defp save_and_stay(view) do
     draft = &put_in(&1, ["page", "status"], "draft")
     push_save(view, "page_form", %{"stay" => true}, draft)

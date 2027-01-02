@@ -5,6 +5,7 @@ defmodule BrandoAdmin.BlockTableRowsTest do
   use Brando.LiveCase, async: true
 
   import Brando.Test.Combinations
+  import Brando.Test.EntryPages, only: [open_page: 2, save_page: 1]
 
   alias Brando.Content.Block
   alias Brando.Content.TableRow
@@ -41,7 +42,7 @@ defmodule BrandoAdmin.BlockTableRowsTest do
     set_name(view, c.uid, 0, "First")
     add_row(view, c.uid)
     set_name(view, c.uid, 1, "Second")
-    save(view)
+    save_page(view)
     assert saved_names(c.page) == ["First", "Second"]
 
     view = open(c)
@@ -52,7 +53,7 @@ defmodule BrandoAdmin.BlockTableRowsTest do
     set_name(view, c.uid, 1, "Third")
     assert names(view, c.uid) == ["Second", "Third"]
 
-    save(view)
+    save_page(view)
     assert saved_names(c.page) == ["Second", "Third"]
   end
 
@@ -68,7 +69,7 @@ defmodule BrandoAdmin.BlockTableRowsTest do
     assert names(view, c.uid) == ["Alice", "", "Charlie"]
     set_name(view, c.uid, 1, "Bob")
 
-    save(view)
+    save_page(view)
     assert saved_names(c.page) == ["Alice", "Bob", "Charlie"]
   end
 
@@ -81,7 +82,7 @@ defmodule BrandoAdmin.BlockTableRowsTest do
       set_name(view, c.uid, n, name)
     end
 
-    save(view)
+    save_page(view)
     Repo.update_all(TableRow, set: [sync_uid: "same"])
 
     ids = fn ->
@@ -93,12 +94,12 @@ defmodule BrandoAdmin.BlockTableRowsTest do
     view = open(c)
     set_name(view, c.uid, 0, "Alicia")
     set_name(view, c.uid, 2, "Carola")
-    save(view)
+    save_page(view)
     assert ids.() == [{alice, ["Alicia"]}, {bob, ["Bob"]}, {carol, ["Carola"]}]
 
     view = open(c)
     EditSessionEditors.remove_row(view, c.uid, 1)
-    save(view)
+    save_page(view)
     assert ids.() == [{alice, ["Alicia"]}, {carol, ["Carola"]}]
   end
 
@@ -128,7 +129,7 @@ defmodule BrandoAdmin.BlockTableRowsTest do
         assert title(view, form) == "All our people"
         assert table(view, form) == shown_table(unquote(rows))
 
-        save(view)
+        save_page(view)
         assert %{table_rows: saved, vars: [%{value: "All our people"}]} = saved_block(page)
         assert names(saved) == unquote(rows)
       end
@@ -168,7 +169,7 @@ defmodule BrandoAdmin.BlockTableRowsTest do
     settle(view)
     # The page has no input of the table by then. It never shows the row again
     refute Enum.any?(patches(browser), &(inspect(&1, limit: :infinity, printable_limit: :infinity) =~ "Alice"))
-    save(view)
+    save_page(view)
     assert %{table_rows: [], vars: [%{value: "Nobody"}]} = saved_block(page)
   end
 
@@ -272,11 +273,7 @@ defmodule BrandoAdmin.BlockTableRowsTest do
     %{headings: ["Name", "Role"], names: names, count: [count], empty: false}
   end
 
-  defp open(c) do
-    {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
-    await_selector(view, "[data-block-uid]")
-    view
-  end
+  defp open(c), do: open_page(c.conn, c.page)
 
   defp add_row(view, uid) do
     view |> element("#block-#{uid} [data-testid=add-table-row]") |> render_click()
@@ -303,10 +300,4 @@ defmodule BrandoAdmin.BlockTableRowsTest do
   end
 
   # A save is two submits: the first collects the blocks, the second writes
-  defp save(view) do
-    view |> element("#page_form_form") |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 5_000)
-    view |> element("#page_form_form") |> render_submit()
-    assert_redirect(view)
-  end
 end

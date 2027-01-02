@@ -13,6 +13,8 @@ defmodule BrandoAdmin.LockedRowsTest do
 
   @moduletag :capture_log
 
+  import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.Test.EntryPages, only: [form_assigns: 1]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Authorization.{Boundary, Migration}
@@ -20,7 +22,6 @@ defmodule BrandoAdmin.LockedRowsTest do
   alias Brando.SyncTest.Article
   alias Brando.SyncTest.ArticleItem
   alias Brando.Test.Users
-  alias BrandoAdmin.Components.Form
   alias BrandoAdmin.Components.Form.Transformer
 
   @form "#article_form_form"
@@ -60,19 +61,6 @@ defmodule BrandoAdmin.LockedRowsTest do
 
     await(fn -> form_assigns(view).tab_editing? end)
     view
-  end
-
-  defp form_assigns(view) do
-    {:ok, components} = Phoenix.LiveView.Debug.live_components(view.pid)
-    Enum.find(components, &(&1.module == Form and &1.id == "article_form")).assigns
-  end
-
-  defp await(fun, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
-    cond do
-      fun.() -> :ok
-      tries == 0 -> flunk("never came true")
-      true -> Process.sleep(20) && await(fun, tries - 1)
-    end
   end
 
   defp form_target(view), do: with_target(view, cid_of(view, "#article_form-el"))

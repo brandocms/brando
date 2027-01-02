@@ -7,6 +7,7 @@ defmodule BrandoAdmin.RichTextFormInUseTest do
   use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.Test.EntryPages, only: [form_source: 1]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Revisions.Revision
@@ -105,15 +106,6 @@ defmodule BrandoAdmin.RichTextFormInUseTest do
   defp store_revision(view) do
     view |> form_of() |> render_hook("store_revision", %{})
     assert_push_event(view, "b:scroll_to_first_error", %{}, 5_000)
-  end
-
-  defp form_source(view) do
-    {components, _, _} = :sys.get_state(view.pid).components
-
-    Enum.find_value(components, fn
-      {_cid, {BrandoAdmin.Components.Form, _id, assigns, _private, _prints}} -> assigns.form.source
-      _ -> nil
-    end)
   end
 
   defp saved(article), do: Brando.Repo.get!(Article, article.id)

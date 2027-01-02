@@ -2,6 +2,7 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
   use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.Test.EntryPages, only: [form_assigns: 1]
 
   alias Brando.LivePreview
 
@@ -320,15 +321,6 @@ defmodule BrandoAdmin.PreviewUpdatesTest do
         {:ok, image} -> image && image.id
         :error -> assigns.form.source.data.meta_image.id
       end
-    end
-
-    defp form_assigns(view) do
-      {components, _, _} = :sys.get_state(view.pid).components
-
-      Enum.find_value(components, fn
-        {_cid, {BrandoAdmin.Components.Form, "page_form", assigns, _, _}} -> assigns
-        _ -> nil
-      end)
     end
   end
 

@@ -14,6 +14,7 @@ defmodule BrandoAdmin.DrawerForbiddenSaveTest do
   # `:code.ensure_loaded/1` in two seeded runs of the whole suite.
   use Brando.LiveCase, async: false
 
+  import Brando.Test.EntryPages, only: [await_editing_tab: 1, form_assigns: 1]
   import Brando.Test.Users
 
   alias Brando.Content.Var
@@ -64,20 +65,7 @@ defmodule BrandoAdmin.DrawerForbiddenSaveTest do
     view
   end
 
-  defp await_editing_tab(view, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
-    cond do
-      form_assigns(view).tab_editing? -> :ok
-      tries == 0 -> flunk("the tab never came to edit")
-      true -> Process.sleep(20) && await_editing_tab(view, tries - 1)
-    end
-  end
-
   defp form(view), do: with_target(view, cid_of(view, "#page_form-el"))
-
-  defp form_assigns(view) do
-    {:ok, components} = Phoenix.LiveView.Debug.live_components(view.pid)
-    Enum.find(components, &(&1.module == Form and &1.id == "page_form")).assigns
-  end
 
   defp shown_title(view), do: view |> render() |> form_params("#page_form_form") |> get_in(["page", "title"])
 

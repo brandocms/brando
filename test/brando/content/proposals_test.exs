@@ -34,15 +34,10 @@ defmodule Brando.Content.ProposalsTest do
   alias Ecto.Changeset
   import Ecto.Query, only: [from: 2]
 
-  import Brando.ProposalFixtures, only: [module!: 4]
+  import Brando.ProposalFixtures, only: [approve_and_apply: 2, module!: 4]
 
   setup do
     Brando.ProposalFixtures.context()
-  end
-
-  defp approve_and_apply(proposal, user) do
-    with {:ok, _} <- Proposals.approve(proposal.id, proposal.version, user),
-         do: Proposals.apply(proposal.id, proposal.version, user)
   end
 
   defp load(page, user), do: Catalog.load!(Page, page.id, user)

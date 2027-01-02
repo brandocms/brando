@@ -10,6 +10,7 @@ defmodule Brando.Content.Proposals.ImageReplacementTest do
   # tests take the authorization lock.
   use Brando.ConnCase, async: true, group: :shared_locks
 
+  import Brando.ProposalFixtures, only: [approve_and_apply: 2]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Activity.Event
@@ -29,11 +30,6 @@ defmodule Brando.Content.Proposals.ImageReplacementTest do
   defp image!(name, dimensions, opts \\ []), do: Brando.ImageFileFixtures.file_image(name, dimensions, opts)
 
   defp replace(old, new), do: %ReplaceImageFile{asset: {:image, old.id}, with: {:image, new.id}}
-
-  defp approve_and_apply(proposal, user) do
-    with {:ok, _} <- Proposals.approve(proposal.id, proposal.version, user),
-         do: Proposals.apply(proposal.id, proposal.version, user)
-  end
 
   # Puts `image` in a new Case block of `page`, through a proposal.
   defp place!(c, page, image) do

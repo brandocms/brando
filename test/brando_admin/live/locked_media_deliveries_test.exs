@@ -8,6 +8,7 @@ defmodule BrandoAdmin.LockedMediaDeliveriesTest do
   use Brando.LiveCase, async: false
 
   import Brando.Test.EditSessionFlushes, only: [drafts: 1]
+  import Brando.Test.EntryPages, only: [form_assigns: 1]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.SyncTest
@@ -60,11 +61,6 @@ defmodule BrandoAdmin.LockedMediaDeliveriesTest do
   end
 
   defp saved(article), do: Repo.get!(Article, article.id)
-
-  defp form_assigns(view) do
-    {:ok, components} = Phoenix.LiveView.Debug.live_components(view.pid)
-    Enum.find(components, &(&1.module == Form and &1.id == "article_form")).assigns
-  end
 
   defp saved_gallery_videos(article) do
     Repo.all(

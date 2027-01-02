@@ -7,6 +7,7 @@ defmodule BrandoAdmin.RefusedBlockChangesTest do
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors
+  import Brando.Test.EntryPages, only: [root_uids: 1]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.EditSession
@@ -32,14 +33,6 @@ defmodule BrandoAdmin.RefusedBlockChangesTest do
 
   defp blocks(view, message), do: Phoenix.LiveView.send_update(view.pid, BlockField, [{:id, @blocks} | message])
 
-  defp shown(view) do
-    view
-    |> render()
-    |> Floki.parse_document!()
-    |> Floki.attribute("form[id^=entry_block_form-]", "id")
-    |> Enum.map(&String.replace_prefix(&1, "entry_block_form-", ""))
-  end
-
   defp session_order(page) do
     {:ok, %{state: state}} = EditSession.fetch(EditSession.whereis(EditSession.ref_for(page)), :blocks)
     state.order
@@ -58,8 +51,8 @@ defmodule BrandoAdmin.RefusedBlockChangesTest do
     view = open(conn, "/admin/pages/create")
     view |> form("#page_form_form", %{"page" => %{"title" => "By a creator", "uri" => "by-a-creator"}}) |> render_change()
     blocks(view, event: "insert_block", sequence: 0, module_id: c.text_module.id)
-    await(fn -> length(shown(view)) == 1 end)
-    [uid] = shown(view)
+    await(fn -> length(root_uids(view)) == 1 end)
+    [uid] = root_uids(view)
     type(view, uid, "<p>First</p>")
 
     draft = &put_in(&1, ["page", "status"], "draft")
@@ -98,18 +91,18 @@ defmodule BrandoAdmin.RefusedBlockChangesTest do
     test "sees a block they add go, and one they remove or move come back", c do
       blocks(c.view, event: "insert_block", sequence: 0, module_id: c.text_module.id)
       assert_told()
-      await(fn -> shown(c.view) == c.uids end)
+      await(fn -> root_uids(c.view) == c.uids end)
 
       blocks(c.view, event: "delete_block", uid: hd(c.uids))
       assert_told()
-      await(fn -> shown(c.view) == c.uids end)
+      await(fn -> root_uids(c.view) == c.uids end)
       # there is nothing to undo
       refute has_element?(c.view, "[data-testid=block-bin]")
 
       target = with_target(c.view, cid_of(c.view, "##{@blocks}-wrapper"))
       render_hook(target, "reposition", %{"uid" => hd(c.uids), "old" => 0, "new" => 2})
       assert_told()
-      await(fn -> shown(c.view) == c.uids end)
+      await(fn -> root_uids(c.view) == c.uids end)
       assert session_order(c.identity) == c.uids
     end
 
@@ -139,7 +132,7 @@ defmodule BrandoAdmin.RefusedBlockChangesTest do
     watch_toasts(view)
     view |> element(".block-bin-undo") |> render_click()
     assert_told()
-    await(fn -> shown(view) == rest end)
+    await(fn -> root_uids(view) == rest end)
     assert session_order(c.identity) == rest
   end
 end

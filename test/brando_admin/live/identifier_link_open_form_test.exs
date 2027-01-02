@@ -12,6 +12,8 @@ defmodule BrandoAdmin.IdentifierLinkOpenFormTest do
 
   @moduletag :capture_log
 
+  import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.Test.EntryPages, only: [form_assigns: 1]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.LinkTest.Case
@@ -74,17 +76,7 @@ defmodule BrandoAdmin.IdentifierLinkOpenFormTest do
     components
   end
 
-  defp form_assigns(view), do: Enum.find(components(view), &(&1.module == Form and &1.id == "article_form")).assigns
-
   defp form_target(view), do: with_target(view, cid_of(view, "#article_form-el"))
-
-  defp await(fun, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
-    cond do
-      fun.() -> :ok
-      tries == 0 -> flunk("never came true")
-      true -> Process.sleep(20) && await(fun, tries - 1)
-    end
-  end
 
   # A keystroke as the browser sends it: the whole form, one field changed
   defp type(view, field, value) do

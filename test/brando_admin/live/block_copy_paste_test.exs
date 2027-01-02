@@ -9,6 +9,7 @@ defmodule BrandoAdmin.BlockCopyPasteTest do
   # (block-copy-paste.spec.js).
   use Brando.LiveCase, async: true
 
+  import Brando.Test.EntryPages, only: [root_uids: 1, save_page: 1]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.BlockMedia
@@ -41,7 +42,7 @@ defmodule BrandoAdmin.BlockCopyPasteTest do
   test "a copied root module shows the root paste buttons, and pastes above the first block", c do
     insert_block!(c, c.page, c.asset)
     view = open(c, c.page)
-    [uid] = roots(view)
+    [uid] = root_uids(view)
 
     # Nothing to paste yet: no paste button is shown
     refute has_element?(view, "#{@field}[data-paste-allow]")
@@ -51,7 +52,7 @@ defmodule BrandoAdmin.BlockCopyPasteTest do
 
     view |> element(~s(#base-#{uid} .block-paste[data-paste-ctx="root"])) |> render_click()
 
-    assert [pasted, ^uid] = roots(view)
+    assert [pasted, ^uid] = root_uids(view)
     assert pasted != uid
     assert_push_event(view, "b:visit_block", %{uid: ^pasted})
   end
@@ -59,13 +60,13 @@ defmodule BrandoAdmin.BlockCopyPasteTest do
   test "a pasted block has the copy's var values, and changing one leaves the other", c do
     insert_block!(c, c.page, c.asset)
     view = open(c, c.page)
-    [uid] = roots(view)
+    [uid] = root_uids(view)
 
     EditSessionEditors.set(view, uid, @label, "Custom Value For Copy")
     copy(view, uid)
     paste_at_end(view)
 
-    assert [^uid, pasted] = roots(view)
+    assert [^uid, pasted] = root_uids(view)
     assert label(view, pasted) == "Custom Value For Copy"
 
     EditSessionEditors.set(view, pasted, @label, "Modified Pasted Value")
@@ -84,20 +85,20 @@ defmodule BrandoAdmin.BlockCopyPasteTest do
     child_uid = child.uid
     assert [^child_uid, pasted] = children(view, container.uid)
     assert pasted != child_uid
-    assert roots(view) == [container.uid]
+    assert root_uids(view) == [container.uid]
     assert_push_event(view, "b:visit_block", %{uid: ^pasted})
   end
 
   test "a block pasted at the end of the page is saved", c do
     insert_block!(c, c.page, c.asset)
     view = open(c, c.page)
-    [uid] = roots(view)
+    [uid] = root_uids(view)
 
     copy(view, uid)
     paste_at_end(view)
-    assert [^uid, _pasted] = roots(view)
+    assert [^uid, _pasted] = root_uids(view)
 
-    save(view)
+    save_page(view)
     assert [_, _] = EditSessionEditors.rows(c.page)
   end
 
@@ -172,7 +173,7 @@ defmodule BrandoAdmin.BlockCopyPasteTest do
     two = page!(c.current_user, "Target two")
 
     view = open(c, c.page)
-    [uid] = roots(view)
+    [uid] = root_uids(view)
     copy(view, uid)
 
     for target <- [one, two] do
@@ -180,9 +181,9 @@ defmodule BrandoAdmin.BlockCopyPasteTest do
       await_selector(view, ~s(#{@field}[data-paste-allow="root container"]))
       view |> element("[data-testid=paste-first-block]") |> render_click()
 
-      assert [pasted] = roots(view)
+      assert [pasted] = root_uids(view)
       assert label(view, pasted) == "Value From Source"
-      save(view)
+      save_page(view)
     end
 
     for page <- [one, two, c.page] do
@@ -205,13 +206,13 @@ defmodule BrandoAdmin.BlockCopyPasteTest do
     target = page!(c.current_user, "Gallery target")
 
     view = open(c, c.page)
-    [uid] = roots(view)
+    [uid] = root_uids(view)
     copy(view, uid)
 
     {view, _html} = live_form(c.conn, "/admin/pages/update/#{target.id}")
     await_selector(view, "[data-testid=paste-first-block]")
     view |> element("[data-testid=paste-first-block]") |> render_click()
-    save(view)
+    save_page(view)
 
     [%{block: %{refs: [original]}}] = EditSessionEditors.rows(c.page)
     [%{block: %{refs: [copied]}}] = EditSessionEditors.rows(target)
@@ -219,9 +220,9 @@ defmodule BrandoAdmin.BlockCopyPasteTest do
     assert gallery_images(copied.gallery_id) == gallery_images(original.gallery_id)
 
     view = open(c, target)
-    [pasted] = roots(view)
+    [pasted] = root_uids(view)
     BlockMedia.click_drop(view, pasted, "#block-#{pasted} .gallery-object:first-of-type .delete-x")
-    save(view)
+    save_page(view)
 
     [first, second] = Enum.map(images, & &1.id)
     [%{block: %{refs: [copied]}}] = EditSessionEditors.rows(target)
@@ -312,14 +313,6 @@ defmodule BrandoAdmin.BlockCopyPasteTest do
   defp paste_at_end(view),
     do: view |> element(".blocks-content > .block-plus-wrapper .block-paste") |> render_click()
 
-  defp roots(view) do
-    view
-    |> render()
-    |> Floki.parse_document!()
-    |> Floki.attribute("form[id^=entry_block_form-]", "id")
-    |> Enum.map(&String.replace_prefix(&1, "entry_block_form-", ""))
-  end
-
   defp children(view, parent_uid) do
     view
     |> render()
@@ -339,10 +332,4 @@ defmodule BrandoAdmin.BlockCopyPasteTest do
   end
 
   # A save is two submits: the first collects the blocks, the second writes
-  defp save(view) do
-    view |> element("#page_form_form") |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 5_000)
-    view |> element("#page_form_form") |> render_submit()
-    assert_redirect(view)
-  end
 end

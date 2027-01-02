@@ -12,6 +12,7 @@ defmodule Brando.Videos.VideoTopicTest do
   use Brando.LiveCase, async: false
   use Oban.Testing, repo: BrandoIntegration.Repo
 
+  import Brando.EditSessionEditors, only: [await: 1]
   import ExUnit.CaptureIO
 
   alias Brando.SyncTest
@@ -308,14 +309,6 @@ defmodule Brando.Videos.VideoTopicTest do
     |> Enum.find(&(&1.entry.clip_id == video_id))
     |> Map.fetch!(:assets)
     |> Map.get(:clip)
-  end
-
-  defp await(fun, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
-    cond do
-      fun.() -> :ok
-      tries == 0 -> flunk("never came true")
-      true -> Process.sleep(20) && await(fun, tries - 1)
-    end
   end
 
   # A process following video `id` in `prefix`, as a form there does: it

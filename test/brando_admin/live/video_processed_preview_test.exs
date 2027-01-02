@@ -15,6 +15,7 @@ defmodule BrandoAdmin.VideoProcessedPreviewTest do
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.Test.EntryPages, only: [open_page: 2]
 
   alias Brando.Content.Block
   alias Brando.EditSession
@@ -175,11 +176,7 @@ defmodule BrandoAdmin.VideoProcessedPreviewTest do
     {rev, state}
   end
 
-  defp open(%{conn: conn, page: page}) do
-    {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
-    await_selector(view, "[data-block-uid]")
-    view
-  end
+  defp open(c), do: open_page(c.conn, c.page)
 
   defp flush_preview_updates do
     receive do

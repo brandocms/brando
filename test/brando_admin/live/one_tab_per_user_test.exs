@@ -5,6 +5,7 @@ defmodule BrandoAdmin.OneTabPerUserTest do
 
   import Brando.EditSessionEditors, only: [await: 1, await: 2]
   import Brando.Test.EditSessionFlushes, only: [flush_all: 0, stored_edits: 1]
+  import Brando.Test.EntryPages, only: [form_assigns: 1]
 
   alias Brando.Pages.Page
 
@@ -23,15 +24,6 @@ defmodule BrandoAdmin.OneTabPerUserTest do
     params = %{"brando_tab" => tab, "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}
     {view, _html} = conn |> Phoenix.LiveViewTest.put_connect_params(params) |> live_form(path, id)
     view
-  end
-
-  defp form_assigns(view) do
-    {components, _, _} = :sys.get_state(view.pid).components
-
-    Enum.find_value(components, fn
-      {_cid, {BrandoAdmin.Components.Form, _id, assigns, _private, _prints}} -> assigns
-      _ -> nil
-    end)
   end
 
   defp mode(view), do: :sys.get_state(view.pid).socket.assigns.tab_access.mode

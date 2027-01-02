@@ -8,6 +8,7 @@ defmodule BrandoAdmin.EmbedRowSyncTest do
   use Brando.LiveCase
 
   import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.Test.EntryPages, only: [form_assigns: 1]
 
   alias Brando.SyncTest
   alias Brando.Test.FormRows
@@ -44,15 +45,6 @@ defmodule BrandoAdmin.EmbedRowSyncTest do
   defp params(view), do: view |> render() |> form_params("#article_form_form")
 
   defp quotes(view), do: for(row <- FormRows.rows(params(view)["article"], "quotes"), do: row["text"])
-
-  defp form_assigns(view) do
-    {components, _, _} = :sys.get_state(view.pid).components
-
-    Enum.find_value(components, fn
-      {_cid, {BrandoAdmin.Components.Form, _id, assigns, _private, _prints}} -> assigns
-      _ -> nil
-    end)
-  end
 
   # Rows are named by their place on the page
   defp type(view, path, value) do

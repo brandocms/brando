@@ -8,6 +8,7 @@ defmodule BrandoAdmin.EditSessionLiveTest do
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors
+  import Brando.Test.EntryPages, only: [open_page: 2]
 
   alias Brando.Content.Proposals
   alias Brando.Content.Proposals.InsertBlock
@@ -24,12 +25,6 @@ defmodule BrandoAdmin.EditSessionLiveTest do
   end
 
   defp texts(page), do: Enum.map(rows(page), &hd(&1.block.refs).data.data.text)
-
-  defp open(conn, page) do
-    {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
-    await_selector(view, "[data-block-uid]")
-    view
-  end
 
   defp save(view) do
     view |> form("#page_form_form") |> render_submit()
@@ -50,10 +45,10 @@ defmodule BrandoAdmin.EditSessionLiveTest do
 
   test "a joiner sees the unsaved edit, and the first editor's later edits arrive live", c do
     [first, second | _] = c.uids
-    a = open(c.conn, c.identity)
+    a = open_page(c.conn, c.identity)
     type(a, first, "<p>Unsaved by A</p>")
 
-    b = open(c.other_conn, c.identity)
+    b = open_page(c.other_conn, c.identity)
     assert shown_text(b, first) == "<p>Unsaved by A</p>"
 
     type(a, second, "<p>Typed while B watches</p>")
@@ -65,8 +60,8 @@ defmodule BrandoAdmin.EditSessionLiveTest do
 
   test "a save keeps the other editor's unsaved work and moves both onto the saved rows", c do
     [first, second | _] = c.uids
-    a = open(c.conn, c.identity)
-    b = open(c.other_conn, c.identity)
+    a = open_page(c.conn, c.identity)
+    b = open_page(c.other_conn, c.identity)
 
     type(b, second, "<p>B, unsaved</p>")
     type(a, first, "<p>A saves this</p>")
@@ -86,8 +81,8 @@ defmodule BrandoAdmin.EditSessionLiveTest do
 
   test "killing the session loses nothing: the editors re-seed a new one", c do
     [first, second | _] = c.uids
-    a = open(c.conn, c.identity)
-    b = open(c.other_conn, c.identity)
+    a = open_page(c.conn, c.identity)
+    b = open_page(c.other_conn, c.identity)
     type(a, first, "<p>Before the crash</p>")
     await(fn -> shown_text(b, first) == "<p>Before the crash</p>" end)
 
@@ -106,7 +101,7 @@ defmodule BrandoAdmin.EditSessionLiveTest do
 
   test "an Assistant proposal applied while the entry is open arrives without a reload", c do
     [first | _] = c.uids
-    a = open(c.conn, c.identity)
+    a = open_page(c.conn, c.identity)
     type(a, first, "<p>Unsaved while the assistant works</p>")
 
     op = %InsertBlock{
@@ -137,7 +132,7 @@ defmodule BrandoAdmin.EditSessionLiveTest do
 
   test "an Assistant move applied while the entry is open arrives without a reload", c do
     [first, second, third] = c.uids
-    a = open(c.conn, c.identity)
+    a = open_page(c.conn, c.identity)
     type(a, first, "<p>Unsaved while the assistant works</p>")
 
     op = %MoveBlock{target: {Page, c.identity.id}, block_uid: third, placement: {:before, first}}

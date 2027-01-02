@@ -65,4 +65,20 @@ defmodule Brando.Test.RecoveryDrafts do
   def row(%{id: id}, name), do: Repo.get_by!(RecoveryEdit, draft_id: id, address: [name])
 
   def identity(draft), do: Drafts.Access.identity(draft)
+
+  @doc "Writes a frozen example to `path` as JSON, with what is `depth` levels in on a line each."
+  def freeze!(path, value, depth), do: File.write!(path, [lines(value, depth, "\n"), "\n"])
+
+  defp lines(%{} = map, depth, line) when depth > 0 and map != %{} do
+    inner = line <> "  "
+    parts = for {key, value} <- Enum.sort(map), do: [inner, Jason.encode!(key), ": ", lines(value, depth - 1, inner)]
+    ["{", Enum.intersperse(parts, ","), line, "}"]
+  end
+
+  defp lines([_ | _] = list, depth, line) when depth > 0 do
+    inner = line <> "  "
+    ["[", Enum.map_intersperse(list, ",", &[inner, lines(&1, depth - 1, inner)]), line, "]"]
+  end
+
+  defp lines(value, _depth, _line), do: Jason.encode_to_iodata!(value, maps: :strict)
 end
