@@ -33,6 +33,9 @@ export function drawing(from, to) {
 
 export const forget = input => theirs.delete(input)
 
+// The connection was lost, and LiveView draws all of it again
+export const lost = () => theirs.clear()
+
 // Shows it where its editor has left the input and typed no more since. `settled` says
 // whether the server has all they typed there: until then it can be an echo of that.
 export function giveBack(settled, show) {

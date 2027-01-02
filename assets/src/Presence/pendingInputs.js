@@ -32,7 +32,7 @@
 // It runs in Node too (`test/javascript/pending_inputs.test.mjs`).
 
 import { draw, drawnIn, write } from './drawn.js'
-import { drawing, own as ownText } from './theirs.js'
+import { drawing, lost as lostTheirs, own as ownText } from './theirs.js'
 
 // An element taken out of the page lost the focus in the same patch
 const REMOVAL_BLUR_MS = 100
@@ -90,7 +90,7 @@ export default function pendingInputs({
   const typedValues = new WeakMap()
   // What was typed in and the server hasn't answered, with the push that it waits for
   const unanswered = new WeakMap()
-  const serverValue = new WeakMap()
+  let serverValue = new WeakMap()
   // What the server last rendered into a block's input, and what the page noted it to have
   // there by then (`drawn.js`)
   const rendered = new WeakMap()
@@ -147,8 +147,13 @@ export default function pendingInputs({
     typedValues.delete(input)
   }
 
-  // Nothing typed before this is on its way, so no echo of it will come
-  const lost = () => { lostAt = now() }
+  // Nothing typed before this is on its way, so no echo of it will come. What was noted of
+  // the server is drawn again.
+  const lost = () => {
+    lostAt = now()
+    serverValue = new WeakMap()
+    lostTheirs()
+  }
 
   // `reply` resolves when the server has answered a push that carries `input`. Only that
   // of the latest one does: a patch can show identical HTML before we send it, and typing

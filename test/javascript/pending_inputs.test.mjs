@@ -394,6 +394,20 @@ test('what was typed before the connection was lost is no echo of what is typed 
   assert.equal(el.value, 'A', 'a colleague has set it back to that')
 })
 
+test('what was noted in a field before the connection was lost is not put in it after that', () => {
+  const { clock, inputs } = setup()
+  const el = input('')
+  clock.active = el
+  el.value = 'Mine'
+  inputs.typed(el)
+  clock.now += 10
+  patch(inputs, el, 'Theirs')
+  inputs.lost()
+  clock.active = null
+  inputs.left(el)
+  assert.equal(el.value, 'Mine')
+})
+
 test('what was noted in a field is no news once LiveView has drawn another value there itself', () => {
   const { clock, inputs } = setup()
   const el = input('')

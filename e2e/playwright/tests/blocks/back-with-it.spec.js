@@ -78,6 +78,16 @@ test.describe('A page that is back from a server that stopped', () => {
     for (const page of pages) await restoreConnection(page)
   }
 
+  // `write` does something while the page waits for the message that has `from`
+  const whileItWaitsFor = async (from, page, entry, write) => {
+    const waits = entry.lines[0].holdFrom(from)
+    await page.clock.runFor(15000)
+    allowConnection(page)
+    await waits
+    await write()
+    entry.lines[0].release()
+  }
+
   const cases = [...Object.keys(fields).map(name => [name, ' [in the gap]']), ['a rich text in a block', '']]
   for (const [name, gap] of cases) {
     test(`${name} shows all that was written${gap ? '' : ', with nothing in the gap'}`, async ({ page }) => {
@@ -101,6 +111,27 @@ test.describe('A page that is back from a server that stopped', () => {
       await page.goto(entry.url)
       await syncLV(page)
       await expect.poll(() => textOf(field.of(page))).toBe(all)
+    })
+  }
+
+  // LiveView leaves the field one is in as it is, and notes what the server has there
+  for (const name of ['the title', 'a heading in a block']) {
+    test(`${name} keeps the last letters when what came before them was drawn as the server stopped`, async ({ page }) => {
+      const field = fields[name]
+      const entry = await field.open(page)
+      const saved = await textOf(field.of(page))
+      const drawn = entry.lines[0].holdFrom(' [sent]')
+      await write(page, field, ' [sent]')
+      await drawn
+      await page.keyboard.type(' [more]')
+      entry.lines[0].release()
+      await expect.poll(() => textOf(field.of(page))).toBe(`${saved} [sent] [more]`)
+      await stop(entry, page)
+      await start(page)
+      await workStored(page)
+      await page.evaluate(() => document.activeElement.blur())
+      await page.evaluate(() => new Promise(requestAnimationFrame))
+      expect(await textOf(field.of(page))).toBe(`${saved} [sent] [more]`)
     })
   }
 
@@ -347,16 +378,6 @@ test.describe('A page that is back from a server that stopped', () => {
     await flag('on')
     try { await run() } finally { await flag('off') }
   }
-  // `write` does something while the page waits for the message that has `from`
-  const whileItWaitsFor = async (from, page, entry, write) => {
-    const waits = entry.lines[0].holdFrom(from)
-    await page.clock.runFor(15000)
-    allowConnection(page)
-    await waits
-    await write()
-    entry.lines[0].release()
-  }
-
   // No block has a part in this save, which would wait for it
   test('a save that is asked for before the shared text is there has what was written by then', async ({ page }) => {
     await sharing(page, async () => {
