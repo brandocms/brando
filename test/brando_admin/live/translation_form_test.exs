@@ -8,6 +8,7 @@ defmodule BrandoAdmin.TranslationFormTest do
   use Brando.LiveCase, async: true, group: :shared_locks
 
   alias Brando.Content.Block
+  alias Brando.EditSession
   alias Brando.Galleries.GalleryObject
   alias Brando.Pages.Page
   alias Brando.ProposalFixtures, as: Fixtures
@@ -1083,6 +1084,10 @@ defmodule BrandoAdmin.TranslationFormTest do
       {copy, _html} = live_form(conn, address, "article_form")
       [_, own, container] = shown = shown_uids(copy)
       Brando.EditSessionEditors.type(copy, own, "Second paragraph")
+      # It comes from its draft
+      end_session(copy)
+      {copy, _html} = live_form(conn, address, "article_form")
+      assert shown_uids(copy) == shown
 
       {_other, other_conn} = other_conn()
       other_conn |> open(c.target.id) |> save_and_stay()
@@ -1101,6 +1106,16 @@ defmodule BrandoAdmin.TranslationFormTest do
       change_year(c, 2031)
       version = Translations.get_pending_version(Article, c.target.id)
       assert version |> Translations.pending_content(saved) |> block_ids() == block_ids(translation)
+    end
+
+    defp end_session(copy) do
+      %{private_session: name} = Brando.TransformerForms.form_assigns(copy, "article_form")
+      session = Article |> EditSession.ref(name) |> EditSession.whereis()
+      EditSession.flush(session)
+      kill_live(copy)
+      ended = Process.monitor(session)
+      Process.exit(session, :kill)
+      assert_receive {:DOWN, ^ended, _, _, _}
     end
 
     # Its translations know a block by its name
