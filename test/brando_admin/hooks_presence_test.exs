@@ -78,4 +78,27 @@ defmodule BrandoAdmin.HooksPresenceTest do
              ["b:set_active_field", %{user_id: 7, field: nil, tab: "closed"}]
            ]
   end
+
+  # The presence is written a moment after the tab went, and has told whoever came in between
+  # where it was
+  test "a tab that is in another field than the presence had says from which it went" do
+    user = %{id: 7, name: "Editor"}
+    tab = &%{tab: &1, active_field: &2}
+
+    presence = %{
+      user: user,
+      left: [tab.("left", "page[title]"), tab.("went", "page[title]"), tab.("same", "page[uri]")],
+      metas: [tab.("left", nil), tab.("went", "page[uri]"), tab.("same", "page[uri]")]
+    }
+
+    assert {:halt, socket} = Hooks.handle_info(leave(presence), socket())
+
+    assert push_events(socket) == [
+             ["b:set_active_field", %{user_id: 7, field: nil, was: "page[title]", tab: "left"}],
+             ["b:set_active_field", %{user_id: 7, field: "page[uri]", was: "page[title]", tab: "went"}]
+           ]
+
+    assert {:halt, socket} = Hooks.handle_info(leave(presence), socket(%{current_user: user}))
+    assert push_events(socket) == []
+  end
 end

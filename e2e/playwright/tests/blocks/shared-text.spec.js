@@ -1367,6 +1367,32 @@ test.describe('Shared text', () => {
     await expect(rich).toHaveValue(introduction)
   })
 
+  // As when it has much to do: what it is asked waits five seconds
+  test('a text that is asked for while its session is busy is shared when it has time, and not read-only', async ({ page }) => {
+    const drafts = async (action, data) => {
+      const response = await page.request.post('/e2e/drafts/' + action, { data })
+      expect(response.ok(), await response.text()).toBe(true)
+      return response.json()
+    }
+    const server = await replies(page)
+    const { id } = await drafts('long-page', { count: 1, modules: ['Rich Text Article'] })
+    const session = { schema: 'Brando.Pages.Page', id }
+    await page.goto('/admin/pages/update/' + id)
+    await syncLV(page)
+    const late = server.received(message => message.includes('"again":'))
+    await drafts('hold-session', session)
+    await page.locator('[data-tiptap-type="block"] .tiptap-activate').first().click()
+    await late
+    await drafts('release-session', session)
+    const block = page.locator('[data-tiptap-type="block"]').first()
+    const text = editorOf(block)
+    await expect(text).toBeFocused()
+    await page.keyboard.press(caretTo.end)
+    await page.keyboard.type(', and more')
+    await expect(text).toHaveText('Article content goes here, and more')
+    await expect.poll(() => inputOf(block).evaluate(input => !!input.brandoText?.binding)).toBe(true)
+  })
+
   test('a read-only rich editor omits AI actions on first binding', async ({ page }) => {
     expect((await page.request.post('/e2e/field-ai/on')).ok()).toBe(true)
     try {

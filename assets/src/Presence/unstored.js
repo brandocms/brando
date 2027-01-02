@@ -310,7 +310,7 @@ export default function unstored(main, number = counter()) {
   const carry = held => {
     const push = number()
     const inputs = held.map(([key, entry]) => {
-      const { input, sent, refused, inForm, pushed, unheard, drew, ...typed } = entry
+      const { input, sent, refused, inForm, saving, pushed, unheard, drew, ...typed } = entry
       const its = { key, ...typed, ...sentOf(entry) }
       if (unheard) entry.unheard = { stamp: entry.stamp, push }
       goes(entry, push)
@@ -564,6 +564,11 @@ export default function unstored(main, number = counter()) {
       }
     },
 
+    // A save takes all that is held then, whatever push it was in. What is typed after it is
+    // held anew, and left when that save has gone through.
+    saves() { for (const entry of entries.values()) entry.saving = true },
+    saved() { drop(entry => entry.saving) },
+
     clear() { entries.clear() },
   }
 }
@@ -586,7 +591,23 @@ export function unstoredOn(page, main) {
   return entry.buffer
 }
 
-const some = asks => [...pages.values()].some(({ buffer }) => asks(buffer))
+// An address names one document: the entry, or with `copy` a working copy of one of
+// its revisions. A page is that and its form: `document#form`.
+export const documentAt = href => {
+  const { pathname, searchParams } = new URL(href, window.location.href)
+  return [pathname, searchParams.get('copy')].filter(Boolean).join('?')
+}
+
+const some = asks => [...pages].some(([page, { buffer }]) => asks(buffer, page))
+// Whether any form on the page does
+export const holdsAny = () => some(buffer => buffer.waiting)
+// Whether that is left behind on the way to `to`. It goes along where the server leads it
+// (`leadsTo`), and in the same document when the page `stays`.
+export const leavesBehind = (to, stays) => {
+  const next = to && documentAt(to)
+  return some((buffer, page) => buffer.waiting && !(next && (buffer.leadsTo === next || (stays && page.startsWith(`${next}#`)))))
+}
+export const letGo = () => pages.forEach(({ buffer }) => buffer.clear())
 export const heldIn = uid => [...pages.values()].flatMap(({ buffer }) => buffer.heldIn(uid))
 export const unheard = (input, to) => some(buffer => buffer.unheard(input, to))
 export const keeps = input => some(buffer => buffer.keeps(input))

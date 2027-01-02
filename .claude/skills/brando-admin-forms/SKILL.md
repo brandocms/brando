@@ -326,7 +326,8 @@ its changes reach the session as registers or block ops.
    (`unheard`, asked by `pendingInputs.js`), and a shared text isn't asked for before that
    (`brando:heard`). A widget with a face of its own, as a date or code, goes on showing what
    was done in it until that is stored (`keeps`), and then what is drawn: the form can be drawn
-   with an earlier change after a later one, also on a line that is only slow. Don't decide by the time that
+   with an earlier change after a later one, also on a line that is only slow. The code field knows the texts it
+   has had itself too, as it is also used where the page holds no typing (`CodeEditor`). Don't decide by the time that
    has gone since the typing. That something is stored is no answer: a colleague can have
    changed it since. Whoever takes the inputs answers in the same diff as taking them
    (`TypedInput.answers/3`): of each only whether it has gone in, and not when it can't tell.
@@ -420,6 +421,41 @@ page, and `Brando.Test.EditSessionFlushes` waits for the store. Coverage:
 `draft_recovery_live_test.exs`, `unsaved_blocks_test.exs`,
 `creation_session_test.exs`, `one_tab_per_user_test.exs`,
 `test/brando/edit_session_flush_test.exs` and `edit_session_recovery_test.exs`.
+
+## When the line is lost
+
+While the page holds something its editor did, nothing takes it away without asking. LiveView
+would: its own load of a new page after an unanswered push or a refused join, and a redirect
+at the join, both take the hooks down first, and what is written goes with them.
+`assets/src/line.js` has the one place for all of it (`reloadWithJitter`, `redirect`,
+`historyRedirect`, `unload`, `beforeunload`). The connection is broken off and made again.
+The page is loaded anew only when it isn't in again after 5 to 10 seconds, holds nothing
+(`holdsAny` in `unstored.js`, and `BrandoUploads.pending`), and the application itself
+answers a `HEAD`.
+
+Every way out of a page is asked at in one place too, `mayLeave(to, stays)` in `line.js`:
+links, Back and Forward (`phx:before-navigate`), `JS.navigate` and what the server sends
+(`historyRedirect`, `redirect`). The browser asks at its own (`beforeunload`). Only typing
+that isn't stored is asked about, and a yes lets go of it. A no to the server makes the page
+connect again, as its process is gone by then.
+
+- A server that leads the page on with what is typed in it says so first (`leads_to` in
+  `b:recovery`, `lead_on/2`, `lead_to/3`): nobody is asked then. One that leaves after a
+  save says that too (`Drafts.leaves/1`), and the page lets go of all that it held when it
+  asked for the save. Don't count on the numbers that are `stored` there: a push is counted
+  by a message of its own, which comes after a save that is right behind it.
+- A button that the server answers by leading away has `data-leaves-form`, so that it is
+  asked before the server acts.
+- Ask `lineIsLost()` and `pageIsOver()` before something that needs the server and would
+  look as if it was done, as a save. The second is for a server that answers and won't have
+  the page back. `brando:line` says when either changes, and, sent by you, says it once more.
+- Don't do again by itself what an editor did that isn't typing, as a drag: a colleague can
+  have done something there since, and the server can have had it. Say that it isn't done.
+- Refuse the join of a page that is back (`_mounts` above 0) rather than draw it without its
+  form: the page is left as it is then.
+- A form whose process is gone for good keeps its page with `keepPage(form)`.
+- A test holds the line with `hangingLine` (`test-support/latency.js`): nothing is closed
+  and nobody is told, but a `HEAD` is answered. `dropConnection` closes it.
 
 ## Rich text, reconnects and verification
 

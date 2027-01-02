@@ -1419,6 +1419,9 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     socket |> push_event("b:recovery", %{id: assigns.id, saved: true, stored: stored}) |> close_restored(entry)
   end
 
+  @doc "The page goes, as its save went through: it has nothing left to hold of what it had when it asked for that."
+  def leaves(socket), do: push_event(socket, "b:recovery", %{id: socket.assigns.id, leaves: true})
+
   @doc "What was restored of an old copy didn't get into the form: the copy stays, whatever is saved."
   def not_restored(%{assigns: %{draft: %{restored: %{}} = draft}} = socket),
     do: put_draft(socket, %{draft | restored: nil, issues: [], unavailable: [], selected: nil})

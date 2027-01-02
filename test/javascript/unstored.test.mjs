@@ -1178,3 +1178,4 @@ test('a widget that goes on showing what was typed in it has shown nothing else'
   type('Hers, and on', 's:2')
   assert.equal(buffer.says(code).was, 'Saved')
 })
+

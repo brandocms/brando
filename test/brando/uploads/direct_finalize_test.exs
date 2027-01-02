@@ -117,6 +117,35 @@ defmodule Brando.Uploads.DirectFinalizeTest do
     assert Brando.Repo.all(Brando.Files.File) == []
   end
 
+  # The page is back, and asks again while its first manager still reads the bucket
+  test "an upload that two managers are asked to finish is finished once", ctx do
+    test = self()
+    ref = Ecto.UUID.generate()
+
+    {:ok, _} =
+      params()
+      |> Map.merge(%{ref: ref, asset_type: :file, filename: "report.pdf", target: %{}, creator_id: ctx.user.id})
+      |> Uploads.create_pending_intent()
+
+    stub(Client.Mock, :head_object, fn _, _, _ ->
+      send(test, {:reads, self()})
+      receive do: (:answer -> {:ok, head_response(1234, "application/pdf")})
+    end)
+
+    socket = Phoenix.Component.assign(%Phoenix.LiveView.Socket{}, items: %{}, order: [], current_user: ctx.user)
+    finish = fn -> BrandoAdmin.UploadManager.handle_event("direct_complete", %{"ref" => ref}, socket) end
+
+    first = Task.async(finish)
+    assert_receive {:reads, manager}, 1_000
+    second = Task.async(finish)
+    refute_receive {:reads, _}
+    send(manager, :answer)
+
+    assert [{:noreply, _}, {:noreply, _}] = Task.await_many([first, second])
+    assert [_] = Brando.Repo.all(Brando.Files.File)
+    refute Uploads.get_pending_intent(ref)
+  end
+
   # The transfer failed, or the browser lied about finishing. Either way there is
   # nothing to make a row out of, and the message has to name the key so an
   # operator can find the gap between the intent and the bucket.

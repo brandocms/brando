@@ -327,6 +327,10 @@ defmodule Brando.EditSession do
       GenServer.cast(pid, {:release_rows, self()})
       :unavailable
 
+    # No word of the text itself: the session is busy, or has died
+    :exit, _ when elem(request, 0) == :bind ->
+      :unavailable
+
     :exit, _ ->
       :error
   end

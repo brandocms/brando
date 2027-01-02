@@ -3,8 +3,10 @@ import AdminSocket from './adminSocket'
 import { keepDropped } from './hooks/SortableBlocks'
 import { afterPatch, beforePatch, rowDropped, rowHeld } from './hooks/shared/heldRow'
 import { holdPlace, keepPlaces, placeAdded } from './keepPlaces'
+import watchLine from './line'
 import pending from './Presence/pending'
 import { forget } from './Presence/theirs'
+import { holdsAny } from './Presence/unstored'
 
 // Classes SortableJS owns at runtime, on elements that live inside the
 // LiveView-rendered tree.
@@ -255,6 +257,7 @@ export default (hooks) => {
     },
   })
 
+  watchLine(liveSocket, () => holdsAny() || window.BrandoUploads?.pending)
   // connect if there are any LiveViews on the page
   liveSocket.connect()
 

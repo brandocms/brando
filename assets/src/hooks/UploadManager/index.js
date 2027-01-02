@@ -1,5 +1,5 @@
-import { trackUpload, updateUpload, uploadTargetKey } from '../shared/uploadProgress'
-import { handOver, settleUpload } from '../shared/mediaDropHandover'
+import { trackUpload, updateUpload, uploadTargetKey } from '../shared/uploadProgress.js'
+import { handOver, settleUpload } from '../shared/mediaDropHandover.js'
 
 /**
  * UploadManager — hook mounted on the sticky BrandoAdmin.UploadManager LiveView.
@@ -50,6 +50,9 @@ if (!window.BrandoUploads) {
       if (this._hook === hook) this._hook = null
     },
 
+    // Whether a file is on its way, or waits for the manager: it goes with the page
+    get pending() { return this._buffer.length > 0 || !!this._hook?.pending() },
+
     // External transports (Mux/Bunny/Cloudflare provider hooks) — track in the drawer for
     // visibility. Returns a ref, or null when the manager isn't mounted
     // (callers must guard).
@@ -92,6 +95,10 @@ export default (app) => ({
     this._transferQueue = []
     this._activeTransfers = new Map()
     this._activeGroups = new Map()
+    // What the manager hasn't answered: of what was chosen, or didn't come up, and of files
+    // that are in the storage
+    this._unanswered = new Set()
+    this._stored = new Set()
 
     // A timeout removes UploadEntry's update listener before the manager
     // replies with an error or a concurrent cancellation. Keep other files.
@@ -127,15 +134,26 @@ export default (app) => ({
     // A remounted manager has no intake records or upload channels for the
     // old server transfers. Drop waiting ones before freeing any slots.
     // Direct PUTs have their own persisted intents and can still complete.
+    let dropped = this._unanswered.size
+    this._unanswered.clear()
+    for (const ref of this._stored) this.stored(ref)
     this._transferQueue = this._transferQueue.filter(task => {
-      if (task.kind === 'server') cancelled(task.ref)
-      return task.kind !== 'server'
+      if (task.kind !== 'server') return true
+      cancelled(task.ref)
+      dropped++
+      return false
     })
     for (const [ref, kind] of this._activeTransfers) {
       if (kind !== 'server') continue
+      dropped++
       cancelled(ref)
       this.releaseSlot(ref)
     }
+    if (dropped) app.toast.notification('error', document.body.dataset.uploadLost)
+  },
+
+  pending() {
+    return this._unanswered.size + this._transferQueue.length + this._activeTransfers.size > 0
   },
 
   destroyed() {
@@ -155,7 +173,9 @@ export default (app) => ({
       type: file.type,
     }))
 
+    this._unanswered.add(fileMetas)
     this.pushEvent('intake', { files: fileMetas, target }, (reply) => {
+      this._unanswered.delete(fileMetas)
       if (!reply || !reply.decisions) return
 
       reply.decisions.forEach((decision) => {
@@ -220,6 +240,15 @@ export default (app) => ({
     return true
   },
 
+  // The manager finds it by what it wrote down when it gave the URL, also a new one
+  stored(ref) {
+    this._stored.add(ref)
+    this.pushEvent('direct_complete', { ref }, () => {
+      this._stored.delete(ref)
+      this.releaseSlot(ref)
+    })
+  },
+
   // Client-direct transport: PUT the bytes straight to the presigned URL with
   // exactly the headers the server signed. This includes Content-Type and may
   // include x-amz-acl for S3-compatible providers configured to use ACLs.
@@ -237,7 +266,7 @@ export default (app) => ({
     xhr.addEventListener('load', () => {
       delete this._directXhrs[ref]
       if (xhr.status >= 200 && xhr.status < 300) {
-        this.pushEvent('direct_complete', { ref }, () => this.releaseSlot(ref))
+        this.stored(ref)
       } else {
         this.releaseSlot(ref)
         this.pushEvent('direct_error', { ref, message: `Upload failed (HTTP ${xhr.status})` })
@@ -247,7 +276,8 @@ export default (app) => ({
     xhr.addEventListener('error', () => {
       delete this._directXhrs[ref]
       this.releaseSlot(ref)
-      this.pushEvent('direct_error', { ref, message: 'Upload failed (network or bucket CORS error)' })
+      this._unanswered.add(ref)
+      this.pushEvent('direct_error', { ref, message: 'Upload failed (network or bucket CORS error)' }, () => this._unanswered.delete(ref))
     })
 
     xhr.addEventListener('abort', () => {

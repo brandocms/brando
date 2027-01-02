@@ -1,6 +1,7 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { seededMedia } from '../../test-support/seededMedia'
 import { syncLV } from '../../utils'
+import { replies } from '../../test-support/latency'
 
 async function openNewModule(page) {
   await page.goto('/admin/config/content/modules')
@@ -37,6 +38,33 @@ async function replaceModuleCode(page, code) {
   await page.keyboard.press('Backspace')
   await page.keyboard.type(code)
 }
+
+test('code goes on from where one writes when the answer to what was written first comes late', async ({ page }) => {
+  const server = await replies(page)
+  await openNewModule(page)
+  await replaceModuleCode(page, '<p>One')
+  await syncLV(page)
+  const code = page.locator('#module_code-code .cm-content')
+  // CodeMirror writes the end tag
+  await expect(code).toHaveText('<p>One</p>')
+
+  const holds = text => server.received(message => message.includes('phx_reply') && message.includes(text))
+  for (const late of [true, false]) {
+    server.hold()
+    const first = holds(', two')
+    await page.keyboard.type(', two')
+    await first
+    const second = holds(', three')
+    await page.keyboard.type(', three')
+    // Before the second has been sent, or after it
+    if (late) await second
+    server.release()
+    await expect(page.locator('#module_code-code')).toHaveAttribute('data-value', /, three<\/p>$/)
+    await page.keyboard.type(' and on')
+    await expect(code).toHaveText(late ? '<p>One, two, three and on</p>' : '<p>One, two, three and on, two, three and on</p>')
+    await syncLV(page)
+  }
+})
 
 test('create a simple text module', async ({ page }) => {
   await openNewModule(page)
