@@ -1874,9 +1874,12 @@ defmodule Brando.EditSession do
   defp write_text(session, pid, {:bind, key, kind, value, target}) do
     key = canonical(session, key)
 
-    if text_target?(session, pid, key) and safe_seed?(session, key, kind, value),
-      do: bind_text(session, pid, key, kind, value, target),
-      else: {:reply, :error, session}
+    cond do
+      # Nothing is wrong with the text
+      not text_target?(session, pid, key) -> {:reply, :gone, session}
+      safe_seed?(session, key, kind, value) -> bind_text(session, pid, key, kind, value, target)
+      true -> {:reply, :error, session}
+    end
   end
 
   defp write_text(session, pid, {:cursor, key, name, user, cursor}) do

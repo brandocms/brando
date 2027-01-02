@@ -272,7 +272,7 @@ defmodule Brando.EditSessionTextTest do
     assert {:ok, %{value: "lead"}} = bind.("lead")
     left = [%{"id" => 1, "key" => "intro", "type" => "text", "value" => "intro"}]
     EditSession.submit(pid, :blocks, {:set_fields, "a", [{~w(block vars), left}], 0}, 1)
-    assert bind.("lead") == :error
+    assert bind.("lead") == :gone
     assert {:ok, %{value: "intro"}} = bind.("intro")
   end
 
@@ -328,7 +328,7 @@ defmodule Brando.EditSessionTextTest do
       assert state.diffs == %{}
 
       assert EditSession.text(pid, {:update, key, name, snapshot, path}) == :error
-      assert EditSession.text(pid, {:bind, key, kind, value, path}) == :error
+      assert EditSession.text(pid, {:bind, key, kind, value, path}) == :gone
       {key, kind, value, path} = in_row(list, rows, 0)
       assert {:ok, %{value: ^value}} = EditSession.text(pid, {:bind, key, kind, value, path})
     end
