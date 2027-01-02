@@ -131,6 +131,26 @@ test('an entry form is closed, with what was typed, when its editor may change n
   }
 })
 
+test('what one reads stays where it is as the form is closed', async ({ browser, sandboxUserAgent }) => {
+  const { user, context, page } = await signedIn(browser, sandboxUserAgent, 'editor')
+
+  try {
+    const response = await page.request.post('/e2e/drafts/long-page', { data: { count: 20, modules: [] } })
+    await page.goto('/admin/pages/update/' + (await response.json()).id)
+    await syncLV(page)
+    const read = page.locator('.entry-block').nth(12)
+    await read.scrollIntoViewIfNeeded()
+    const place = () => read.evaluate(el => Math.round(el.getBoundingClientRect().top))
+    const before = await place()
+
+    await fixture(sandboxUserAgent, 'set-role', { id: user.id, role: 'user' })
+    await expect(page.getByTestId('closed-notice')).toBeVisible()
+    await expect.poll(async () => Math.abs(await place() - before)).toBeLessThanOrEqual(1)
+  } finally {
+    await context.close()
+  }
+})
+
 // The text in it is the form's too, and the drawer needs no answer to open and close
 test('a closed form keeps the drawer one was writing in', async ({ browser, sandboxUserAgent }) => {
   const { user, context, page } = await signedIn(browser, sandboxUserAgent, 'editor')

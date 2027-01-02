@@ -4770,8 +4770,13 @@ defmodule BrandoAdmin.Components.Form do
             </div>
           </div>
 
-          <TabNotice.closed :if={@closed?} id={"#{@id}-closed"} />
-          <TabNotice.deleted :if={@deleted && !@closed?} id={"#{@id}-deleted"} deleted={@deleted} />
+          <%!-- The element is always there, and the lines come in it. With a new one in
+                between, LiveView takes out all that is below it and puts it in again, and the
+                browser no longer knows what to keep in its place. --%>
+          <div id={"#{@id}-lines"} class="tab-notice-lines">
+            <TabNotice.closed :if={@closed?} id={"#{@id}-closed"} />
+            <TabNotice.deleted :if={@deleted && !@closed?} id={"#{@id}-deleted"} deleted={@deleted} />
+          </div>
 
           <.live_component
             :if={@layout == :entry}
