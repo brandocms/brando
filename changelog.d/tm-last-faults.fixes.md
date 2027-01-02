@@ -3,3 +3,5 @@
 - A caption or an alt text for a picture that a colleague has just taken out of the entry's gallery is shown to copy, as text in any other row that is gone.
 
 - The pending version of a synchronized translation is no longer computed again at each look at it when its content type has a gallery as a `belongs_to` relation without `cast`.
+
+- A caption in a block's gallery that somebody else has saved, or the assistant has written, stays when an editor has an unsaved caption for another picture there, in the entry or in a working copy. The editor's page put the older one back before, and its save stored that.

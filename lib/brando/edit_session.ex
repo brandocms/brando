@@ -605,9 +605,12 @@ defmodule Brando.EditSession do
 
   def rebase(session, field, %Ground{} = ground, :version, opts), do: rebase(session, field, ground, :carry, opts)
 
+  def rebase(session, field, %Ground{} = ground, :carry, opts),
+    do: settle(session, field, ground, [], [outside: true] ++ opts)
+
   def rebase(session, field, %Ground{} = ground, mode, opts) do
     case rebase(session, field, ground.base, mode, on_ground(ground, opts)) do
-      {:error, :unmarked} -> settle(session, field, ground, [], [outside: mode == :carry] ++ opts)
+      {:error, :unmarked} -> settle(session, field, ground, [], opts)
       result -> result
     end
   end

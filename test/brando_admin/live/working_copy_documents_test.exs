@@ -35,8 +35,6 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   #     edited the copy: a tab only showed it, or the process of a page that was left had
   #     it. Nobody can bring the block back then, and its editor is told. One that the
   #     revision only has in another place can be there again when the copy is opened anew;
-  #   * of a gallery's titles a copy has all of its own once one is typed there, also where a
-  #     colleague saves another in the entry;
   #   * a block of its own that a copy brings back to a translation, where the source's was
   #     stored anew meanwhile, isn't the source's: the next version is without it;
   #   * after a write, an order somebody had not saved can be any. So can a copy's, once
@@ -1487,32 +1485,18 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     Map.merge(copy, %{own: own(w, number), before: w.saved, moved?: false, same: [], perhaps: []})
   end
 
-  # What a revision has otherwise than the entry. The titles in a gallery are one there.
-  defp own(w, number), do: with_gallery(diff(w.saved, w.revisions[number]), w.revisions[number])
-
-  defp with_gallery(own, document) do
-    shots = for shot <- @shots, do: {:field, shot}
-
-    if Enum.any?(shots, &is_map_key(own, &1)),
-      do: Map.merge(Map.new(shots, &{&1, value(document, &1)}), own),
-      else: own
-  end
+  # What a revision has otherwise than the entry
+  defp own(w, number), do: diff(w.saved, w.revisions[number])
 
   defp edited(w, who, part, value) do
     case w.shows[who] do
       :entry -> put_in(w.ops[part], op(w, value))
-      copy -> update_in(w.copies[copy], &in_copy(&1, document(w, copy), part, value))
+      copy -> update_in(w.copies[copy], &in_copy(&1, part, value))
     end
   end
 
-  defp in_copy(copy, document, part, value) do
-    own = with_gallery(Map.put(copy.own, part, value), document)
-
-    own_now =
-      if match?({:field, shot} when shot in @shots, part), do: for(shot <- @shots, do: {:field, shot}), else: [part]
-
-    %{copy | own: own, same: copy.same -- own_now, typed?: true}
-  end
+  defp in_copy(copy, part, value),
+    do: %{copy | own: Map.put(copy.own, part, value), same: List.delete(copy.same, part), typed?: true}
 
   defp typed(w, who, part, value) do
     of = w.shows[who]
