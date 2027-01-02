@@ -287,8 +287,13 @@
     cursor: default;
   }
 
-  :is(button, .switch, .multiselect) {
+  :is(button:not([data-form-tab], .drawer-close-button), .switch, .multiselect) {
     opacity: 0.6;
+  }
+
+  button.block-plus {
+    opacity: 0.3;
+    pointer-events: none;
   }
 }
 

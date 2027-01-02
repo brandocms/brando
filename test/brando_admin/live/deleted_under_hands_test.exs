@@ -158,8 +158,12 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
     panel = "[data-testid=draft-panel]"
     assert_push_event(c.b, "b:scroll_to", %{selector: "#article_form-draft-recovery .draft-recovery-panel"})
     assert has_element?(c.b, "#{panel} [data-testid=draft-stays]", "It can’t go back by itself. Copy what you need.")
-    assert has_element?(c.b, panel, "Bob in one")
     refute has_element?(c.b, "#{panel} button[phx-click=draft_restore]")
+    # By no number or ID, and without a word of what can't be done
+    panel = c.b |> element(panel) |> render() |> Floki.parse_fragment!()
+    assert panel |> Floki.find("ins.text-diff-text") |> Enum.map(&Floki.text/1) == ["Bob in one"]
+    refute Floki.text(panel) =~ "bring them back"
+    refute Floki.text(panel) =~ "if this fails"
   end
 
   test "what has a place goes back, and the rest stays on offer", c do

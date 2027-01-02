@@ -75,7 +75,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
           <span class="draft-heading-icon"><Brando.HTML.Icon.icon name="rotate-ccw-clock" class="draft-icon" /></span>
           <div class="draft-heading">
             <h2>{gettext("Recover unsaved changes")}</h2>
-            <p>
+            <p :if={!gone?(@state.selected)}>
               {gettext(
                 "Review your changes, then bring them back into the editor. Your saved entry changes only when you save."
               )}
@@ -273,7 +273,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
               </details>
             </article>
 
-            <p class="draft-retention-note">
+            <p :if={!gone?(@state.selected)} class="draft-retention-note">
               <Brando.HTML.Icon.icon name="shield-check" class="draft-icon" />
               {gettext("What you had written stays here if this fails, or if you start fresh.")}
             </p>
@@ -307,7 +307,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
               {gettext("Restore compatible content")}
             </button>
             <button
-              :if={@state.selected && !@state.selected.review_only? && @state.selected.stays != :all}
+              :if={@state.selected && !@state.selected.review_only? && !gone?(@state.selected)}
               type="button"
               class="btn btn--primary"
               phx-click="draft_restore"
@@ -775,6 +775,9 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
     end
   end
 
+  # Nothing of it can be brought back
+  defp gone?(offer), do: match?(%{stays: :all}, offer)
+
   # With none of this editor's own, the unsaved work that is on their screen all the same
   defp theirs(state), do: if(save_state(state) == "clean", do: state && state[:theirs])
 
@@ -796,7 +799,9 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
       )
 
   defp status(%{status: :saving}), do: gettext("Saving recovery copy…")
-  defp status(%{unsaved?: false}), do: gettext("No unsaved changes in this editor")
+
+  defp status(%{unsaved?: false} = state),
+    do: if(theirs = theirs(state), do: theirs_label(theirs), else: gettext("No unsaved changes in this editor"))
 
   defp status(%{saved_at: %DateTime{} = at}),
     do:
