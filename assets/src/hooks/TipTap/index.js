@@ -190,6 +190,8 @@ export default app => ({
     this._instance = mount(TipTap, {
       target: this.el.querySelector('.tiptap-target'),
       props: {
+        // Without a connection too, as what is typed then goes in the shared text
+        isTyped: collaboration?.isTyped ?? (this._sessionRoot?.dataset.textSession ? transaction => transaction.docChanged : null),
         // Its own text as it is: HTML has no space at the end
         collaboration, content: !collaboration && last && last.html === this._input.value ? last.doc : this._input.value || '', extensions: this.el.getAttribute('data-tiptap-extensions'), styles: this.el.dataset.tiptapStyles,
         labels: readJSON(this.el.dataset.tiptapLabels), labelMode: this.el.dataset.tiptapLabelMode || 'compact', typography: readJSON(this.el.dataset.tiptapTypography),

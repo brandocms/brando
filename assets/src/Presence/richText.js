@@ -1,4 +1,4 @@
-import Collaboration from '@tiptap/extension-collaboration'
+import Collaboration, { isChangeOrigin } from '@tiptap/extension-collaboration'
 import CollaborationCaret from '@tiptap/extension-collaboration-caret'
 import { Awareness } from 'y-protocols/awareness'
 import { getPresenceColorIndex } from './fieldPresence.js'
@@ -53,6 +53,7 @@ export function richText(doc, reply, push) {
       Collaboration.configure({ fragment: doc.getXmlFragment(reply.name) }),
       CollaborationCaret.configure({ provider: { awareness }, user: identity(reply.user), render: caret }),
     ],
+    isTyped: transaction => transaction.docChanged && !isChangeOrigin(transaction),
     receive,
     remote: apply => apply(),
     destroy() {
