@@ -171,6 +171,33 @@ test("a text that was kept apart stays out when a picture is picked beside it", 
   await expect(mine).toHaveValue('By them and me')
 })
 
+// Each push for the picture has the block's whole form, and the text with it
+test("a text that is typed beside a picture that arrives isn't sent over a colleague's", async ({ page, secondUserPage: peer }) => {
+  test.setTimeout(90000)
+  const url = await create(page, ['Image and File Vars'])
+  const hears = hearing(peer)
+  for (const on of [page, peer]) {
+    await on.goto(url)
+    await syncLV(on)
+  }
+  const block = on => on.locator('.entry-block').nth(1)
+  const [mine, theirs] = [page, peer].map(on => block(on).getByLabel('Notes', { exact: true }))
+  const picture = block(peer).locator('.media-field[data-kind="block_var"][id$="-image-media"]')
+  await hold(theirs)
+  await theirs.fill('By them')
+  await mine.fill('By me')
+  await hears(peer, 'By me')
+  await syncLV(peer)
+  await expect(theirs).toBeFocused()
+  await picture.locator('input[type="file"]').setInputFiles('./fixtures/image.jpg')
+  await expect(picture.locator('img')).toBeVisible({ timeout: 30000 })
+  await expect(notice(peer)).toContainText('changed this text while you were writing in it')
+  await expect(theirs).toHaveValue('By them')
+  await expect(mine).toHaveValue('By me')
+  await title(peer).focus()
+  await expect(theirs).toHaveValue('By me')
+})
+
 test("the toolbar of a rich text and the dialog for its links aren't out of it", async ({ page, secondUserPage: peer }) => {
   test.setTimeout(90000)
   const url = await create(page, ['Rich Text Article'])

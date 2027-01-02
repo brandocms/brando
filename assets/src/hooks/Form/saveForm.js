@@ -56,9 +56,9 @@ export const flushInput = input => {
   input.dispatchEvent(event)
 }
 
-export const flushFocused = root => {
+export const flushFocused = (root, but) => {
   const input = focusedInput()
-  if (!root || root.contains(input)) flushInput(input)
+  if (input !== but && (!root || root.contains(input))) flushInput(input)
 }
 
 // The form's fields as LiveView would send them, files left out (uploads

@@ -1,6 +1,6 @@
 import tippy from 'tippy.js'
 import draftRecovery from './draftRecovery'
-import saveForm, { guardCollection } from './saveForm'
+import saveForm, { flushFocused, guardCollection } from './saveForm'
 import sendOneInput from './oneInput'
 import { textSession } from '../../Presence/textSession'
 import formTabs from './tabs'
@@ -51,11 +51,16 @@ export default (app) => ({
       }
       if (type === 'input') inputSeen.add(target)
       if (target.dataset?.entryRetained) delete target.dataset.entryRetained
-      if (target.form === this.$form || target.form?.getAttribute('phx-change') === 'validate_block') this.markInput()
-      if (stream && operation && target.form === this.$form) operation.value = this.stamp()
+      const inBlock = target.form?.getAttribute('phx-change') === 'validate_block'
       // The browser's word that LiveView has sent a widget's own change isn't
       // typing (`PublishInput`)
-      if (stream && !target.form?.hasAttribute('phx-value-_publish_input')) typed(target)
+      const published = target.form?.hasAttribute('phx-value-_publish_input')
+      // A block's form goes whole. What is typed beside this (a file is dropped there) goes
+      // first, by itself: in here it would say nothing of what a colleague has there.
+      if (inBlock && !published) flushFocused(target.form, target)
+      if (target.form === this.$form || inBlock) this.markInput()
+      if (stream && operation && target.form === this.$form) operation.value = this.stamp()
+      if (stream && !published) typed(target)
     }
     this.el.addEventListener('input', this.trackInput, true)
     this.el.addEventListener('change', this.trackInput, true)
