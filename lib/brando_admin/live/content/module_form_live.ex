@@ -582,7 +582,9 @@ defmodule BrandoAdmin.Content.ModuleFormLive do
         Logger.error(inspect(changeset, pretty: true))
         Logger.error(inspect(changeset.errors, pretty: true))
         Logger.error(inspect(traversed_errors, pretty: true))
-        send(self(), {:toast, gettext("Could not save module. Check the highlighted fields.")})
+        # The key's input is in a closed dialog
+        repeated = Brando.Content.Module.repeated_key_problem(Changeset.get_field(changeset, :vars) || [])
+        send(self(), {:toast, repeated || gettext("Could not save module. Check the highlighted fields.")})
 
         form = to_form(changeset, [])
 
