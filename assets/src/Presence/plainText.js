@@ -113,7 +113,10 @@ export function plainText(input) {
     if (!undo || composing || !(event.metaKey || event.ctrlKey) || event.altKey || event.key.toLowerCase() !== 'z') return
     event.preventDefault()
     event.stopPropagation()
+    const before = input.value
     remote(() => event.shiftKey ? undo.redo() : undo.undo())
+    // It is typing to everybody else: what is held until it is stored has the text from now
+    if (input.value !== before) input.dispatchEvent(new Event('input', { bubbles: true }))
   }
   input.addEventListener('beforeinput', beforeInput)
   input.addEventListener('compositionstart', begin)

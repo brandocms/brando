@@ -104,6 +104,23 @@ test('typing before bind targets only text present at focus', () => {
   assert.equal(input.value, 'Zq')
 })
 
+// For what holds the typing until it is stored, and a slug beside the title
+test('an undo and a redo that change the text are typing, and one that changes nothing is none', () => {
+  const doc = new Y.Doc()
+  doc.getText('title').insert(0, 'ab')
+  const a = editor(doc)
+  const heard = []
+  a.input.addEventListener('input', () => heard.push(a.input.value))
+  const press = shiftKey => a.input.dispatchEvent(Object.assign(new Event('keydown'), { key: 'z', ctrlKey: true, shiftKey }))
+  press(false)
+  a.type('abc')
+  press(false)
+  press(false)
+  press(true)
+  press(true)
+  assert.deepEqual(heard, ['ab', 'abc'])
+})
+
 test('a pending bind uses both deletion ranges and undo only restores the waiting editor’s item', () => {
   for (const [at, peer] of [[0, 3], [3, 0], [0, 0]]) {
     const input = textInput('aaaa')
