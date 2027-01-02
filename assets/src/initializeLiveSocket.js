@@ -33,27 +33,12 @@ const SORTABLE_RUNTIME_CLASSES = [
 document.addEventListener('start', rowHeld, true)
 document.addEventListener('end', rowDropped, true)
 
-// Block inputs while another editor's changes arrive (field presence,
-// #2992): see `Presence/pendingInputs.js`.
+// What is typed while LiveView patches the page: see `Presence/pendingInputs.js`.
 window.addEventListener('pagehide', pending.clear)
 document.addEventListener('input', ({ target }) => pending.typed(target), true)
 document.addEventListener('phx:push', pending.pushed, true)
 document.addEventListener('focusin', ({ target }) => pending.focused(target), true)
-
-document.addEventListener(
-  'focusout',
-  ({ target }) => {
-    pending.unfocused(target)
-    // after LiveView has flushed the field's own debounced change
-    if (target?.closest?.('[data-block-uid]')) {
-      const widget = target.closest('[phx-hook]') || target
-      setTimeout(() => {
-        if (!widget.contains(document.activeElement)) pending.left(widget)
-      }, 0)
-    }
-  },
-  true
-)
+document.addEventListener('focusout', ({ target }) => pending.unfocused(target), true)
 
 // This browser tab, across reloads and reconnects: an entry's form is
 // edited in one tab per user, and the tab that edits keeps doing so when it

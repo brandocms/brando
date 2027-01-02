@@ -866,7 +866,7 @@ test('what is typed stays in every control until the server that is back has ans
         const main = form()
         const buffer = unstored(() => main)
         const inputs = pendingInputs({
-          activeElement: () => active, unheard: (from, to) => buffer.unheard(from, to), holds: buffer.holds,
+          activeElement: () => active, unheard: (from, to) => buffer.unheard(from, to),
         })
         const control = (owner, value) => {
           const el = input(owner, name, value, { type })
@@ -1123,9 +1123,9 @@ test('what was typed in a block is found again after the block has moved, and ha
     return input(owner, 'entry_block[block][vars][0][value]', 'Hers')
   }
   buffer.typed(variable(form({ block: 'b1' }), { id: '7', key: 'name' }), 's:1')
-  assert.equal(buffer.holds(variable(form({ block: 'b1' }), { key: 'name' })), true)
-  assert.equal(buffer.holds(variable(form({ block: 'b1' }), { key: 'role' })), false)
-  assert.equal(buffer.holds(variable(form({ block: 'b2' }), { key: 'name' })), false)
+  assert.equal(buffer.settled(variable(form({ block: 'b1' }), { key: 'name' })), false)
+  assert.equal(buffer.settled(variable(form({ block: 'b1' }), { key: 'role' })), true)
+  assert.equal(buffer.settled(variable(form({ block: 'b2' }), { key: 'name' })), true)
 })
 
 // A colleague's is drawn in the new element, and what was typed is put back in it

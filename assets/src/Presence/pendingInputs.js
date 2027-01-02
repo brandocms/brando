@@ -1,19 +1,13 @@
-// Block inputs while another editor's changes arrive (field presence, #2992),
-// and an entry form's rich text field while its typing is on its way.
+// What an editor has typed and the server hasn't answered, while LiveView patches the page: in
+// an entry form's rich text field, in every control of a page that is back from a lost
+// connection, and in a block that mounts again.
 //
 // LiveView leaves the focused input's value alone when it patches; a rich
-// text editor's hidden input is not focused (its editor is), so it is kept
+// text editor's hidden input is not focused (its editor is), so an entry's is kept
 // here while the editor is in use and the server hasn't answered what was typed:
 // a patch must not put back what it rendered before the keystroke. Nor does what a
 // colleague has written go in the place of it while its editor is there (`theirs.js`).
-//
-// A value the server sends that this editor never typed is another
-// editor's: it is noted, and when this editor leaves the field without
-// typing again, the input takes it (last arrival wins). The server's answer
-// to one of this editor's own earlier keystrokes is not noted, nor is what the
-// server had there before, drawn again by an answer to something typed
-// elsewhere in the block. A value equal to the input's clears the note: the
-// server holds what is shown.
+// A block's goes back to what its editor shows by itself (`followInput` in hooks/TipTap).
 //
 // A page that is back from a lost connection is drawn with what was saved, whatever
 // is in it. What was typed stays until the server has answered about it
@@ -22,17 +16,14 @@
 // A block that mounts again (moved to another row, by this editor or
 // another) is a new element: what was typed into the old one may still be
 // waiting on the input's debounce, which LiveView drops with the element.
-// While the page holds it, it is carried to the same input in the block that
+// What the page holds of it goes on in the same input of the block that
 // takes its place, by the row it is in (never one of the blocks inside it, whose
-// inputs have the same names), and sent from there; the focus goes with it. It is not
-// put back over a value the server took from elsewhere since: one noted
-// while this editor was in the field (the move leaves the field, which
-// takes it), or one the new block renders that is neither what the server
-// last had nor one this editor typed.
+// inputs have the same names), and is sent from there; the focus goes with it. What
+// has gone to the server already is not put back over what that has there since.
 //
 // It runs in Node too (`test/javascript/pending_inputs.test.mjs`).
 
-import { draw, drawnIn, write } from './drawn.js'
+import { write } from './drawn.js'
 import { drawing, lost as lostTheirs, mark, noted, typedSince } from './theirs.js'
 
 // An element taken out of the page lost the focus in the same patch
@@ -42,10 +33,7 @@ const REMOVAL_BLUR_MS = 100
 const MOVE_MS = 500
 const TYPED_VALUES = 50
 
-export const blockInput = el =>
-  (el?.tagName === 'INPUT' || el?.tagName === 'TEXTAREA') && !!el.closest('[data-block-uid]')
-
-// An input the editor types into, which a carried value can be put back in:
+// An input the editor types into, which what is held can be put back in:
 // a rich text field's hidden input too, whose editor shows what it holds.
 const textInput = el =>
   !!el.name && (el.type === 'hidden' ? !!el.classList?.contains('tiptap-text') : !['checkbox', 'radio', 'file'].includes(el.type))
@@ -87,29 +75,14 @@ const keep = (from, to) => {
 
 export default function pendingInputs({
   now = () => Date.now(), activeElement = () => document.activeElement, onPage = id => document.getElementById(id),
-  unheard = () => false, holds = () => true, where = () => null, samePlace = () => false,
+  unheard = () => false, heldIn = () => [], where = () => null, samePlace = () => false,
 } = {}) {
-  const lastInput = new WeakMap()
-  const typedValues = new WeakMap()
+  // What its editor has typed in an entry's rich text, until the last of it is answered
+  let typedValues = new WeakMap()
   // What was typed in and the server hasn't answered, with the push that it waits for
   const unanswered = new WeakMap()
-  let serverValue = new WeakMap()
-  // What the server last rendered into a block's input, and what the page noted it to have
-  // there by then (`drawn.js`)
-  const rendered = new WeakMap()
-  // What the server had in `input` last. It says of what was typed that it has it, and
-  // doesn't render that: the page's note is the later one when it is another by now.
-  const had = input => {
-    const { value, noted } = rendered.get(input) ?? {}
-    const note = drawnIn(input)
-    return rendered.has(input) && (note === undefined || note === noted) ? value : note
-  }
-  const renders = (input, value) => rendered.set(input, { value, noted: drawnIn(input) })
-  // block uid → { at, inputs: [{ name, place, held, value, server, typed, focus }] }, from a block
-  // that went
+  // Of a block that went, the input with the focus: uid → { at, name, place }
   const carried = new Map()
-  // When the connection was last lost
-  let lostAt = -Infinity
   const clear = () => {
     carried.clear()
     focusedEl = null
@@ -133,11 +106,9 @@ export default function pendingInputs({
 
   // This editor typed into `input`.
   const typed = input => {
-    if (!blockInput(input) && !entryRichText(input)) return
-    const values = (lastInput.get(input) > lostAt && typedValues.get(input)) || []
+    if (!entryRichText(input)) return
+    const values = typedValues.get(input) || []
     unanswered.set(input, null)
-    lastInput.set(input, now())
-    serverValue.delete(input)
     values.push(input.value)
     if (values.length > TYPED_VALUES) values.shift()
     typedValues.set(input, values)
@@ -145,16 +116,13 @@ export default function pendingInputs({
 
   // The server has answered what was typed in `input`, or never will
   const answered = input => {
-    if (!unanswered.delete(input) || !entryRichText(input)) return
-    lastInput.delete(input)
-    typedValues.delete(input)
+    if (unanswered.delete(input)) typedValues.delete(input)
   }
 
   // Nothing typed before this is on its way, so no echo of it will come. What was noted of
   // the server is drawn again.
   const lost = () => {
-    lostAt = now()
-    serverValue = new WeakMap()
+    typedValues = new WeakMap()
     lostTheirs()
   }
 
@@ -207,14 +175,11 @@ export default function pendingInputs({
 
   // LiveView is about to patch `from` with `to` (morphdom's onBeforeElUpdated).
   const patching = (from, to) => {
-    const active = activeElement()
-
     // A page that is back is drawn with what was saved, before the server has heard
     // what was typed here. Its answer says what the input has then. While a form or an
     // input waits for an answer, `from` is a copy that LiveView keeps what it draws in.
     const shown = from.isConnected === false ? onPage(from.id) ?? from : from
     if (unheard(shown, to)) {
-      if (!('ownText' in to.dataset)) renders(shown, to.value)
       retain(shown, to)
       keep(shown, to)
       // It is its editor's (`theirs.js`), also what they type before the page has the copy
@@ -229,95 +194,48 @@ export default function pendingInputs({
     // on the input's debounce, which would then send the older value. Other
     // values are the server's (a handed-over edit), and are taken.
     if (entryRichText(from)) {
-      if (keepsRichText(from, to, active)) {
-        retain(from, to)
-        keep(from, to)
-      }
-      return
-    }
-
-    if (from === active && from.value !== to.value) retain(from, to)
-    if (!blockInput(from)) return
-    const before = had(from)
-    renders(from, to.value)
-    const focused = from === active
-    const richText = !focused && editorInUse(from, active)
-    // Out of use it shows what is drawn, also before `left` has had its turn
-    if ((!focused && !richText) || from.value === to.value) {
-      serverValue.delete(from)
-      return
-    }
-
-    const own = lastInput.get(from) > lostAt && !!typedValues.get(from)?.includes(to.value)
-    if (!own && to.value !== before) serverValue.set(from, { value: to.value, at: now() })
-
-    if (richText && (own || writes(from))) keep(from, to)
-  }
-
-  // The editor left `widget` (an input, or the hook element around one):
-  // its inputs take another editor's value noted while it was there.
-  const left = widget => {
-    const inputs = blockInput(widget) ? [widget] : Array.from(widget.querySelectorAll?.('input, textarea') || [])
-    inputs.forEach(input => {
-      if (input === activeElement()) return
-      typedValues.delete(input)
-      const noted = serverValue.get(input)
-      if (!noted) return
-      serverValue.delete(input)
-      if ((lastInput.get(input) || 0) > noted.at || input.value === noted.value) return
-      draw(input, noted.value)
-      input.closest('[phx-hook="Brando.TipTap"]')?.dispatchEvent(new CustomEvent('brando:tiptap:sync'))
-    })
+      if (!keepsRichText(from, to)) return
+      retain(from, to)
+      keep(from, to)
+    } else if (from === activeElement() && from.value !== to.value) retain(from, to)
   }
 
   const hadFocus = input => input === focusedEl?.deref() || (input === blurred?.el.deref() && now() - blurred.at < REMOVAL_BLUR_MS)
 
-  // The element of block `uid` went (its hook was destroyed): what the page
-  // holds of its inputs is kept for the block that takes its place, with what
-  // the server had in them and what this editor typed. So is which one had the focus.
+  // The element of block `uid` went (its hook was destroyed): the focus goes on in the block
+  // that takes its place.
   const went = (blockEl, uid) => {
     if (!uid || (mountedIn.get(blockEl) ?? page) !== page) return
-    const inputs = ownInputs(blockEl)
-      .map(input => ({ input, held: lastInput.has(input) && holds(input), focus: hadFocus(input) }))
-      .filter(({ input, held, focus }) => textInput(input) && (held || focus))
-      .map(({ input, held, focus }) => ({
-        name: input.name,
-        place: where(input),
-        held,
-        value: serverValue.get(input)?.value ?? input.value,
-        server: had(input),
-        typed: typedValues.get(input) || [],
-        focus,
-      }))
-    if (inputs.length) carried.set(uid, { at: now(), inputs })
+    const input = ownInputs(blockEl).find(input => textInput(input) && hadFocus(input))
+    if (input) carried.set(uid, { at: now(), name: input.name, place: where(input) })
   }
 
-  // Block `uid` mounted: what its last element held is put back where the
-  // render shows what the server had before it, and sent (an `input` event,
-  // as typing sends it), unless the server has it by now. An input is the one in
-  // the same row: the rows can have changed places.
+  // Block `uid` mounted: what is held of the one before it is put in, and sent (an `input`
+  // event, as typing sends it). An input is the one in the same row: the rows can have
+  // changed places.
   const came = (blockEl, uid) => {
     mountedIn.set(blockEl, page)
-    const carry = uid && carried.get(uid)
-    if (!carry) return
+    const focus = carried.get(uid)
+    const held = uid ? heldIn(uid) : []
     carried.delete(uid)
+    if (!focus && !held.length) return
 
-    const inputs = ownInputs(blockEl)
-    carry.inputs.forEach(({ name, place, held, value, server, typed, focus }) => {
+    const inputs = ownInputs(blockEl).filter(textInput)
+    // Of two nobody knows which it was: the page sends it by itself (`unstored.js`)
+    const at = ({ place, name }) => {
       const [input, another] = inputs.filter(el => place ? samePlace(place, where(el)) : el.name === name)
-      // Of two nobody knows which it was: the page sends it by itself (`unstored.js`)
-      if (!input || another) return
-      const older = unheard(input) || server === undefined || input.value === server || typed.includes(input.value)
-      if (held && input.value !== value && older && holds(input)) {
-        write(input, value)
-        input.dispatchEvent(new Event('input', { bubbles: true }))
-        input.closest('[phx-hook="Brando.TipTap"]')?.dispatchEvent(new CustomEvent('brando:tiptap:sync'))
-      }
-      if (focus && now() - carry.at < MOVE_MS && !activeInDocument()) {
-        input.focus()
-        if (SELECTABLE.includes(input.type)) input.setSelectionRange(input.value.length, input.value.length)
-      }
-    })
+      return another ? null : input
+    }
+    const active = focus && now() - focus.at < MOVE_MS && !activeInDocument() ? at(focus) : null
+    active?.focus()
+    for (const typed of held) {
+      const input = at(typed)
+      if (!input || input.value === typed.value || !typed.goesOn(input.value)) continue
+      write(input, typed.value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      input.closest('[phx-hook="Brando.TipTap"]')?.dispatchEvent(new CustomEvent('brando:tiptap:sync'))
+    }
+    if (SELECTABLE.includes(active?.type)) active.setSelectionRange(active.value.length, active.value.length)
   }
 
   // Something on the page has the focus
@@ -335,5 +253,5 @@ export default function pendingInputs({
     blurred = { el: new WeakRef(el), at: now() }
   }
 
-  return { typed, pushed, sent, answered, lost, patching, keepsRichText, left, went, came, turned, focused, unfocused, clear }
+  return { typed, pushed, sent, answered, lost, patching, keepsRichText, went, came, turned, focused, unfocused, clear }
 }

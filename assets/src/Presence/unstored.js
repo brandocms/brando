@@ -377,15 +377,12 @@ export default function unstored(main, number = counter()) {
 
     // Whether `value` is from before what is held of `input`, or what the server has of that
     had(input, value) {
-      const held = entries.get(placeOf(input)?.key)
+      const held = heldOf(input)
       return !!held && knows(held, print(value))
     },
 
     // Whether the server has all that was typed in `input`, one of the entry's or a block's
-    settled(input) {
-      const at = placeOf(input)
-      return !!at && !entries.has(at.key)
-    },
+    settled: input => !!placeOf(input) && !heldOf(input),
 
     // `push` carries `input`, or everything typed in `form`
     sent(push, { input, form }) {
@@ -500,7 +497,14 @@ export default function unstored(main, number = counter()) {
       return true
     },
 
-    holds: input => !!heldOf(input),
+    // What is held of the texts in block `uid`, for an element that comes in the place of its
+    // own. What has gone to the server doesn't go on over what that has there since.
+    heldIn: uid => [...entries]
+      .filter(([, { input, form, value, list, entry }]) => input && form === uid && typeof value === 'string' && !list && !entry)
+      .map(([key, entry]) => ({
+        place: { form: uid, key, name: entry.name, items: entry.rows }, value: entry.value,
+        goesOn: shown => entry.sent === null || entry.unheard || knows(entry, print(shown)),
+      })),
 
     // Whether something was typed in `input` itself that isn't stored. What is drawn there can
     // be from before it, so a widget goes on showing it until then (`brando:heard`).
@@ -583,7 +587,7 @@ export function unstoredOn(page, main) {
 }
 
 const some = asks => [...pages.values()].some(({ buffer }) => asks(buffer))
-export const holds = input => some(buffer => buffer.holds(input))
+export const heldIn = uid => [...pages.values()].flatMap(({ buffer }) => buffer.heldIn(uid))
 export const unheard = (input, to) => some(buffer => buffer.unheard(input, to))
 export const keeps = input => some(buffer => buffer.keeps(input))
 export const where = input => {
