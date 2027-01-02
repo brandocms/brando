@@ -1543,14 +1543,17 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     end
   end
 
-  # Typed without having seen what a colleague has there: the form keeps it
-  defp handle_session_message(%{assigns: %{edit_session: %Replica{} = replica}} = socket, %{reason: :unseen} = message) do
+  # Typed without having seen what a colleague has `there`: the form keeps it
+  defp handle_session_message(
+         %{assigns: %{edit_session: %Replica{} = replica}} = socket,
+         %{reason: {:unseen, there}} = message
+       ) do
     case Replica.receive_rejected(replica, message) do
       {replica, displayed, op} ->
         send_update(BrandoAdmin.Components.Form,
           id: socket.assigns.form_id,
           event: "typed_unseen",
-          unstored: message.stamp.typed
+          typed: typed_unseen(socket, message.stamp.typed, there)
         )
 
         socket
@@ -2823,6 +2826,19 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     else
       _ -> {[], :gone}
     end
+  end
+
+  # What the session refused, with its edit, as `"take_inputs"` gives what can't go in
+  defp typed_unseen(%{assigns: %{block_field: field}} = socket, %{"inputs" => [typed]}, there) do
+    [%{form: uid} = input] = TypedInput.read(typed, nil, nil)
+
+    edit =
+      with {:ok, params} <- block_params(socket, uid),
+           {:ok, address, _path} <- PageInput.input_path(input.path, input.rows, params),
+           do: PageInput.apart(field, uid, address, input, params),
+           else: (_ -> PageInput.apart(field, uid, input))
+
+    with_item(socket, {input |> Map.put(:uid, uid) |> TypedInput.over({:by, nil, there}), [edit]})
   end
 
   # What names a row or places it is nobody's typing

@@ -121,6 +121,30 @@ defmodule BrandoAdmin.TypedAtOnceTest do
       assert b |> EditorTab.blur() |> script_shows(place) == in_place(place, "Ann 1")
     end
 
+    # One who has seen it types on in it, and saves before their page has heard that it came
+    @tag place: place
+    test "what is typed on in a #{place} that a colleague has saved is in a save that comes at once",
+         %{place: place} = c do
+      {a, b} = editors(c)
+      b = b |> type(place, "Bob 1") |> heard()
+      save(b.view)
+      a = heard(a)
+      # Both are there before her form has done anything with the first
+      form = cid_of(a.view, "#article_form-el")
+
+      queue_events(a.view, fn push ->
+        type(a, place, "Bob 1, Ann", behind: true)
+        push.(form, "hook", "save_form", %{"stay" => true, "form" => ""})
+      end)
+
+      assert_push_event(a.view, "b:submit", %{token: token}, 5_000)
+      push_save(a.view, "article_form", %{"token" => token})
+      {a, b} = {heard(a), heard(b)}
+      assert hd(stored(c)[place]) == in_place(place, "Bob 1, Ann")
+      shows?([a, b], place, "Bob 1, Ann")
+      for tab <- [a, b], do: refute(asked?(tab))
+    end
+
     # Nothing of Bob's is in his input that the server hasn't: he sees hers there, and types on
     # in that. A block's settings are closed when he is back.
     if place != :block do

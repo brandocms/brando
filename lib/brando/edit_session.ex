@@ -1129,7 +1129,7 @@ defmodule Brando.EditSession do
         {:noreply, if(session.rescues == %{}, do: session, else: settle_rescues(session, field))}
 
       {:error, reason} ->
-        if reason not in [:taken, :unseen],
+        if reason != :taken and not match?({:unseen, _there}, reason),
           do: Logger.warning("[EditSession] rejected #{inspect(elem(op, 0))} for #{inspect(field)}: #{category(reason)}")
 
         rejected = %{kind: :rejected, epoch: session.data.epoch, seq: seq, reason: reason, stamp: stamp}
@@ -2117,7 +2117,7 @@ defmodule Brando.EditSession do
     cond do
       read_only?(session, pid) -> {:error, :read_only}
       Flush.taken?(session, field, op, client, stamp) -> {:error, :taken}
-      Flush.unseen?(session, field, op, client, stamp) -> {:error, :unseen}
+      unseen = Flush.unseen(session, field, op, client, stamp) -> {:error, {:unseen, elem(unseen, 1)}}
       true -> nil
     end
   end

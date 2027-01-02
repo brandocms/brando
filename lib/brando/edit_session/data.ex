@@ -28,8 +28,9 @@ defmodule Brando.EditSession.Data do
   * `touched` — by block, and by a block's place, the last revision that changed it
     (`Ops.changed/2`), who made that, and the last one that anybody else did
     (`changed_since/5`).
-  * `settled` — whose the changes were that saves have stored: the last operations on
-    each part of a block, which the state lets go of then (`last/4`).
+  * `settled` — what saves have stored: by block, the last operation on each part of it
+    and what that had, which the state lets go of then (`last/4`). Another write says
+    nothing of what it changed, and nothing is known of any part after one.
   * `written` — the last revision that put it on other rows.
   * `begun?` — whether somebody has brought work into the field, or changed
     anything in it. A page that only follows seeds it with the bare rows.
@@ -276,11 +277,48 @@ defmodule Brando.EditSession.Data do
     update_field(data, field, fn entry -> %{entry | seqs: Map.put(entry.seqs, client, seq)} end)
   end
 
-  @doc "The last operation on `part` of the block `uid`, also when a save has stored it since."
-  @spec last(t(), field(), String.t(), Authors.part()) :: Authors.operation() | nil
-  def last(%__MODULE__{} = data, field, uid, part) do
+  @doc """
+  The last operation on the field at `address` of the block `uid`, and what it has since,
+  also when a save has stored that: `{operation, value}`, or nil when none is known.
+  """
+  @spec last(t(), field(), String.t(), [Authors.step()]) :: {Authors.operation(), term()} | nil
+  def last(%__MODULE__{} = data, field, uid, address) do
     %{state: state, settled: settled} = data.fields[field]
-    Enum.find_value([state.authors, settled], &List.first(Authors.operations(Map.get(&1, uid, %{}), part)))
+
+    with [operation | _] <- Authors.operations(Map.get(state.authors, uid, %{}), address),
+         {:ok, value} <- Ops.fetch_part(state.diffs[uid], address) do
+      {operation, value}
+    else
+      _ -> settled |> Map.get(uid, %{}) |> made(address, [])
+    end
+  end
+
+  # By the part it was made with: its own, or the row or the new block it came in
+  defp made(parts, address, below) do
+    with {operation, value} <- parts[if(address == [], do: :inserted, else: address)],
+         {:ok, value} <- Ops.fetch_part(value, below) do
+      {operation, value}
+    else
+      _ when address == [] -> nil
+      _ -> made(parts, Enum.drop(address, -1), [List.last(address) | below])
+    end
+  end
+
+  # `settled` with what `state` has of the blocks that were changed in it. Another value takes
+  # the place of all that was in the one before it, and a list's order of nothing.
+  defp settle(settled, state) do
+    for {uid, marks} <- state.authors, reduce: settled do
+      settled ->
+        made =
+          for {part, [operation | _]} <- marks,
+              {:ok, value} <- [Ops.fetch_part(state.diffs[uid], if(part == :inserted, do: [], else: part))],
+              into: %{},
+              do: {part, {operation, value}}
+
+        was = if is_map_key(made, :inserted), do: %{}, else: Map.get(settled, uid, %{})
+        was = for {part, {_, value}} <- made, not is_list(value), reduce: was, do: (was -> Authors.drop(was, part))
+        Map.put(settled, uid, Map.merge(was, made))
+    end
   end
 
   @doc "The current state of `field`, or `nil`."
@@ -496,7 +534,7 @@ defmodule Brando.EditSession.Data do
         kept = Ops.edited(entry.state) ++ Ops.rewritten(entry.base, new_base) ++ Map.keys(entry.state.row_order)
         state = Ops.keep_rows(state, kept)
         rev = entry.rev + 1
-        settled = Map.merge(entry.settled, entry.state.authors, fn _uid, was, now -> Map.merge(was, now) end)
+        settled = if match?({:client, pid} when is_pid(pid), mode), do: settle(entry.settled, entry.state), else: %{}
         entry = prune(%{entry | base: new_base, state: state, marks: marks, rev: rev, written: rev, touched: %{}})
         {:ok, data |> put_field(field, %{entry | settled: settled}) |> put_version(field, version), conflicts}
     end

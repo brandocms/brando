@@ -1095,10 +1095,10 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  # Typed in a block, where it has found that a colleague has another text there
-  def update(%{event: "typed_unseen", unstored: unstored}, socket) do
-    {:noreply, socket} = handle_event("unstored", unstored, socket)
-    {:ok, socket}
+  # Typed in a block whose session has a colleague's text there, which its editor hasn't seen
+  def update(%{event: "typed_unseen", typed: {input, edits}}, socket) do
+    typed = {%{input | page: socket.assigns.draft_token}, edits}
+    {:ok, socket |> keep_typing_apart([typed]) |> Drafts.refresh()}
   end
 
   def update(
@@ -8077,7 +8077,10 @@ defmodule BrandoAdmin.Components.Form do
   defp take_typed(socket, %{"inputs" => inputs} = unstored, take) do
     typed = %{holds: Enum.flat_map(inputs, &TypedInput.read(&1, socket.assigns.singular, nil))}
     socket = if unseen?(socket, typed), do: socket, else: take.(%{compared: in_row(socket, typed)})
-    if unseen?(socket, typed), do: update(%{event: "typed_unseen", unstored: unstored}, socket), else: {:taken, socket}
+
+    if unseen?(socket, typed),
+      do: {:ok, elem(handle_event("unstored", unstored, socket), 1)},
+      else: {:taken, socket}
   end
 
   # Nobody is known to have made a change without an author

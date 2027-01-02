@@ -333,36 +333,26 @@ defmodule Brando.EditSession.Flush do
   def taken?(_session, _field, _op, _client, _stamp), do: false
 
   @doc """
-  Whether `op` is typing (`:typed` in its stamp, `TypedInput.unstored/1`) of an editor who
-  hasn't seen what a colleague has put there since. What is saved is in the rows, which
-  their form has: it is asked, and sends the op again if they have seen it
-  (`BlockField`, `"take_inputs"`). Nobody is known to have made a change without an author.
+  What a colleague has where `op` is typing (`:typed` in its stamp, `TypedInput.unstored/1`) of
+  an editor who hasn't seen that, `{:ok, value}`. Nil when they have, or when nobody is known
+  to have changed it.
   """
-  def unseen?(session, field, {:set_fields, uid, [{path, value}], _}, client, stamp),
-    do: unseen?(session, field, {:set_field, uid, path, value, nil}, client, stamp)
+  def unseen(session, field, {:set_fields, uid, [{path, value}], _}, client, stamp),
+    do: unseen(session, field, {:set_field, uid, path, value, nil}, client, stamp)
 
-  def unseen?(session, field, {:set_field, uid, path, value, _rev}, %{author_id: id}, %{typed: %{"inputs" => [typed]}}) do
-    address = Authors.address(path)
-
-    with %{author_id: author} = operation when author not in [nil, id] <- Data.last(session.data, field, uid, address),
-         [input] <- TypedInput.read(typed, nil, nil) do
-      case Ops.fetch_part(Data.state(session.data, field).diffs[uid], address) do
-        {:ok, ^value} ->
-          false
-
-        {:ok, there} ->
-          held = %{value: there, operation: operation, pending?: true}
-          Entry.changed_since(held, id, TypedInput.shown(input, nil), &TypedInput.shows?(there, &1)) != nil
-
-        :error ->
-          true
-      end
+  def unseen(session, field, {:set_field, uid, path, value, _rev}, %{author_id: id}, %{typed: %{"inputs" => [typed]}}) do
+    with {operation, there} when there != value <- Data.last(session.data, field, uid, Authors.address(path)),
+         [input] <- TypedInput.read(typed, nil, nil),
+         held = %{value: there, operation: operation, pending?: true},
+         {:by, author, _value} when author != nil <-
+           Entry.changed_since(held, id, TypedInput.shown(input, nil), &TypedInput.shows?(there, &1)) do
+      {:ok, there}
     else
-      _ -> false
+      _ -> nil
     end
   end
 
-  def unseen?(_session, _field, _op, _client, _stamp), do: false
+  def unseen(_session, _field, _op, _client, _stamp), do: nil
 
   @doc "The edits at `addresses` of a client's account were restored from the draft `source`."
   def restored(session, pid, client, source, addresses) do
