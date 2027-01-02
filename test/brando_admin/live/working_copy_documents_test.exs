@@ -440,8 +440,11 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
      [{:bob, :type, "title", :heard}, {:bob, :type, "quote1", :heard}, {:bob, :save}] ++
        [{:ann, :save, {:behind, :bob, "title"}}, {:ann, :save, {:behind, :bob, "quote1"}}]},
     {"a text that is typed in an input that has the source's earlier one is on the work list still",
-     [{:ann, :type_on, {"title", :renames}}, {:ann, :type_on, {2, :changes}}, {:ann, :type_on, {"quote1", :quotes}}] ++
-       [{:ann, :type_on, {"shot1", :shots}}, {:ann, :type_on, {"ingress_77", :named}}, {:bob, :save}]},
+     [{:ann, :type_on, {"title", :renames}, :save}, {:ann, :type_on, {2, :changes}, :save}] ++
+       [{:ann, :type_on, {"quote1", :quotes}, :save}, {:ann, :type_on, {"shot1", :shots}, :save}] ++
+       [{:ann, :type_on, {"ingress_77", :named}, :save}, {:bob, :save}]},
+    {"it is also when the session begins again meanwhile",
+     [{:ann, :type_on, {"title", :renames}, :crash}, {:ann, :type_on, {2, :changes}, :crash}, {:bob, :save}]},
     {"a title that a saved copy takes back is the source's, where nobody has translated it",
      [{:ann, :save}, {:source, :renames}, {:ann, :type, "title", :heard}, {:ann, :revision, 3}, {:ann, :save}]}
   ]
@@ -556,7 +559,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
         do: [
           {1, {:server, :answers}},
           {1, {Enum.random([:ann, :ann2, :bob]), :save, {:source, Enum.random(@source)}}},
-          {2, {Enum.random([:ann, :ann2, :bob]), :type_on, {part(w), Enum.random(@source)}}},
+          {2,
+           {Enum.random([:ann, :ann2, :bob]), :type_on, {part(w), Enum.random(@source)}, Enum.random([:save, :crash])}},
           {1, {:source, Enum.random(@source), :unheard}} | for(what <- @source, do: {1, {:source, what}})
         ],
         else: []
@@ -1131,8 +1135,9 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   # `heard`: the page hears that it is stored before anybody goes on
   defp act(w, who, tab, :type, {part, heard}) do
     with {part, form, path} <- input(w, who, part), true <- edits?(tab, form) do
+      in_part = &if(match?({:text, _}, part), do: "<p>#{&1}</p>", else: &1)
       text = "#{who} #{String.pad_leading("#{w.n}", 2, "0")}"
-      value = if match?({:text, _}, part), do: "<p>#{text}</p>", else: text
+      value = if is_map_key(w.texts, in_part.(text)), do: in_part.(text <> " again"), else: in_part.(text)
       if heard == :unheard and tab.online?, do: write_later(session_of(tab))
       w = w |> put_tab(who, EditorTab.type(tab, form, path, value)) |> typed(who, part, value)
       w = put_in(w.focus[who], {part, value})
@@ -1183,14 +1188,16 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   end
 
   # The source changes something while somebody is in an input, and they type there then. It
-  # went on showing what it did.
-  defp act(w, who, tab, :type_on, {part, what}) do
+  # went on showing what it did, and does so after a save or a crash, where they type on.
+  defp act(w, who, tab, :type_on, {{part, what}, then}) do
     with :entry <- w.shows[who],
          {place, form, path} when not is_map_key(w.ops, place) <- input(w, who, part),
          true <- edits?(tab, form) do
       on = held(tab)
       focus(tab, form, path, "focus", "block_focused")
       w = w |> step({:source, what}) |> Kernel.||(w) |> quiet()
+      w = act(w, who, w.tabs[who], :type, {part, :heard}) || w
+      w = quiet(if(then == :save, do: act(w, who, w.tabs[who], :save), else: step(w, {:crash, :entry})) || w)
       w = act(w, who, w.tabs[who], :type, {part, :heard}) || w
       focus(w.tabs[who], form, path, "blur", "block_blurred")
 

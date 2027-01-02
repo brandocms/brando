@@ -270,7 +270,7 @@ area in [the section map](form-map.md) and grep for the names it lists.
     (`EditSession.stands_on/2`, `Form.TypedOn`), so it makes no difference who saves. Work that
     comes back, from a draft or a page that was away, is from an unknown one, and is to review.
     An input that a new version leaves as it is, as its editor is in it, stands on the one
-    before until they leave it (`stand_on_new/1`).
+    before until they leave it, through a save and a new session too (`stand_on_new/1`).
   - What a form stands on, the entry and the version's fields and rows, is read in one go
     (`take_ground/2`), for a translation's save too. Another entry's save reads only its
     rows again (`read_rows_again/1`). A register that a save settled says nothing once it is
