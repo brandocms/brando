@@ -474,6 +474,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       end
     end
 
+    test "stays in a block that the stored one has in it by now" do
+      base = %{stored() | synced?: true}
+      state = apply!(base, {:insert_child, "b", "a-kept", 0, %{"uid" => "a-kept", "sync_uid" => "a"}})
+      assert {now, []} = Ops.carry(state, base, stored(~w(a1 b)))
+      assert {now.order, now.child_order["a"], now.child_order["b"]} == {["a"], ["a1", "b"], ["a-kept"]}
+    end
+
     test "is no reason to leave out that a block somebody dragged is gone" do
       by = Authors.operation(1, nil, "op")
       {:ok, state} = Ops.apply_op(stored(), {:insert, "new", 0, %{"block" => %{"uid" => "new"}}}, by)

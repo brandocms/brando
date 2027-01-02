@@ -270,7 +270,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     name = &Map.get(state.sources, &1, &1)
     own = if state.synced?, do: Map.new(new, &{name.(&1), &1}), else: %{}
 
-    taken = for {stored, :persisted} <- state.statuses, new = own[name.(stored)], into: %{}, do: {stored, new}
+
+    # Not one that the new one is in by now: it would go with that
+    taken =
+      for {stored, :persisted} <- state.statuses,
+          new = own[name.(stored)],
+          new not in descendants(state, stored),
+          into: %{},
+          do: {stored, new}
+
     state = Enum.reduce(taken, state, &put_children(&2, &1, taken))
     Enum.reduce(taken, state, fn {stored, _new}, state -> carry_apply(state, {:delete, stored}) end)
   end
