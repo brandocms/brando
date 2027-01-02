@@ -21,12 +21,12 @@ test.describe('A block that goes while one writes in it', () => {
     return url
   }
   const text = page => page.locator('[data-tiptap-type="block"] .tiptap-target [contenteditable]')
-  const write = async (page, words) => {
+  const write = async (page, words, pace) => {
     await page.locator('[data-tiptap-type="block"] .tiptap-activate').click()
     const input = page.locator('[data-tiptap-type="block"] [contenteditable=true]')
     await expect(input).toBeFocused()
     await page.keyboard.press(caretTo.end)
-    await page.keyboard.type(words)
+    await page.keyboard.type(words, pace)
   }
   // What deletes the block, in the menu it is in
   const deletion = async page => {
@@ -73,23 +73,31 @@ test.describe('A block that goes while one writes in it', () => {
     await expect(ann.locator('.draft-recovery-notice')).toHaveCount(0)
   })
 
-  // Her last words are in her page alone when the block goes
+  // She doesn't stop, so her last words are in her page alone when the block goes
   for (const who of ['she puts it back', 'he takes it back']) {
-    test(`comes back with what was written as it went, when ${who}`, async ({ page: ann, secondUserPage: bo }) => {
+    test(`comes back with what was being written as it went, when ${who}`, async ({ page: ann, secondUserPage: bo }) => {
       await openBoth(ann, bo)
       const remove = await deletion(bo)
       await expect(remove).toBeVisible()
-      await write(ann, ', and the windows look out on the water')
-      await remove.click()
+      await ann.evaluate(() => {
+        const last = () => {
+          const input = document.querySelector('[data-tiptap-type="block"] [contenteditable=true]')
+          if (input) window.lastWritten = input.innerText
+        }
+        new MutationObserver(last).observe(document.body, { childList: true, subtree: true, characterData: true })
+      })
+      const went = text(ann).filter({ hasText: 'look out' }).waitFor().then(() => remove.click())
+      await write(ann, ', and the windows look out on the water, all day long and into the night', { delay: 60 })
+      await went
       const notice = ann.getByTestId('taken-out')
       await expect(notice).toContainText('Your text is kept.')
       await expect(roots(ann)).toHaveCount(2)
+      const written = await ann.evaluate(() => window.lastWritten)
+      expect(written).toContain('windows look out')
 
       if (who.startsWith('she')) await notice.getByRole('button', { name: 'Put it back', exact: true }).click()
       else await bo.getByTestId('block-bin').getByRole('button', { name: 'Undo' }).click()
-      for (const page of [ann, bo]) {
-        await expect(text(page)).toHaveText('Article content goes here, and the windows look out on the water')
-      }
+      for (const page of [ann, bo]) await expect(text(page)).toHaveText(written)
       await expect(ann.locator('.draft-recovery-notice')).toHaveCount(0)
       await workStored(ann)
       await saveAndStay(ann)
