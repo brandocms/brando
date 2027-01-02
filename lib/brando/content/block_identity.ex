@@ -7,7 +7,7 @@ defmodule Brando.Content.BlockIdentity do
   Neither is castable, so a block inserted under a uid the entry already
   has (a child moved to another parent is a new row there) gets a fresh
   sync uid and no module version. Both come from rows read on the server,
-  never from params:
+  never from the browser:
 
     * `loaded`, the rows the save writes over: a block inserted under one
       of their uids keeps its sync uid, and that row is deleted just before
@@ -20,7 +20,10 @@ defmodule Brando.Content.BlockIdentity do
       version, so a block from before a module change shows as needing an
       upgrade. A block the entry no longer has comes back with the
       revision's sync uid. A revision stored before blocks had either holds
-      no identity for them: the blocks keep their own.
+      no identity for them: the blocks keep their own. A block that the
+      editor brings back under a new uid, as another write took it out, is
+      one of these with its sync uid alone: the edit session has that beside
+      the block's content, where no input can set it.
 
   A table row's sync uid comes with its params instead: the row is named by
   it before it is ever saved (`Brando.Content.Block.table_row_changeset/5`).
