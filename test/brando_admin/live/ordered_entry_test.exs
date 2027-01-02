@@ -1528,10 +1528,8 @@ defmodule BrandoAdmin.OrderedEntryTest do
       submit = %{"form" => Plug.Conn.Query.encode(form), "token" => token}
 
       if c.mode == :groups do
-        # B's view sends B away with the first message it gets from then on, which
-        # can be another than the submit. The submit alone is refused, and sends none.
-        Process.flag(:trap_exit, true)
-        gone = Process.monitor(b.view.pid)
+        # B's form closes with the first message it gets from then on, which can be
+        # another than the submit. The submit alone is refused, and sends none.
         cid = cid_of(b.view, "#article_form-el")
 
         queue_last_events(b.view, fn push ->
@@ -1540,7 +1538,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
         end)
 
         send(b.view.pid, :a_message)
-        assert_receive {:DOWN, ^gone, _, _, {:shutdown, {:redirect, _}}}, 5_000
+        await(fn -> has_element?(b.view, "[data-testid=closed-notice]") end)
       else
         reviewer |> Changeset.change(role: :user) |> Repo.update!()
         render_hook(b.target, "save_form", submit)
