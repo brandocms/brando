@@ -384,6 +384,10 @@ its changes reach the session as registers or block ops.
    haven't typed in since they came to it shows the colleague's at once; on a page that is
    back once the server has answered, as what was saved is drawn first. So a hook that
    writes in an input from a script has to tell of it with an `input` event.
+   What was there before the first letter stays with the text that is held, whatever is
+   drawn in its input since. A push says it of its own input alone, and a block's form goes
+   whole: whatever sends that while its editor writes sends their text first
+   (`flushFocused`).
    In a value with several inputs, as hours are, a colleague's part is looked up before
    any of them goes in (`with_theirs/3`): the register is this editor's after that.
    Such a draft says `"over"`, as one from `Drafts.keep_late/3` does, and has a
