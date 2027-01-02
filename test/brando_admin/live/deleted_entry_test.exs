@@ -33,8 +33,8 @@ defmodule BrandoAdmin.DeletedEntryTest do
     {:ok, _} = Brando.Pages.delete_page(page.id, ann)
 
     for view <- views do
-      await(fn -> has_element?(view, @deleted, "#{ann.name} has deleted this page.") end)
-      assert has_element?(view, @deleted, "You can go on writing and save: it is among the deleted ones")
+      await(fn -> has_element?(view, @deleted, "#{ann.name} has deleted this entry.") end)
+      assert has_element?(view, @deleted, "You can go on writing and save. The entry is in the trash")
     end
 
     params = %{"page" => %{"title" => "Bob goes on"}, "_target" => ~w(page title)}
@@ -45,7 +45,7 @@ defmodule BrandoAdmin.DeletedEntryTest do
 
     # Also to who opens it later
     late = open(bob_conn, page)
-    assert has_element?(late, @deleted, "#{ann.name} has deleted this page.")
+    assert has_element?(late, @deleted, "#{ann.name} has deleted this entry.")
 
     {:ok, _} = Boundary.restore(ann, Repo.get!(Page, page.id))
     for view <- [late | views], do: await(fn -> not has_element?(view, @deleted) end)
@@ -56,7 +56,7 @@ defmodule BrandoAdmin.DeletedEntryTest do
     c = two_editors(c)
     type(c.b, "one", "<p>Bob's</p>")
     {:ok, _} = Brando.SyncTest.delete_article(c.article.id, c.ann)
-    await(fn -> has_element?(c.b, @deleted, "#{c.ann.name} has deleted this article.") end)
+    await(fn -> has_element?(c.b, @deleted, "#{c.ann.name} has deleted this entry.") end)
     assert has_element?(c.b, @deleted, "It can’t be saved any more. Copy what you need.")
     assert Brando.EditSessionEditors.shown_text(c.b, "one") == "<p>Bob's</p>"
   end

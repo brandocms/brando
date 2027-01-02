@@ -808,8 +808,10 @@ account and its site: a lowered role ends the view's process, so it rejoins at t
 stored role and its forms recover what was typed, and a site no longer enterable
 sends the view to the access-denied page. An entry's form stays on the screen in both
 modes when its editor may not change the entry any more: what they have written can be
-text that is nowhere else. It is closed, says so, and its text can be copied; the process
-behind it takes no event and no message any more. Compiling a HEEx
+text that is nowhere else. It says so and is closed, its text can be copied, and its
+process ends: the page stays as it is until its editor leaves it. The navigation and the
+other views around a page take nothing more, and leave it to the page's own view to send it
+away. Compiling a HEEx
 template while planning a module import takes a Superuser read at that moment, in
 both modes. In a custom view, decide with `Boundary.authorize/3`, or the helpers
 built on it such as `Brando.Users.superuser?/1`, rather than an assign set at mount.

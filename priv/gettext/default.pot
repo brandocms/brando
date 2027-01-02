@@ -1121,7 +1121,7 @@ msgstr ""
 
 #: lib/brando_admin/components/form/tab_notice.ex
 #, elixir-autogen, elixir-format
-msgid "%{name} has deleted this %{type}."
+msgid "%{name} has deleted this entry."
 msgstr ""
 
 #: lib/brando_admin/live/frontend_edit/editor_live.ex
@@ -24240,11 +24240,6 @@ msgstr ""
 msgid "This %{singular}"
 msgstr ""
 
-#: lib/brando_admin/components/form/tab_notice.ex
-#, elixir-autogen, elixir-format
-msgid "This %{type} is deleted."
-msgstr ""
-
 #: lib/brando_admin/live/mcp/consent_live.ex
 #, elixir-autogen, elixir-format
 msgid "This MCP endpoint does not exist or is turned off."
@@ -24492,6 +24487,11 @@ msgstr ""
 #: lib/brando/ai.ex
 #, elixir-autogen, elixir-format
 msgid "This entry has no text to describe"
+msgstr ""
+
+#: lib/brando_admin/components/form/tab_notice.ex
+#, elixir-autogen, elixir-format
+msgid "This entry is deleted."
 msgstr ""
 
 #: lib/brando_admin/live/content/shared_library_live.ex
@@ -27346,7 +27346,7 @@ msgstr ""
 
 #: lib/brando_admin/components/form/tab_notice.ex
 #, elixir-autogen, elixir-format
-msgid "You can go on writing and save: it is among the deleted ones, and can be restored from there."
+msgid "You can go on writing and save. The entry is in the trash, and can be restored from there."
 msgstr ""
 
 #: lib/brando_admin/live/users/groups_live.ex
@@ -27356,7 +27356,7 @@ msgstr ""
 
 #: lib/brando_admin/components/form/tab_notice.ex
 #, elixir-autogen, elixir-format
-msgid "You can no longer change this %{type}."
+msgid "You can no longer change this entry."
 msgstr ""
 
 #: lib/brando_admin/components/form/input/entries.ex

@@ -1123,8 +1123,8 @@ msgstr "%{name} endret denne modulen %{when}, etter at den sist ble tatt i bruk.
 
 #: lib/brando_admin/components/form/tab_notice.ex
 #, elixir-autogen, elixir-format
-msgid "%{name} has deleted this %{type}."
-msgstr "%{name} har slettet dette innholdet."
+msgid "%{name} has deleted this entry."
+msgstr "%{name} har slettet denne oppføringen."
 
 #: lib/brando_admin/live/frontend_edit/editor_live.ex
 #, elixir-autogen, elixir-format
@@ -24244,11 +24244,6 @@ msgstr "Tredjedel – 4 enheter"
 msgid "This %{singular}"
 msgstr "Denne %{singular}"
 
-#: lib/brando_admin/components/form/tab_notice.ex
-#, elixir-autogen, elixir-format
-msgid "This %{type} is deleted."
-msgstr "Dette innholdet er slettet."
-
 #: lib/brando_admin/live/mcp/consent_live.ex
 #, elixir-autogen, elixir-format
 msgid "This MCP endpoint does not exist or is turned off."
@@ -24497,6 +24492,11 @@ msgstr "Denne oppføringen har ingen egen side."
 #, elixir-autogen, elixir-format
 msgid "This entry has no text to describe"
 msgstr "Oppføringen har ingen tekst å beskrive"
+
+#: lib/brando_admin/components/form/tab_notice.ex
+#, elixir-autogen, elixir-format
+msgid "This entry is deleted."
+msgstr "Denne oppføringen er slettet."
 
 #: lib/brando_admin/live/content/shared_library_live.ex
 #, elixir-autogen, elixir-format
@@ -27350,8 +27350,8 @@ msgstr "Du kan koble det fra når som helst, under Sikkerhet → Tilkoblede appe
 
 #: lib/brando_admin/components/form/tab_notice.ex
 #, elixir-autogen, elixir-format
-msgid "You can go on writing and save: it is among the deleted ones, and can be restored from there."
-msgstr "Du kan skrive videre og lagre: det ligger blant de slettede, og kan gjenopprettes derfra."
+msgid "You can go on writing and save. The entry is in the trash, and can be restored from there."
+msgstr "Du kan skrive videre og lagre. Oppføringen ligger i papirkurven, og kan gjenopprettes derfra."
 
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format
@@ -27360,8 +27360,8 @@ msgstr "Du kan gi tillatelser du selv har i dette området. Utilgjengelige tilla
 
 #: lib/brando_admin/components/form/tab_notice.ex
 #, elixir-autogen, elixir-format
-msgid "You can no longer change this %{type}."
-msgstr "Du kan ikke lenger endre dette innholdet."
+msgid "You can no longer change this entry."
+msgstr "Du kan ikke lenger endre denne oppføringen."
 
 #: lib/brando_admin/components/form/input/entries.ex
 #, elixir-autogen, elixir-format
