@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import pendingInputs from '../../assets/src/Presence/pendingInputs.js'
+import { agree, draw, write } from '../../assets/src/Presence/drawn.js'
 import unstored, { samePlace } from '../../assets/src/Presence/unstored.js'
 
 // What a block input does while another editor's changes arrive
@@ -137,6 +138,141 @@ test("typing after another editor's value arrived keeps this editor's", () => {
   assert.equal(el.value, 'Mine, later')
 })
 
+test('what an input had before its editor typed in it is not taken for a change when it is drawn again', () => {
+  for (const richText of [false, true]) {
+    const { clock, inputs } = setup()
+    const el = input('', { richText })
+    const use = on => {
+      clock.active = on ? (richText ? {} : el) : null
+      if (richText) el.editor.focus = clock.active
+    }
+    // drawn by an answer to something typed elsewhere in the block, then
+    // typed in, and drawn so again by the next such answer
+    patch(inputs, el, '')
+    use(true)
+    el.value = 'Mine'
+    inputs.typed(el)
+    clock.now += 50
+    patch(inputs, el, '')
+    use(false)
+    inputs.left(el)
+    assert.equal(el.value, 'Mine')
+
+    // a colleague takes it out once the server has had it
+    patch(inputs, el, 'Mine')
+    use(true)
+    clock.now += 50
+    patch(inputs, el, '')
+    use(false)
+    inputs.left(el)
+    assert.equal(el.value, '')
+  }
+})
+
+test('nor is what an input was made with', () => {
+  const { clock, inputs } = setup()
+  const el = input('Before')
+  el.defaultValue = 'Before'
+  clock.active = el
+  el.value = 'Mine'
+  inputs.typed(el)
+  clock.now += 50
+  patch(inputs, el, 'Before')
+  clock.active = null
+  inputs.left(el)
+  assert.equal(el.value, 'Mine')
+
+  const rich = input('', { richText: true })
+  rich.type = 'hidden'
+  draw(rich, '<p>Before</p>')
+  clock.active = {}
+  rich.editor.focus = clock.active
+  write(rich, '<p>Mine</p>')
+  inputs.typed(rich)
+  clock.now += 50
+  patch(inputs, rich, '<p>Before</p>')
+  clock.active = null
+  rich.editor.focus = null
+  inputs.left(rich)
+  assert.equal(rich.value, '<p>Mine</p>')
+})
+
+// The server draws no block's own typing back: it says that it has it
+test('a change back to that is taken once the server has said that it has what was typed', () => {
+  const { clock, inputs } = setup()
+  const el = input('Before')
+  el.defaultValue = 'Before'
+  clock.active = el
+  patch(inputs, el, 'Before')
+  el.value = 'Mine'
+  inputs.typed(el)
+  agree(el, 'Mine')
+  clock.now += 50
+  patch(inputs, el, 'Before')
+  clock.active = null
+  inputs.left(el)
+  assert.equal(el.value, 'Before')
+
+  const rich = input('', { richText: true })
+  rich.type = 'hidden'
+  draw(rich, '<p>Before</p>')
+  clock.active = {}
+  rich.editor.focus = clock.active
+  patch(inputs, rich, '<p>Before</p>')
+  write(rich, '<p>Mine</p>')
+  inputs.typed(rich)
+  agree(rich, '<p>Mine</p>')
+  clock.now += 50
+  patch(inputs, rich, '<p>Before</p>')
+  clock.active = null
+  rich.editor.focus = null
+  inputs.left(rich)
+  assert.equal(rich.value, '<p>Before</p>')
+})
+
+test("a colleague's value that was typed over is not taken when it is drawn again", () => {
+  const { clock, inputs } = setup()
+  const el = input('Before')
+  el.defaultValue = 'Before'
+  clock.active = el
+  patch(inputs, el, 'Theirs')
+  clock.now += 50
+  el.value = 'Mine'
+  inputs.typed(el)
+  clock.now += 50
+  patch(inputs, el, 'Theirs')
+  clock.active = null
+  inputs.left(el)
+  assert.equal(el.value, 'Mine')
+})
+
+test("a colleague's value drawn twice is still taken", () => {
+  const { clock, inputs } = setup()
+  const el = input('Mine')
+  clock.active = el
+  patch(inputs, el, 'Theirs')
+  clock.now += 50
+  patch(inputs, el, 'Theirs')
+  clock.active = null
+  inputs.left(el)
+  assert.equal(el.value, 'Theirs')
+})
+
+// The focus goes first, and `left` is called in a turn of its own
+test('what was noted ends with the answer that comes as the input is left', () => {
+  const { clock, inputs } = setup()
+  const el = input('')
+  clock.active = el
+  el.value = 'Mine'
+  inputs.typed(el)
+  clock.now += 50
+  patch(inputs, el, 'Theirs')
+  clock.active = null
+  patch(inputs, el, 'Mine')
+  inputs.left(el)
+  assert.equal(el.value, 'Mine')
+})
+
 test('a value equal to the input clears what was noted before it', () => {
   const { clock, inputs } = setup()
   const el = input('Mine')
@@ -219,6 +355,27 @@ test('what the page holds goes in the copy that is drawn in while an answer is w
   assert.ok('ownText' in to.dataset)
   waits = false
   assert.equal(patch(inputs, copy, "A colleague's").value, "A colleague's")
+})
+
+test('what the page was drawn with when it was back is nobody\'s change when it is drawn again', () => {
+  const clock = { now: 1000, active: null }
+  let waits = true
+  const inputs = pendingInputs({ now: () => clock.now, activeElement: () => clock.active, unheard: () => waits })
+  const el = Object.assign(input('Before'), { defaultValue: 'Before' })
+  clock.active = el
+  const draws = value => inputs.patching(el, { value, dataset: {}, setAttribute() {} })
+  inputs.lost()
+  clock.now += 10
+  el.value = 'Hers'
+  inputs.typed(el)
+  draws('Saved')
+  waits = false
+  clock.now += 10
+  // The answer to what was typed elsewhere in the block
+  draws('Saved')
+  clock.active = null
+  inputs.left(el)
+  assert.equal(el.value, 'Hers')
 })
 
 test('what was typed before the connection was lost is no echo of what is typed after it', () => {
