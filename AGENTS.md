@@ -87,6 +87,14 @@ Load only what the change touches:
   block editor this re-sent each block's whole form for an unrelated entry-field change
   (320 KB per keystroke at 115 blocks). Use `assign_derived/3` and `nested_block_form/1`
   in `Block.Render`, or pass precomputed values from the LiveComponent.
+- **No loop with components in it in a live component that a page has many of** (a row, a
+  block, a variable): LiveView sends the templates in a `:for` or an `inputs_for` again with
+  each of them, 600 KB in a list of 115 rows. Draw the list with `Form.Chain`. Components of
+  one module that have little in common below the same root say of which kind they are
+  (`Form.Kind`), or each comes with its own templates too.
+- **What a hook offers the inputs of a form goes in `ofForm(form)`**
+  (`assets/src/hooks/Form/ofForm.js`), not on the form's element: reading any name off a
+  `<form>` goes through all its inputs first, 3 to 6 ms in a long list.
 - **Sticky JS for persistent client-side decorations**: DOM state that must survive
   LiveView patches (field presence, etc.) goes through the hook's `this.js()`
   commands (`addClass`/`setAttribute`/… → `DOM.putSticky`); plain

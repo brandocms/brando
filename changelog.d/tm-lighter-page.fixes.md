@@ -1,0 +1,1 @@
+- An import of whole entries and a save of one of them no longer wait for each other until the database ends one of them.
