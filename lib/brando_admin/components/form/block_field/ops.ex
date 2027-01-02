@@ -3606,7 +3606,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
     new = for {uid, :inserted} <- state.statuses, not known?(base, uid), do: uid
     sources = state.sources |> Map.take(new) |> Map.merge(base.sources)
-    %{base | keys: keys, sources: sources, synced?: state.synced?}
+    %{base | keys: keys, sources: sources, synced?: base.synced? or state.synced?}
   end
 
   defp clamp(:end, list), do: length(list)
