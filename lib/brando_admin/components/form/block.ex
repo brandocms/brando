@@ -54,6 +54,7 @@ defmodule BrandoAdmin.Components.Form.Block do
   alias Brando.Tracing
   alias Brando.Utils
   alias Brando.Villain.Blocks.GalleryObjectOverride
+  alias Brando.Villain.StoredMedia
   alias BrandoAdmin.Components.Assets.MediaField
   alias BrandoAdmin.Components.Form.Block.Events
   alias BrandoAdmin.Components.Form.Block.LiquidPreview
@@ -185,10 +186,13 @@ defmodule BrandoAdmin.Components.Form.Block do
   def update(%{event: "update_block_var"} = params, socket) do
     %{var_key: var_key, var_type: var_type, data: data} = params
 
-    socket
-    |> update_changeset_data_block_var(var_key, var_type, data, params[:var_index])
-    |> update_liquex_block_var(var_key, var_type, data)
-    |> then(&{:ok, &1})
+    socket =
+      socket
+      |> update_changeset_data_block_var(var_key, var_type, data, params[:var_index])
+      |> update_liquex_block_var(var_key, var_type, data)
+
+    # Its pictures are others, and its id is the same: nothing in the form says so
+    {:ok, if(var_type == :gallery, do: maybe_reload_or_update_live_preview(socket, true, false), else: socket)}
   end
 
   def update(%{event: "update_table_media", row_key: row_key, var_key: var_key, field: fk, value: id}, socket) do
@@ -2472,92 +2476,8 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> Brando.Utils.apply_changes_recursively()
     |> reset_empty_vars(has_vars?, is_root)
     |> reset_table_rows(has_table_rows?, is_root)
-    |> ensure_gallery_associations_loaded(is_root)
-    |> Brando.Villain.render_block(entry, skip_children: true, annotate_blocks: true)
-  end
-
-  # Ensure gallery objects have their image/video associations loaded for live preview
-  # This only modifies the struct for rendering - never touches the persistence changeset
-  defp ensure_gallery_associations_loaded(block, true) do
-    case get_in(block, [Access.key(:block), Access.key(:refs)]) do
-      nil ->
-        block
-
-      %Ecto.Association.NotLoaded{} ->
-        block
-
-      refs when is_list(refs) ->
-        put_in(block, [Access.key(:block), Access.key(:refs)], load_galleries_in_refs(refs))
-
-      _ ->
-        block
-    end
-  end
-
-  defp ensure_gallery_associations_loaded(block, false) do
-    case Map.get(block, :refs) do
-      nil -> block
-      %Ecto.Association.NotLoaded{} -> block
-      refs when is_list(refs) -> Map.put(block, :refs, load_galleries_in_refs(refs))
-      _ -> block
-    end
-  end
-
-  defp load_galleries_in_refs(refs) do
-    Enum.map(refs, fn ref ->
-      case Map.get(ref, :gallery) do
-        nil -> ref
-        %Ecto.Association.NotLoaded{} -> ref
-        gallery -> Map.put(ref, :gallery, load_gallery_objects(gallery))
-      end
-    end)
-  end
-
-  defp load_gallery_objects(gallery) do
-    case Map.get(gallery, :gallery_objects) do
-      nil -> gallery
-      %Ecto.Association.NotLoaded{} -> gallery
-      objects when is_list(objects) -> Map.put(gallery, :gallery_objects, Enum.map(objects, &load_media/1))
-      _ -> gallery
-    end
-  end
-
-  defp load_media(obj) do
-    obj
-    |> maybe_load_image()
-    |> maybe_load_video()
-  end
-
-  defp maybe_load_image(obj) do
-    case {Map.get(obj, :image_id), Map.get(obj, :image)} do
-      {nil, _} ->
-        obj
-
-      {_, %{id: _}} ->
-        obj
-
-      {image_id, _} ->
-        case Brando.Images.get_image(image_id) do
-          {:ok, image} -> Map.put(obj, :image, image)
-          _ -> obj
-        end
-    end
-  end
-
-  defp maybe_load_video(obj) do
-    case {Map.get(obj, :video_id), Map.get(obj, :video)} do
-      {nil, _} ->
-        obj
-
-      {_, %{id: _}} ->
-        obj
-
-      {video_id, _} ->
-        case Brando.Videos.get_video(video_id) do
-          {:ok, video} -> Map.put(obj, :video, video)
-          _ -> obj
-        end
-    end
+    |> StoredMedia.known()
+    |> Brando.Villain.render_block(StoredMedia.known(entry), skip_children: true, annotate_blocks: true)
   end
 
   defp maybe_update_rendered_at(%Changeset{changes: %{rendered_html: _}} = changeset) do
