@@ -497,7 +497,15 @@
     color: var(--brando-attention-ink);
   }
 
+  .draft-recovery-panel {
+    overflow: clip;
+  }
+
+  /* In sight however long the text above it is, and over the faces in the corner */
   .draft-panel-footer {
+    position: sticky;
+    bottom: 45px;
+    z-index: 2;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -505,8 +513,15 @@
     gap: 12px;
     padding: 16px 24px;
     border-top: 1px solid var(--draft-line);
-    border-radius: 0 0 10px 10px;
     background: var(--brando-surface-shaded);
+
+    &::after {
+      content: '';
+      position: absolute;
+      inset: 100% 0 auto;
+      height: 45px;
+      background: inherit;
+    }
 
     .draft-actions {
       justify-content: flex-end;
@@ -566,8 +581,11 @@
   }
 }
 
-@media (max-width: 540px) {
-
+/* No faces there (`.presences`) */
+@media (max-width: 600px) {
+  .draft-recovery .draft-panel-footer {
+    bottom: 0;
+  }
 }
 
 .draft-page-over,

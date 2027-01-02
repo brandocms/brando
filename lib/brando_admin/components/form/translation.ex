@@ -96,7 +96,7 @@ defmodule BrandoAdmin.Components.Form.Translation do
       acknowledged: [],
       shown: entry,
       told: [],
-      moved?: false,
+      moved: nil,
       ai?: false
     }
   end
@@ -139,9 +139,9 @@ defmodule BrandoAdmin.Components.Form.Translation do
       # What the form is without anybody's unsaved changes, for what it gets next
       shown: payload || entry,
       # What came in since the form opened, or was saved: where there is something to go
-      # through, and whether blocks or rows have moved
+      # through, and that blocks or rows have moved, each with the version it came in
       told: [],
-      moved?: false,
+      moved: nil,
       # Translate with AI (`Form.TranslationFill`), where AI is configured
       ai?: ai?(member)
     }
@@ -156,22 +156,26 @@ defmodule BrandoAdmin.Components.Form.Translation do
       previous = before.assigns.translation
       [then, now] = for version <- [previous.pending, state.pending], do: item_digests(version)
       [was, is] = for %{shown: shown} <- [previous, state], do: structure(shown, state.schema)
-      told = for place <- previous.told, do: place.path
+      told = Map.new(previous.told, &{&1.path, &1.version})
       blocks = for %{name: name} <- assigns.form_blueprint.blocks, do: SharedText.block_state(socket, name)
 
       told =
         for %{path: path} = item <- state.items,
-            path in told or then[path] != now[path],
+            version = came_in(then[path] == now[path], told[path], id),
             to = to(socket, item.target),
-            do: %{path: path, label: item.base_label, place: place(item.target, blocks), to: to}
+            do: %{path: path, version: version, label: item.base_label, place: place(item.target, blocks), to: to}
 
-      assign(socket, :translation, %{state | told: told, moved?: previous.moved? or was != is})
+      assign(socket, :translation, %{state | told: told, moved: came_in(was == is, previous.moved, id)})
     else
       socket
     end
   end
 
   def tell(socket, _before), do: socket
+
+  # The version that what is the same came in, if it did, or the one there is now
+  defp came_in(true = _same?, before, _now), do: before
+  defp came_in(false, _before, now), do: now
 
   defp place({:block, uid, _module, _rest}, blocks), do: Enum.find_value(blocks, &(&1 && TypedOver.place(&1, uid)))
   defp place(_target, _blocks), do: nil
@@ -209,16 +213,25 @@ defmodule BrandoAdmin.Components.Form.Translation do
   defp item_digests(_version), do: %{}
 
   @doc """
-  This editor has saved the translation: nothing is reviewed in what they have next. What
-  came in after their page was last drawn they haven't been told of yet.
+  This editor has saved the translation: nothing is reviewed in what they have next.
   """
   def saved(%{assigns: %{translation: %{} = state} = assigns} = socket) do
-    drawn? = match?(%{version_id: id} when id == state.applied_version_id, assigns[:translation_review])
-    state = if drawn?, do: %{state | told: [], moved?: false}, else: state
-    assign(socket, :translation, %{state | acknowledged: []})
+    socket |> assign(:translation, %{state | acknowledged: []}) |> stored(assigns[:translation_review][:version_id])
   end
 
   def saved(socket), do: socket
+
+  @doc """
+  The translation has been saved, here or on another page, which was drawn with `version`: what
+  came in with that one is in the entry. The editor hasn't been told yet of what came later.
+  """
+  def stored(%{assigns: %{translation: %{told: told, moved: moved} = state}} = socket, version)
+      when is_integer(version) do
+    told = Enum.filter(told, &(&1.version > version))
+    assign(socket, :translation, %{state | told: told, moved: if(moved && moved > version, do: moved)})
+  end
+
+  def stored(socket, _version), do: socket
 
   defp ai?(%{role: :target, synchronized: true}), do: Brando.AI.configured?()
   defp ai?(_member), do: false
@@ -540,8 +553,8 @@ defmodule BrandoAdmin.Components.Form.Translation do
 
   @doc """
   The line that says what came in from the source while the form was open. A name goes when
-  its editor has been there, and the whole line at the save. The element around it is always
-  there, as that of the other notices (`Form.LooseRows`).
+  its editor has been there, and the whole line at the save, by whoever it is. The element
+  around it is always there, as that of the other notices (`Form.LooseRows`).
   """
   def source_changes(assigns) do
     ~H"""
@@ -560,7 +573,7 @@ defmodule BrandoAdmin.Components.Form.Translation do
               />
             </h2>
             <p>
-              <%= if @state.moved? do %>
+              <%= if @state.moved do %>
                 {gettext("Blocks or rows have been added, moved or removed.")}
               <% end %>
               {gettext("It is in the form, and is saved with the translation.")}
@@ -572,7 +585,7 @@ defmodule BrandoAdmin.Components.Form.Translation do
     """
   end
 
-  defp told?(state), do: state != nil and (state.told != [] or state.moved?)
+  defp told?(state), do: state != nil and (state.told != [] or state.moved != nil)
 
   attr :state, :map, required: true
   attr :form_name, :string, required: true

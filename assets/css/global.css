@@ -650,6 +650,12 @@ h3 {
   position: relative;
 }
 
+/* Out of the page from the first moment: as an item of the body it took its width from the
+   page, and had all of it laid out anew twice */
+[data-tippy-root] {
+  position: absolute;
+}
+
 .tippy-box {
   background-color: var(--brando-ink);
   color: var(--brando-surface-subform);

@@ -93,6 +93,22 @@ test.describe('While a colleague changes the list around it', () => {
     })
   }
 
+  test('one who only reads has what they read where it was', async ({ page: ann, secondUserPage: bo }) => {
+    await open(ann, bo, 20, [])
+    const read = ann.locator(`[id="${await roots(ann).nth(12).getAttribute('id')}"]`)
+    await read.scrollIntoViewIfNeeded()
+    const before = await place(read)
+    const stays = async count => {
+      await expect(roots(ann)).toHaveCount(count)
+      await expect.poll(async () => Math.abs(await place(read) - before)).toBeLessThanOrEqual(1)
+    }
+    const add = await readyToAdd(bo, roots(bo).first().locator('.block-plus').first())
+    await add()
+    await stays(21)
+    await fromMenu(roots(bo).nth(1), 'Delete')
+    await stays(20)
+  })
+
   test('a text that is being composed goes on', async ({ page: ann, secondUserPage: bo }) => {
     await open(ann, bo, 1, ['Rich Text Article'])
     const text = roots(ann).nth(1).locator('[data-tiptap-type="block"]')
@@ -105,7 +121,7 @@ test.describe('While a colleague changes the list around it', () => {
     await expect(roots(ann)).toHaveCount(3)
     await ime.send('Input.insertText', { text: '語' })
     await ann.keyboard.type('!')
-    await expect(roots(ann).nth(2).locator('[data-tiptap-type="block"] [contenteditable=true]')).toHaveText('語!Article content goes here')
+    await expect(roots(ann).nth(2).locator('[data-tiptap-type="block"] [contenteditable=true]')).toHaveText('Article content goes here語!')
   })
 
   test('a heading, and a text in a section, are written to their end', async ({ page: ann, secondUserPage: bo }) => {

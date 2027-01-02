@@ -3,15 +3,25 @@
   display: none;
 }
 
+/* Above the faces in the corner (`.presences`), and the toasts come above it (`.toast-stack`) */
 .upload-manager-drawer {
   position: fixed;
+  anchor-name: --upload-manager;
   right: 15px;
-  bottom: 15px;
+  bottom: 45px;
   z-index: 1100;
-  width: 320px;
+  width: 340px;
+  max-width: calc(100vw - 30px);
+  overflow: clip;
   background-color: var(--brando-surface);
-  border: 1px solid var(--brando-ink);
-  font-size: var(--brando-text-lg);
+  border: 1px solid var(--brando-line);
+  border-radius: 6px;
+  box-shadow: var(--brando-shadow-lg);
+  font-size: var(--brando-text-md);
+
+  @media (max-width: 600px) {
+    bottom: 15px;
+  }
 
   header {
     display: flex;
@@ -21,14 +31,14 @@
     padding: 8px 12px;
     cursor: pointer;
     user-select: none;
-    border-bottom: 1px solid var(--brando-ink);
+    border-bottom: 1px solid var(--brando-line);
 
     .title {
       font-weight: 500;
     }
 
     .count {
-      opacity: 0.6;
+      color: var(--brando-muted);
       font-variant-numeric: tabular-nums;
     }
   }
@@ -52,7 +62,7 @@
     padding: 8px 12px;
 
     + .upload-item {
-      border-top: 1px solid var(--brando-input-border);
+      border-top: 1px solid var(--brando-line);
     }
 
     .meta {
@@ -69,7 +79,7 @@
       }
 
       .processing-label {
-        opacity: 0.6;
+        color: var(--brando-muted);
         flex-shrink: 0;
       }
 

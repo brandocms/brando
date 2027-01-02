@@ -501,7 +501,7 @@ defmodule BrandoAdmin.Components.Form do
   # Another tab saved the entry (`{:entry_saved, …}` in LiveView.Form): the
   # fields this editor has not edited take the saved values.
   def update(%{event: "take_saved_entry"} = message, socket),
-    do: {:ok, take_saved_entry(socket, Map.take(message, [:confirmed]))}
+    do: {:ok, socket |> Translation.stored(message[:version]) |> take_saved_entry(Map.take(message, [:confirmed]))}
 
   # The editor's permissions changed (`BrandoAdmin.Authorization`): the
   # fields draw again, and inputs that keep read decisions decide anew.
@@ -3799,7 +3799,8 @@ defmodule BrandoAdmin.Components.Form do
            tab: BrandoAdmin.Presence.tab(),
            user_id: socket.assigns.current_user.id,
            node: node(),
-           confirmed: confirmed
+           confirmed: confirmed,
+           version: save.version
          }}
       )
     end
@@ -4726,8 +4727,13 @@ defmodule BrandoAdmin.Components.Form do
             </div>
           </div>
 
-          <TabNotice.closed :if={@closed?} id={"#{@id}-closed"} />
-          <TabNotice.deleted :if={@deleted && !@closed?} id={"#{@id}-deleted"} deleted={@deleted} />
+          <%!-- The element is always there, and the lines come in it. With a new one in
+                between, LiveView takes out all that is below it and puts it in again, and the
+                browser no longer knows what to keep in its place. --%>
+          <div id={"#{@id}-lines"} class="tab-notice-lines">
+            <TabNotice.closed :if={@closed?} id={"#{@id}-closed"} />
+            <TabNotice.deleted :if={@deleted && !@closed?} id={"#{@id}-deleted"} deleted={@deleted} />
+          </div>
 
           <.live_component
             :if={@layout == :entry}
@@ -6834,7 +6840,8 @@ defmodule BrandoAdmin.Components.Form do
               save_target: [:save, :save_redirect_target]
             )
   defp saved_entry(socket, entry, save) do
-    save = record_written_rows(socket, entry, save)
+    version = socket.assigns[:translation_review][:version_id]
+    save = socket |> record_written_rows(entry, save) |> Map.put(:version, version)
     %{schema: schema, current_user: current_user} = save
 
     {socket, save} = render_failed_after_save(socket, entry, save)
