@@ -270,7 +270,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     name = &Map.get(state.sources, &1, &1)
     own = if state.synced?, do: Map.new(new, &{name.(&1), &1}), else: %{}
 
-
     # Not one that the new one is in by now: it would go with that
     taken =
       for {stored, :persisted} <- state.statuses,
@@ -295,6 +294,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
     state
   end
+
+  @doc "Whether a block that is stored has the `name` (`sources`)."
+  @spec stored?(t(), String.t()) :: boolean()
+  def stored?(%__MODULE__{sources: sources, statuses: statuses}, name),
+    do: Enum.any?(statuses, fn {uid, status} -> status == :persisted and Map.get(sources, uid, uid) == name end)
 
   # A block's lists of rows, and the field that names one. A row has its name from
   # when it is made, whatever ID it gets.

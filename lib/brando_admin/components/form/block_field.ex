@@ -2535,7 +2535,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     do: Enum.reduce(found.ops, ops, &Ground.next!(&2, Ops.keyed(&2, &1), own_operation(socket)))
 
   # A block of the revision with work in it, that somebody has taken out of the entry
-  # since, comes back with that work, as a new one
+  # since, comes back with that work, as a new one. Where a translation has it again, only
+  # what has work in it does, and what that is in: the draft says nothing of the rest
   defp bring_back(%{block: %{uid: uid}} = row, {ops, edits, brought}, draft, socket) do
     held = Ops.from_entry_blocks([row])
     {own, rest} = Map.split(edits, [uid | Ops.descendants(held, uid)])
@@ -2546,12 +2547,23 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       socket = assign(socket, :entry_blocks, [row])
       found = edits_again(socket, draft, own, held)
       params = socket |> root_changeset(made(held, found, socket), uid) |> Ops.snapshot()
+      again? = ops.synced? and Ops.stored?(ops, Map.get(row.block, :sync_uid) || uid)
+      params = if again?, do: Map.update!(params, "block", &with_work(&1, own)), else: params
       new = params |> strip_row_ids() |> Map.update!("block", &as_new_block(&1, socket))
       at = min(row.sequence || length(ops.order), length(ops.order))
 
       {Ground.next!(ops, {:insert, new["block"]["uid"], at, new}, own_operation(socket)), rest,
        [%{found | ops: []} | brought]}
     end
+  end
+
+  defp with_work(block, own) do
+    Map.update(block, "children", [], fn children ->
+      for child <- children,
+          child = with_work(child, own),
+          child["children"] != [] or is_map_key(own, child["uid"]),
+          do: child
+    end)
   end
 
   # A draft's `edits`, as ops on `now`, with what stays in it
