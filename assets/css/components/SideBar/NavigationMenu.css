@@ -25,6 +25,12 @@
   }
 }
 
+/* As high as the page, and never moved by what comes in beside it. The browser held on to
+   it, and let what one reads go down when something came in above. */
+#brando-nav {
+  overflow-anchor: none;
+}
+
 #navigation {
   /* Room for the content language row fixed to the foot of the sidebar. */
   @space padding-bottom 56px;
