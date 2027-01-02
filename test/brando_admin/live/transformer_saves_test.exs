@@ -277,7 +277,7 @@ defmodule BrandoAdmin.TransformerSavesTest do
 
   describe "the save without blocks" do
     # The browser sends each `b:submit`'s token once; the same token again
-    # is a save that wrote already, and the save with blocks ignores it
+    # is a save that wrote already
     test "does not write again for a token already used", %{conn: conn, article: article} do
       form = open(conn, article, "without blocks")
       token = save(form, [{["album", "title"], "Saved once"}])

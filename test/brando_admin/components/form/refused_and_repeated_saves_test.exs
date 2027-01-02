@@ -35,7 +35,7 @@ defmodule BrandoAdmin.Components.Form.RefusedAndRepeatedSavesTest do
     |> Component.assign(:current_user, ctx.user)
     |> Component.assign(:form_blueprint, Brando.Content.Palette.__form__(:default))
     |> Component.assign(:form, Phoenix.Component.to_form(Ecto.Changeset.change(ctx.palette)))
-    |> Component.assign(:has_blocks?, false)
+    |> Component.assign(has_blocks?: false, block_changesets: %{}, collected_blocks: %{})
     |> Component.assign(:processing, true)
     |> Component.assign(:save_redirect_target, :self)
     |> Component.assign(:live_preview_active?, false)

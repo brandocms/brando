@@ -264,12 +264,17 @@ defmodule BrandoAdmin.Components.Form.Block.LiquidPreview do
   # Only a parent render supplies a child's forloop. The block form also
   # keeps its original sequence when the editor moves it. A dynamic key
   # such as block[field_name] can resolve to sequence.
-  def reads_position?(%{translations: texts, code: code}, belongs_to) when map_size(texts) > 0 do
+  def reads_position?(%{type: :heex, code: code}, belongs_to), do: position_in?(code, belongs_to)
+
+  def reads_position?(%{translations: texts, code: code}, belongs_to) when map_size(texts) > 0,
+    do: position_in?(code, belongs_to)
+
+  def reads_position?(_module, _belongs_to), do: false
+
+  defp position_in?(code, belongs_to) do
     (belongs_to == :multi and Regex.match?(~r/\bforloop\b/, code)) or
       Regex.match?(~r/\bblock(?:\.sequence\b|\[\s*(?:['"]sequence['"]\s*\]|[^\s'"\]]))/, code)
   end
-
-  def reads_position?(_module, _belongs_to), do: false
 
   def translation_context(assigns, changeset) do
     module = %{translations: assigns.module_translations, class: assigns.module_class}
@@ -284,10 +289,15 @@ defmodule BrandoAdmin.Components.Form.Block.LiquidPreview do
     Liquex.Error -> nil
   end
 
-  defp add_forloop(context, %{belongs_to: :multi, list_index: index, list_count: count}),
-    do: Liquex.Context.assign(context, "forloop", %{"index" => index + 1, "index0" => index, "count" => count})
+  defp add_forloop(context, assigns) do
+    if forloop = forloop(assigns), do: Liquex.Context.assign(context, "forloop", forloop), else: context
+  end
 
-  defp add_forloop(context, _assigns), do: context
+  @doc "What a template reads of its block's place in a multi block."
+  def forloop(%{belongs_to: :multi, list_index: index, list_count: count}),
+    do: %{"index" => index + 1, "index0" => index, "count" => count}
+
+  def forloop(_assigns), do: nil
 
   # Only a direct translation and its named arguments. The editor never
   # executes the rest of a template's logic or a project's filters.
