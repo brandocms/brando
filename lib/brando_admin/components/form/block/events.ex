@@ -468,6 +468,12 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
     {:halt, socket}
   end
 
+  # What a page tells of by itself when a colleague's change reaches one of its hidden
+  # inputs (`Brando.PublishInput`) is nobody's edit, and the block has it. Drawn with what
+  # the page posts, a text that was refused would look taken. A page that is older than
+  # this word says "true" of that and of a choice.
+  def handle_block_event("validate_block", %{"_publish_input" => "nobody"}, socket), do: {:halt, socket}
+
   def handle_block_event("validate_block", %{"_target" => _target, "child_block" => params} = event, socket) do
     {params, params_target} = params |> SharedText.overlay_block(socket) |> settle_posted(event, socket)
     form = socket.assigns.form
@@ -521,7 +527,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
       )
 
     socket
-    |> Block.assign_block_form(updated_form, target: edited(event, params_target), stamp: stamp(event))
+    |> Block.assign_block_form(updated_form, target: params_target, stamp: stamp(event))
     |> assign(:form_has_changes, updated_form.source.changes !== %{})
     |> Block.maybe_update_liquex_block_var(params_target, params)
     |> Block.maybe_update_live_preview_block(whole?)
@@ -619,7 +625,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
       )
 
     socket
-    |> Block.assign_block_form(updated_form, target: edited(event, params_target), stamp: stamp(event))
+    |> Block.assign_block_form(updated_form, target: params_target, stamp: stamp(event))
     |> assign(:form_has_changes, updated_form.source.changes !== %{})
     |> Block.maybe_update_liquex_block_var(params_target, params)
     |> Block.maybe_update_container(params_target)
@@ -837,12 +843,6 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   # With what the page says of what was typed, for the session to judge (`Flush.unseen?/5`)
   defp stamp(event),
     do: with(%{} = stamp <- SharedText.identity(event), do: Map.put(stamp, :typed, TypedInput.unstored(event)))
-
-  # What a page tells of by itself when a colleague's change reaches one of its hidden
-  # inputs (`Brando.PublishInput`) is nobody's edit: such an event names no input. A page
-  # that is older than this word says "true" of that and of a choice.
-  defp edited(%{"_publish_input" => "nobody"}, _target), do: []
-  defp edited(_event, target), do: target
 
   # PublishInput echoes a server change that may have been superseded by
   # another pick or removal. Only a direct edit can override that choice.
