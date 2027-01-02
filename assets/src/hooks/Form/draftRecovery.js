@@ -18,15 +18,15 @@ function showDraftPayload() {
 export const DraftPayload = { mounted: showDraftPayload, updated: showDraftPayload }
 
 const isRich = input => input.classList?.contains('tiptap-text')
-const isPlain = input => input.matches?.(`${TEXTS}, input[type=number]`)
 // One that is typed together is its editors' (`brandoText`)
-const isText = input => (isRich(input) || isPlain(input)) && !input.brandoText
+const isText = input => (isRich(input) || input.matches?.(`${TEXTS}, input[type=number]`)) && !input.brandoText
 
-// A colleague's text in an input its editor is still in
+// What a colleague has in an input, which its editor can still be in. A date, a colour and
+// code are drawn by their widgets too (`brando:heard`).
 const showIn = (input, value) => {
-  if (!isText(input)) return
+  if (input.brandoText) return
   if (isRich(input)) {
-    pendingInputs.releaseRichChange(input)
+    pendingInputs.answered(input)
     draw(input, value)
     input.closest('[phx-hook="Brando.TipTap"]')?.dispatchEvent(new CustomEvent('brando:tiptap:sync'))
     return
@@ -142,20 +142,11 @@ export default function draftRecovery(hook) {
   // is chosen with what there is before one's eyes.
   const says = input => isText(input) ? buffer.says(input) : null
 
-  const show = (input, value, again) => {
-    if (again || !inUse(input)) showIn(input, value)
-    else note(input, value)
-  }
-
   // `part`: the page holds more than this
   const send = ({ number, inputs, part } = buffer.again()) => {
-    const sequence = hook.$form.brandoInputRevision
     // Pushed from an empty element: a push locks its element until the reply,
     // and a lock around the block fields drops blocks LiveView adds meanwhile
     const source = hook.el.querySelector(':scope > [data-draft-capture]')
-    source?.addEventListener('phx:push', ({ detail }) => {
-      detail.loadingComplete?.then(() => pendingInputs.recovered(hook.$form, sequence))
-    }, { once: true })
     if (source) hook.js().push(source, 'unstored', { value: { inputs, push: number, part } })
   }
 
@@ -257,6 +248,15 @@ export default function draftRecovery(hook) {
   window.addEventListener('phx:update', onPatch)
   hook.handleEvent('b:recovery', event => {
     if (!ours(event)) return
+    const { unheardInputs: unheard, inputs: typed } = buffer
+    const instead = new Set()
+    // Its editor goes on with their own in the text they are in, unless the page is back
+    const show = (input, value, back) => {
+      if (!back && isText(input) && inUse(input)) return note(input, value)
+      instead.add(input)
+      showIn(input, value)
+    }
+    if (event.answers) buffer.answered(event.answers, show)
     if (event.stored || event.saved) buffer.stored(event.stored, event.keep)
     if (event.stored >= back) back = 0
     if (event.forget) buffer.release(event.forget, event.stamps, event.shows, show)
@@ -275,10 +275,19 @@ export default function draftRecovery(hook) {
     giveTheirs()
     tryAgain()
     showPending()
+    // No reply to a change will come for these, and a shared text is asked for
+    // (`textSession.js`). A widget draws what the server has once its own is stored, or at
+    // once where that hasn't gone in (`instead`).
+    const heard = unheard.filter(input => !buffer.unheard(input))
+    heard.forEach(pendingInputs.answered)
+    for (const input of new Set([...heard, ...typed.filter(input => !buffer.keeps(input))])) {
+      input.dispatchEvent(new CustomEvent('brando:heard', { bubbles: true, detail: { instead: instead.has(input) } }))
+    }
   })
   // The form before this one went as LiveView drew the page again, with typing
   // in it that isn't stored
-  if (buffer.waiting) send()
+  const before = buffer.again()
+  if (before.inputs.length) send(before)
 
   return {
     get waiting() { return buffer.waiting },
@@ -303,6 +312,10 @@ export default function draftRecovery(hook) {
       return true
     },
     follows: buffer.follows,
+    takenBack(input) {
+      buffer.takenBack(input)
+      showPending()
+    },
     // A push that is not LiveView's own of a form's change: its number
     number: () => buffer.number(),
     // Returns what goes along with it (`says`)
@@ -325,10 +338,10 @@ export default function draftRecovery(hook) {
     },
     disconnected() {
       hook.js().addClass(hook.el, 'draft-offline')
-      leave()
       away = true
       back = Infinity
       buffer.lost()
+      pendingInputs.lost()
       showPending()
     },
     reconnected() {

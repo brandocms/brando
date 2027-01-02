@@ -321,7 +321,21 @@ its changes reach the session as registers or block ops.
    named `transformer_item[…]`, go by the list and the row the card is of
    (`data-list`, `data-card`). Any other input isn't held. Each push has a
    number (`__entry_push`); `b:recovery` says up to which one everything is
-   stored. After a change that a push brought, send the form `push_received` with
+   stored. A page that is back is drawn with what was saved first, so until the server
+   has answered about an input the page keeps what it has in it, whatever is drawn
+   (`unheard`, asked by `pendingInputs.js`), and a shared text isn't asked for before that
+   (`brando:heard`). A widget with a face of its own, as a date or code, goes on showing what
+   was done in it until that is stored (`keeps`), and then what is drawn: the form can be drawn
+   with an earlier change after a later one, also on a line that is only slow. Don't decide by the time that
+   has gone since the typing. That something is stored is no answer: a colleague can have
+   changed it since. Whoever takes the inputs answers in the same diff as taking them
+   (`TypedInput.answers/3`): of each only whether it has gone in, and not when it can't tell.
+   Don't send what is there instead: LiveView has drawn it, and the page shows what it drew
+   last. A widget in a `phx-update="ignore"` draws that from its own data
+   (`brando:heard`, `detail.instead`). What is typed
+   until a shared text is there goes in it then (`plainText.js`, `TipTap/carryOver.js`): keep
+   the old editor in the page for so long, and let no save go before the new one has the text.
+   After a change that a push brought, send the form `push_received` with
    its number, after the messages the change itself goes by, or the page holds it
    forever, or lets go of it before the session has it: a hook that sends typing in an event of its own
    takes the number from `brandoPush` on the form's element, as

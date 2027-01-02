@@ -1,5 +1,6 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV, awaitBlockDebounce, awaitBlockShip } from '../../utils'
+import { replies } from '../../test-support/latency'
+import { syncLV, awaitBlockDebounce, awaitBlockShip, caretTo, entrySaved } from '../../utils'
 
 // Multi-user block sync: two logged-in users (two browser contexts sharing
 // one sandbox session) editing the same entry.
@@ -136,6 +137,47 @@ test.describe('Multi-user block sync', () => {
       await expect(secondUserPage.locator('[data-tiptap-type="block"] .tiptap-text').first()).toHaveValue(/Rewritten live by A/)
       await secondUserPage.locator('[data-tiptap-type="block"] .tiptap-activate').first().click()
       await expect(secondUserPage.locator('[data-tiptap-type="block"] [contenteditable=true]').first()).toHaveText('Rewritten live by A')
+    })
+  }
+
+  // LiveView draws in a copy of what waits for an answer, and the page gets it after that
+  for (const [waits, typedIn, stored] of [['the block', 'Role', 'one by Bo'], ['the field itself', 'Name', 'one by Ann']]) {
+    test(`what came while ${waits} waited for an answer shows when its editor leaves`, async ({ page: ann, secondUserPage: bo }) => {
+      const socket = await replies(ann)
+      const cell = (page, name) => page.locator('.table-rows .table-row').getByRole('textbox', { name })
+      const response = await ann.request.post('/e2e/drafts/long-page', { data: { count: 1, modules: ['Person List'] } })
+      const url = `/admin/pages/update/${(await response.json()).id}`
+      await ann.goto(url)
+      await syncLV(ann)
+      await ann.getByTestId('add-table-row').click()
+      await cell(ann, 'Name').fill('one')
+      await syncLV(ann)
+      const written = entrySaved(ann)
+      await ann.keyboard.press('ControlOrMeta+s')
+      await written
+      for (const page of [ann, bo]) {
+        await page.goto(url)
+        await syncLV(page)
+      }
+
+      const isBos = message => message.includes('one by Bo')
+      const came = socket.received(isBos)
+      socket.hold()
+      await cell(bo, 'Name').fill('one by Bo')
+      await cell(bo, 'Name').blur()
+      await came
+      const sent = socket.sent(message => message.includes('validate_block'))
+      await cell(ann, typedIn).click()
+      await ann.keyboard.press(caretTo.lineEnd)
+      await ann.keyboard.type(' by Ann')
+      await cell(ann, 'Name').click()
+      await sent
+      socket.releaseThrough(isBos)
+      await expect(ann.locator('form[phx-change=validate_block][data-phx-ref-lock]')).toHaveCount(1)
+      socket.release()
+      await syncLV(ann)
+      await ann.getByLabel('URI', { exact: true }).click()
+      for (const page of [ann, bo]) await expect(cell(page, 'Name')).toHaveValue(stored)
     })
   }
 

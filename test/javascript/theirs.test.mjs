@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
-import { drawing, forget, giveBack, leave, note, own, typedSince } from '../../assets/src/Presence/theirs.js'
+import { drawing, forget, giveBack, leave, lost, note, own, typedSince } from '../../assets/src/Presence/theirs.js'
 
 const attributes = (attrs = { 'phx-debounce': '120' }) =>
   ({ attrs, getAttribute(name) { return this.attrs[name] ?? null }, setAttribute(name, value) { this.attrs[name] = String(value) } })
@@ -224,4 +224,17 @@ test('an input nobody is in and one that is gone are left alone', () => {
   focus()
   give()
   assert.deepEqual([still.value, gone.value], ['still', 'gone'])
+})
+
+test('what was noted before the connection was lost is not shown after it', () => {
+  const title = input('')
+  const { focus, give } = page()
+  focus(title)
+  type(title, 'by A')
+  type(title, 'by Ann')
+  drawing(title, server('by A'))
+  lost()
+  focus()
+  give()
+  assert.equal(title.value, 'by Ann')
 })

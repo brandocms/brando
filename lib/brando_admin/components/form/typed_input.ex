@@ -159,6 +159,23 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
     Map.put(input, :over, if(is_binary(shown) and one?, do: shown))
   end
 
+  @doc """
+  What the page is told of the inputs it sent, once they have been taken: the key and stamp of
+  each, and whether it has gone in as it was sent (`in?`). When it hasn't, somebody else's is
+  there, and the page shows what it has been drawn with. It hears of its own when `apart` is
+  in a draft.
+
+  In the same answer as the change itself: a colleague's that comes after is drawn after it.
+  """
+  def answers(inputs, apart, in?) do
+    apart = for {input, _edits} <- apart, %{"key" => key} <- input.sent, do: key
+
+    for %{sent: sent, list: list} = input <- inputs,
+        %{"key" => key, "stamp" => stamp} <- sent,
+        key not in apart,
+        do: [key, stamp, list != nil or in?.(input)]
+  end
+
   @doc "A value as an input shows it, which is the same typed and stored."
   def displayed(nil), do: ""
   def displayed(value) when is_binary(value), do: String.replace(value, "\r\n", "\n")

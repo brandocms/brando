@@ -4,6 +4,7 @@ import { createDocument } from '@tiptap/core'
 import { EditorState, Selection } from '@tiptap/pm/state'
 import { readFootnoteLabels, renumberFootnotes } from '../../components/TipTap/extensions/Footnote'
 import { captureRange, mapRange } from '../../components/TipTap/selection'
+import { carryOver } from '../../components/TipTap/carryOver'
 import { linkClass } from '../../components/TipTap/extensions/Link'
 import { normalizeUrl } from '../../components/TipTap/urlPolicy'
 import { resolveCapabilities } from '../../components/TipTap/config'
@@ -11,6 +12,7 @@ import { defaultLabels } from '../../components/TipTap/labels'
 import { write } from '../../Presence/drawn'
 import pending from '../../Presence/pending'
 import { inUse } from '../../Presence/theirs'
+import { unheard } from '../../Presence/unstored'
 import RichTextPreview from './preview'
 import visitBlock from '../Form/visitBlock'
 import { ONE_INPUT } from '../Form/oneInput'
@@ -119,31 +121,56 @@ export default app => ({
       // Children can mount before the containing Form hook.
       queueMicrotask(() => {
         const session = this._sessionRoot.brandoSession
-        if (this._destroyed || this._instance || this._input.brandoText?.tiptap === this) return
+        if (this._destroyed || (this._instance && !this._goes) || this._input.brandoText?.tiptap === this) return
         this._session = session
+        if (this._goes) this._before ??= this._editor?.getHTML()
         if (!session?.bind(this._input, this)) this.startEditor()
       })
     } else this.startEditor()
   },
 
-  restartEditor() {
+  // The editor stays until the next one is there, and can be written in: for a shared text
+  // that is when the server has answered. But not when its input is another row's now, or
+  // the text is another.
+  restartEditor({ afresh = false } = {}) {
     if (this._destroyed || this._preview) return
-    const focused = this._editor?.isFocused
-    if (focused) this._restoreSelection = { from: this._editor.state.selection.from, to: this._editor.state.selection.to }
-    if (this._instance) unmount(this._instance)
-    this._editor = this._instance = this._collaboration = null
     this._session?.release(this._input)
     this._session = null
+    this._collaboration = null
     this._unsupported = false
-    this._activating = focused || this._activating
+    this._goes = !!this._instance
+    if (afresh) this.stopEditor()
     this.mount()
   },
 
+  // Gives what was in it, and what it had `before` it began to wait for the next
+  stopEditor() {
+    const editor = this._editor
+    const last = editor && { html: editor.getHTML(), doc: editor.getJSON(), before: this._before }
+    if (editor?.isFocused) {
+      const { from, to } = editor.state.selection
+      this._restoreSelection = { from, to }
+      this._activating = true
+    }
+    if (this._instance) unmount(this._instance)
+    this._editor = this._instance = this._before = null
+    this._goes = false
+    return last
+  },
+
+  // What is being composed in the editor comes first
+  whenComposed(action) {
+    if (this._editor?.view.composing) this.el.addEventListener('compositionend', () => queueMicrotask(action), { once: true })
+    else action()
+  },
+
   startEditor(collaboration, unsupported = false, onReady) {
+    const last = this.stopEditor()
     this._collaboration = collaboration
     this._unsupported = !!unsupported
     this._configuration = this.configuration()
     this._input = this.el.querySelector('.tiptap-text')
+    this._shown = this._input.value
     this._field = this.el.dataset.tiptapType === 'rich_text' ? this._input.name : this.el.closest('.blocks-wrapper')?.dataset.blockField
     const onToggle = markType => (_href, _target, _identifier) => {
       const editor = this._editor
@@ -164,7 +191,8 @@ export default app => ({
     this._instance = mount(TipTap, {
       target: this.el.querySelector('.tiptap-target'),
       props: {
-        collaboration, content: this._input.value || '', extensions: this.el.getAttribute('data-tiptap-extensions'), styles: this.el.dataset.tiptapStyles,
+        // Its own text as it is: HTML has no space at the end
+        collaboration, content: !collaboration && last && last.html === this._input.value ? last.doc : this._input.value || '', extensions: this.el.getAttribute('data-tiptap-extensions'), styles: this.el.dataset.tiptapStyles,
         labels: readJSON(this.el.dataset.tiptapLabels), labelMode: this.el.dataset.tiptapLabelMode || 'compact', typography: readJSON(this.el.dataset.tiptapTypography),
         accessibility: this._a11y(),
         onFocus: () => this.pushEditorEvent('focus', { field: this._field }),
@@ -193,14 +221,16 @@ export default app => ({
         onCancelAi: request_id => this.pushEditorEvent('tiptap_ai_cancel', { request_id, tiptap_id: this.el.id }),
         onEditorCreated: editor => {
           this._editor = editor
-          if (this._restoreSelection) { editor.commands.setTextSelection(this._restoreSelection); this._restoreSelection = null }
+          const restored = this._restoreSelection
+          const { at, carried } = collaboration && last?.before != null ? this.carryOver(last) : { at: pos => pos, carried: true }
+          if (restored) { editor.commands.setTextSelection({ from: at(restored.from), to: at(restored.to) }); this._restoreSelection = null }
           editor.on('transaction', ({ transaction }) => {
             this._linkRange = mapRange(this._linkRange, transaction)
             this._footnoteRange = mapRange(this._footnoteRange, transaction)
             this._noteRanges.forEach((range, token) => this._noteRanges.set(token, mapRange(range, transaction)))
           })
           this.updateEditable()
-          onReady?.()
+          onReady?.(carried)
           queueMicrotask(() => {
             if (this._destroyed || this._editor !== editor) return
             this.updateFootnoteNumbers()
@@ -212,6 +242,8 @@ export default app => ({
                 const point = this._activatePoint
                 const position = point && editor.view.posAtCoords({ left: point.left, top: editor.view.dom.getBoundingClientRect().top + point.offset })
                 if (signal) this.focusNow(Selection.atStart(editor.state.doc))
+                // Started over where its editor was writing
+                else if (restored) this.focusNow()
                 else editor.commands.focus(position?.pos ?? 'start')
                 this._activateAction?.()
               }
@@ -225,6 +257,14 @@ export default app => ({
       },
     })
     if (unsupported) this._instance.showError(unsupported)
+  },
+
+  carryOver({ before, doc }) {
+    const { schema, state, options, view } = this._editor
+    const { tr } = state
+    const carry = carryOver(createDocument(before, schema, options.parseOptions), schema.nodeFromJSON(doc), tr)
+    if (tr.docChanged) view.dispatch(tr)
+    return carry
   },
 
   // A nested RenderVar is a presentation component. Editor actions belong to
@@ -331,7 +371,7 @@ export default app => ({
   disconnected() {
     // LiveView drops outstanding refs on rejoin without resolving their
     // promises. The recovered form takes over from the interrupted change.
-    pending.releaseRichChange(this._input)
+    pending.answered(this._input)
     this._committed?.()
     clearTimeout(this._holdTimer)
     if (!this._held) { this._heldValue = null; this._heldPatches = 0 }
@@ -339,6 +379,9 @@ export default app => ({
   },
 
   reconnected() {
+    // LiveView has had the answer to the form as it was, before it says so. What is typed in
+    // an entry has an answer of its own (`Form/draftRecovery.js`).
+    if (!unheard(this._input)) pending.answered(this._input)
     this.release(this._heldPatches > 1 ? this._heldValue : null)
     // The Form hook may already have switched this editor to local mode
     // on disconnect. Rejoin even if the old collaboration is gone.
@@ -360,7 +403,7 @@ export default app => ({
     this.followInput()
     this.renderPreview()
     if (this._editor && this.configuration() !== this._configuration) {
-      if (this._collaboration) return this.restartEditor()
+      if (this._collaboration || this._goes) return this.restartEditor()
       // A schema/configuration change is deliberate (e.g. module preview).
       // Preserve the document, but do not replay history under different rules.
       const selection = this._editor.state.selection
@@ -523,6 +566,9 @@ export default app => ({
       if (this.entryRichText() && pending.keepsRichText(this._input, { value: html })) return
       this._input.value = html
     }
+    // Drawn again with what this editor has written there. Starting over from that would
+    // take a space at the end of the text with it, which is none in HTML.
+    if (this._editor && this._input.value === this._shown) return
     this._shown = this._input.value
     if (!this._editor) {
       this.renderPreview()
@@ -554,14 +600,20 @@ export default app => ({
   remount() { this.replaceContent() },
 
   commitInput(onCommitted = () => {}) {
-    if (this._collaboration || this._unsupported) { onCommitted(); return }
+    if (this._collaboration || this._input.brandoText || this._unsupported) { onCommitted(); return }
     const input = this._input, form = input?.form
     if (!form || !this._editor || this._destroyed) return
     input.dispatchEvent(new CustomEvent(ONE_INPUT, { bubbles: true }))
     const fields = Array.from(new FormData(form)).filter(([, value]) => typeof value === 'string')
     const typed = form.closest('[phx-hook="Brando.Form"]')?.brandoSent?.(input)
     if (typed) fields.push(['__entry_typed', JSON.stringify(typed)])
-    this.pushEditorEvent('commit_tiptap', { form: new URLSearchParams(fields).toString(), target: input.name.match(/[^\[\]]+/g) }, onCommitted)
+    const answer = new Promise(resolve => {
+      this.pushEditorEvent('commit_tiptap', { form: new URLSearchParams(fields).toString(), target: input.name.match(/[^\[\]]+/g) }, reply => {
+        resolve()
+        onCommitted(reply)
+      })
+    })
+    pending.sent(input, answer)
   },
 
   destroyed() {

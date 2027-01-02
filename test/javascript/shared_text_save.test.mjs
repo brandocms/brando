@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import * as Y from '../../assets/node_modules/yjs/dist/yjs.mjs'
 import { textSession } from '../../assets/src/Presence/textSession.js'
 import * as sharedText from '../../assets/src/Presence/sharedText.js'
+import { forget, unstoredOn } from '../../assets/src/Presence/unstored.js'
 import saveForm, { flushPendingEdits, guardCollection } from '../../assets/src/hooks/Form/saveForm.js'
 
 // A form with real Y.Text bindings. Only bind replies are delivered: an
@@ -23,7 +24,7 @@ function setup(t) {
       addEventListener: (event, fn) => { handlers[event] = fn },
     }
     const form = Object.assign(new EventTarget(), {
-      id: 'entry', title: 'Original', elements: [], dataset: { saveEvent: 'save_form' },
+      id: 'entry', title: 'Original', elements: [], dataset: { saveEvent: 'save_form', entry: 'entry' },
       closest: () => root, isConnected: true, getAttribute: () => null,
     })
     const hook = {
@@ -48,7 +49,7 @@ function setup(t) {
     const open = (name, tiptap) => {
       const input = Object.assign(new EventTarget(), {
         name: 'entry[' + name + ']', value: '', form, isConnected: true,
-        matches: () => true, closest: () => null,
+        matches: () => true, closest: () => null, hasAttribute: () => false,
       })
       session.bind(input, tiptap)
       const emit = type => {
@@ -84,7 +85,7 @@ function setup(t) {
         },
       }
     }
-    return { root, form, sent, notices, answers, told, pick, open, session, connect, markInput: hook.markInput, save: opts => saveForm(hook, form, opts) }
+    return { root, form, sent, notices, answers, told, pick, open, session, hook, connect, markInput: hook.markInput, save: opts => saveForm(hook, form, opts) }
   }
 }
 
@@ -107,6 +108,41 @@ test('a repeated save collects once, after edits made while waiting, and reads t
   assert.deepEqual(sent, ['first', 'first', 'next', { form: 'title=Latest', stay: true }])
 })
 
+test('a page that is back asks for the text once the server has answered, and a save waits for what was typed', async t => {
+  const { open, save, sent, hook, form, session } = setup(t)()
+  const buffer = unstoredOn('entry', () => form)
+  t.after(() => forget('entry'))
+  hook.draftRecovery = { number: () => 1, sent() {}, takenBack() {} }
+  const title = open('title')
+  buffer.lost()
+  buffer.typed(title.input, 's:1')
+  await session.ready
+  title.type('a')
+  await save({ stay: true })
+  assert.throws(() => title.answer(), 'nothing is asked for yet')
+
+  const [{ key, stamp }] = buffer.again().inputs
+  buffer.answered([[key, stamp, true]])
+  title.emit('brando:heard')
+  title.answer()
+  await Promise.resolve()
+  assert.deepEqual(sent, ['title', { form: 'title=Original', stay: true }])
+})
+
+test('what is typed and taken back before the text is there is held no longer', async t => {
+  const { open, hook, sent } = setup(t)()
+  const taken = []
+  hook.draftRecovery = { number: () => 1, sent() {}, takenBack: input => taken.push(input.name) }
+  await Promise.resolve()
+  for (const [name, values] of [['back', ['a', '']], ['kept', ['a']], ['untouched', []]]) {
+    const field = open(name)
+    for (const value of values) field.type(value)
+    field.answer()
+    await Promise.resolve()
+  }
+  assert.deepEqual([taken, sent], [['entry[back]'], ['kept']])
+})
+
 // What the page holds until the server has stored it, by the push that has it
 // (`Presence/unstored.js`)
 const holding = () => {
@@ -118,7 +154,7 @@ const holding = () => {
     again.push(held.value)
     sent({ value }, ++numbers)
   }
-  return { again, draftRecovery: { number: () => ++numbers, sent, sentBack } }
+  return { again, draftRecovery: { takenBack() {}, number: () => ++numbers, sent, sentBack } }
 }
 
 const textOf = value => {
@@ -127,6 +163,56 @@ const textOf = value => {
   return Buffer.from(Y.encodeStateAsUpdate(doc)).toString('base64')
 }
 const bound = (name, value) => [{ status: 'fulfilled', value: { reply: { name, kind: 'plain', snapshot: textOf(value) } } }]
+
+// A rich text's editor is there some time after the answer, and has what was typed in the
+// one before it. `ready` is when it is, with whether that could go in the shared text.
+const richAnswer = [{ status: 'fulfilled', value: { reply: { name: 'body', kind: 'rich', snapshot: textOf(''), value: '<p></p>', cursors: [], user: { id: 1, name: 'Ann' } } } }]
+async function richText(t) {
+  globalThis.getComputedStyle = () => ({ getPropertyValue: () => '' })
+  t.after(() => { delete globalThis.getComputedStyle })
+  const back = []
+  const page = setup(t)({ draftRecovery: { number: () => 1, sent() {}, takenBack: () => back.push('taken back'), sentBack: (_input, number) => back.push(number) } })
+  document.querySelectorAll = () => []
+  const tiptap = { whenComposed: action => action(), startEditor: t.mock.fn(), clearEditor: t.mock.fn(() => true) }
+  const field = page.open('body', tiptap)
+  await page.session.ready
+  const ready = carried => tiptap.startEditor.mock.calls.at(-1).arguments[2](carried)
+  return { ...page, back, tiptap, field, ready }
+}
+
+test('a save waits for what was typed until the editor of the shared text has it', async t => {
+  const { field, save, sent, back, ready } = await richText(t)
+  field.type('<p>Ann</p>')
+  await save({ stay: true })
+  field.answer(richAnswer)
+  await Promise.resolve()
+  assert.deepEqual([sent, back], [[], []], 'the editor is not there yet')
+  ready(true)
+  assert.deepEqual([sent, back], [[{ form: 'title=Original', stay: true }], ['taken back']])
+})
+
+test('what was typed where a colleague has changed the same goes as typing', async t => {
+  const { field, back, ready } = await richText(t)
+  field.type('<p>aXc</p>')
+  field.answer(richAnswer)
+  await Promise.resolve()
+  ready(false)
+  assert.deepEqual(back, [null])
+})
+
+test('a text that turns out not to be shared holds no save back, and what was typed in it goes as typing', async t => {
+  const { field, save, sent, notices, back, tiptap } = await richText(t)
+  field.type('<p>Ann</p>')
+  await save({ stay: true })
+  const reply = { name: 'body', unsupported: 'It has a table', value: '<table></table>' }
+  field.answer([{ status: 'fulfilled', value: { reply } }])
+  await Promise.resolve()
+  assert.deepEqual([sent, notices, back], [[], ['retry'], [null]])
+  assert.equal(field.input.value, '<table></table>')
+  assert.deepEqual(tiptap.startEditor.mock.calls.at(-1).arguments, [null, 'It has a table'])
+  await save({ stay: true })
+  assert.deepEqual(sent, [{ form: 'title=Original', stay: true }])
+})
 
 test('letters that were sent go as typing when the text is replaced, before one types on in the new one', async t => {
   const { again, draftRecovery } = holding()

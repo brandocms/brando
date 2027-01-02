@@ -12,7 +12,7 @@ const remote = Symbol('session')
 
 // A projection has its own clocks. A permission change or a new
 // subscriber never needs the history of another field to catch up.
-export function attach(field, reply, push, reset) {
+export function attach(field, reply, push, reset, joined = () => {}) {
   const { input, tiptap } = field
   field.name = reply.name
   const doc = field.doc = new Y.Doc()
@@ -30,8 +30,14 @@ export function attach(field, reply, push, reset) {
   })
   if (tiptap) {
     field.binding = richText(doc, reply, push)
-    input.value = reply.value
-    tiptap.startEditor(field.binding, false, field.pendingClear)
+    tiptap.whenComposed(() => {
+      if (input.brandoText !== field) return
+      input.value = reply.value
+      tiptap.startEditor(field.binding, false, carried => {
+        field.pendingClear?.()
+        joined(carried)
+      })
+    })
   } else {
     if (field.waiting) {
       field.waiting = false
@@ -40,6 +46,7 @@ export function attach(field, reply, push, reset) {
     field.binding = field.pending
     field.pending = null
     field.binding.bind(doc, reply.name, reply.deletion, Y)
+    joined()
   }
   return true
 }

@@ -19,7 +19,7 @@ export const leave = () => { typedIn = null }
 
 // An input whose text is its editor's has a mark, `data-own-text`. The server never sends it,
 // so the input loses it when it is drawn.
-const mark = input => { input.dataset.ownText = '' }
+export const mark = input => { input.dataset.ownText = '' }
 
 export function own(input) {
   if (!input.name) return
@@ -61,6 +61,12 @@ export function note(input, value) {
 }
 export const noted = input => theirs.has(input)
 export const forget = input => theirs.delete(input)
+
+// The connection was lost, and LiveView draws all of it again
+export const lost = () => {
+  leave()
+  theirs.clear()
+}
 
 // Shows it where its editor has left the input and typed no more since. `settled` says
 // whether the server has all they typed there: until then it can be an echo of that.

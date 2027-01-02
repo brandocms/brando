@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import draftRecovery from '../../assets/src/hooks/Form/draftRecovery.js'
 import publishInput from '../../assets/src/hooks/PublishInput/index.js'
 import { drawing } from '../../assets/src/Presence/theirs.js'
+import { keeps, unheard } from '../../assets/src/Presence/unstored.js'
 
 // Those of an input, of which nothing is asked here
 const attributes = { getAttribute: () => null, setAttribute() {} }
@@ -110,6 +111,7 @@ const input = (owner, name, block) => ({
   name, value: '', type: 'text', form: owner, dataset: {},
   hasAttribute: () => false,
   contains: () => false,
+  dispatchEvent() {},
   closest: selector => (block && !['[data-row-key]', '[phx-hook="Brando.TipTap"]'].includes(selector) ? { dataset: { blockField: 'page[blocks]' } } : null),
 })
 
@@ -460,6 +462,60 @@ test('a new entry goes on holding what is typed once it is saved, at its new add
   assert.deepEqual(after.again(), typed)
   after.leave('redirect')
   assert.deepEqual(editor(t, { page, id: null }).again(), [], 'the next new entry starts afresh')
+})
+
+test('a page that is back with another form and nothing held takes typing as any page does', t => {
+  const page = 'redrawn_form'
+  const before = editor(t, { page })
+  before.recovery.disconnected()
+  before.recovery.destroy()
+
+  const main = form('main')
+  const after = editor(t, { page, main })
+  assert.deepEqual(after.again(), [])
+  const title = input(main, 'page[title]')
+  after.type(title, 'Typed since')
+  assert.equal(unheard(title), false)
+})
+
+// A date, a colour and code are drawn by their widgets
+test('a widget keeps what was typed in it until the last of that is stored, and is told then', t => {
+  const main = form('main')
+  const e = editor(t, { main })
+  const code = input(main, 'page[wrapper]')
+  const told = []
+  code.dispatchEvent = ({ type, detail }) => told.push([type, detail.instead, keeps(code)])
+  e.type(code, 'One')
+  const first = Number(e.push(code).get('__entry_push'))
+  e.type(code, 'One two')
+  assert.equal(keeps(code), true)
+  e.tell({ stored: first })
+  assert.deepEqual(told, [])
+  e.tell({ stored: Number(e.push(code).get('__entry_push')) })
+  assert.deepEqual(told, [['brando:heard', false, false]])
+  // Another element with the same name shows what it is drawn with
+  e.type(code, 'One two three')
+  assert.equal(keeps(input(main, 'page[wrapper]')), false)
+})
+
+// A row that isn't saved is taken out of the page and put in again when LiveView draws that
+test('a widget that is drawn anew while the page waits is told of the answer, and once', t => {
+  const main = form('main')
+  const e = editor(t, { main })
+  const date = input(main, 'page[on]')
+  e.recovery.disconnected()
+  e.type(date, '2027-02-02')
+  e.recovery.reconnected()
+  const [{ key, stamp }] = e.sent.findLast(({ event }) => event === 'unstored').inputs
+
+  Object.assign(date, { isConnected: false, form: null })
+  const anew = input(main, 'page[on]')
+  const told = []
+  anew.dispatchEvent = ({ type }) => told.push(type)
+  assert.equal(unheard(anew), true)
+  e.tell({ answers: [[key, stamp, true]] })
+  e.tell({ stored: 1 })
+  assert.deepEqual(told, ['brando:heard'])
 })
 
 // "Save and continue" on a new entry, whose answer never came. The page draws a

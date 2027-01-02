@@ -665,6 +665,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       apart: apart |> Enum.reverse() |> Enum.map(&with_item(socket, &1))
     )
 
+    answers = TypedInput.answers(inputs, apart, &in_block?(socket, &1))
+    socket = push_event(socket, "b:recovery", %{id: socket.assigns.form_id, answers: answers})
+
     # Once each: a container is shown with all that was typed in it
     roots = Ops.changed_roots(shown, socket.assigns.block_ops, Enum.map(inputs, & &1.uid))
     {:ok, refresh_roots(socket, roots, :force)}
@@ -2869,6 +2872,17 @@ defmodule BrandoAdmin.Components.Form.BlockField do
            else: (_ -> PageInput.apart(field, uid, input))
 
     with_item(socket, {input |> Map.put(:uid, uid) |> TypedInput.over({:by, nil, there}), [edit]})
+  end
+
+  # Whether the block has what the page sent
+  defp in_block?(socket, %{uid: uid} = input) do
+    with {:ok, params} <- block_params(socket, uid),
+         {:ok, address, _path} <- PageInput.input_path(input.path, input.rows, params) do
+      value = with :error <- Ops.fetch_part(params, address), do: {:ok, nil}
+      TypedInput.shows?(elem(value, 1), input.value)
+    else
+      _gone -> false
+    end
   end
 
   # What names a row or places it is nobody's typing

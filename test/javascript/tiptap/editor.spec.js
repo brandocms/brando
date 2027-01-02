@@ -65,6 +65,46 @@ test('dormant replacements, patches and configuration changes reach the eventual
   await expect(page.getByRole('button', { name: 'Italic', exact: true })).toHaveCount(0)
 })
 
+test('an editor that is drawn again with its own text keeps the space at the end, and takes another text', async ({ page }) => {
+  await setup(page, { content: '<p>Harbour</p>' })
+  await page.locator('.ProseMirror').click()
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End')
+  await page.keyboard.type(' at ')
+  await page.evaluate(() => harness.current.hook.remount())
+  await page.keyboard.type('night')
+  await expect(page.locator('.tiptap-text')).toHaveValue('<p>Harbour at night</p>')
+
+  await page.evaluate(() => {
+    harness.current.input.value = '<p>Quay</p>'
+    harness.current.hook.remount()
+  })
+  await expect(page.locator('.ProseMirror')).toHaveText('Quay')
+})
+
+// A form without drafts, as Globals. LiveView sends all of it again, and the hooks hear
+// that the page is back once that has been answered
+test('a text typed in without a connection takes what a colleague has made of it since', async ({ page }) => {
+  await setup(page, { type: 'rich_text', content: '<p>Harbour</p>', activate: false })
+  const drawn = value => page.evaluate(value => {
+    const { current: { input }, pending } = harness
+    const to = Object.assign(document.createElement('input'), { type: 'hidden', name: input.name, value })
+    pending.patching(input, to)
+    return to.value
+  }, value)
+  await page.evaluate(() => {
+    const { current: { form, hook }, pending } = harness
+    form.setAttribute('phx-change', 'validate')
+    hook.el.setAttribute('phx-hook', 'Brando.TipTap')
+    document.addEventListener('input', ({ target }) => pending.typed(target))
+  })
+  await page.locator('.ProseMirror').click()
+  await page.evaluate(() => harness.current.hook.disconnected())
+  await page.keyboard.type('My')
+  expect(await drawn('<p>Harbour</p>')).toContain('My')
+  await page.evaluate(() => harness.current.hook.reconnected())
+  expect(await drawn('<p>Quay</p>')).toBe('<p>Quay</p>')
+})
+
 test('dormant previews respect locks, can clear without mounting and clean up', async ({ page }) => {
   await setup(page, { activate: false })
   await page.evaluate(() => harness.current.form.classList.add('field-locked'))

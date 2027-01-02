@@ -110,9 +110,85 @@ defmodule BrandoAdmin.UnheardTypingTest do
     refute told?(a)
   end
 
+  # The form has it as another value than the page
+  @tag at: :field
+  test "a number that has gone in is told of as that, and one that a colleague has changed is not", c do
+    c = %{c | place: {@main, ~w(article year)}, was: ""}
+    type(c.a, c.place, "2001", stamp(c, 1))
+    await(fn -> shown(c.b, c.place) == "2001" end)
+    html = gone(c.a)
+    stamp = stamp(c, 1)
+
+    a = back(c, html, {1, "2001"}, [{1, "2001"}])
+    assert_push_event(a, "b:recovery", %{answers: [[_key, ^stamp, true]]})
+    html = gone(a)
+
+    type(c.b, c.place, "2015")
+    a = back(c, html, {1, "2001"}, [{1, "2001"}])
+    assert_push_event(a, "b:recovery", %{answers: [[_key, ^stamp, false]]})
+    both_show(c, a, "2015")
+    refute told?(a)
+  end
+
   for {at, _place} <- @places do
     describe "in a #{at}" do
       @describetag at: at
+
+      test "a page that is back is told that what it had sent is not there any more", c do
+        type(c.a, c.place, "Ann", stamp(c, 1))
+        await(fn -> shown(c.b, c.place) == "Ann" end)
+        html = gone(c.a)
+        type(c.b, c.place, "Bob's")
+
+        a = back(c, html, {1, "Ann"}, [{1, "Ann"}])
+        stamp = stamp(c, 1)
+        assert_push_event(a, "b:recovery", %{answers: [[_key, ^stamp, false]]})
+        both_show(c, a, "Bob's")
+        refute told?(a)
+      end
+
+      test "and that what it sends has gone in", c do
+        type(c.a, c.place, "Ann", stamp(c, 1))
+        await(fn -> shown(c.b, c.place) == "Ann" end)
+
+        a = back(c, gone(c.a), {2, "Ann's text"}, [{1, "Ann"}])
+        stamp = stamp(c, 2)
+        assert_push_event(a, "b:recovery", %{answers: [[_key, ^stamp, true]]})
+      end
+
+      test "and nothing of what is kept apart, where something else stays, until that is there", c do
+        type(c.b, c.place, "Bob's")
+        await(fn -> shown(c.a, c.place) == "Bob's" end)
+
+        a = back(c, gone(c.a), {1, "Ann"}, [])
+        stamp = stamp(c, 1)
+        assert_push_event(a, "b:recovery", %{forget: [_key], stamps: [^stamp]})
+        both_show(c, a, "Bob's")
+        await(fn -> told?(a) end)
+      end
+
+      # As when it reaches a server that is stopping, which ends before it has stored anything
+      test "a page that is back twice at once has what it had stored before", c do
+        type(c.a, c.place, "Ann", stamp(c, 1))
+        kill_live(c.b)
+        await(fn -> has_element?(c.a, "[data-testid=draft-status]", "Recovery copy saved at") end)
+        html = gone(c.a)
+        await(fn -> session(c.article) == nil end)
+
+        a = open(c.conn, c.article)
+        page_returns(a, html, "article_form")
+        await(fn -> shown(a, c.place) == "Ann" end)
+        html = render(a)
+        Process.exit(session(c.article), :kill)
+        kill_live(a)
+        await(fn -> session(c.article) == nil end)
+
+        a = open(c.conn, c.article)
+        value = "Ann\'s text"
+        page_returns(a, html, "article_form", [typed(html, c.place, value, was: "Ann", stamp: stamp(c, 2))])
+        await(fn -> shown(a, c.place) == value end)
+        refute told?(a)
+      end
 
       for over? <- [false, true] do
         test "what the editor typed on goes over what they had sent and a colleague saved, session over #{over?}", c do
