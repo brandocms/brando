@@ -8,11 +8,13 @@ defmodule BrandoAdmin.UnheardTypingTest do
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.EditSessionRejoin, only: [hold: 1, release: 1]
   import Brando.TwoArticleEditors
 
   alias Brando.EditSession
   alias Brando.ProposalFixtures
   alias Brando.Repo
+  alias Brando.Test.FormRows
 
   @main "#article_form_form"
   # The form an input is in, and its path there
@@ -108,6 +110,25 @@ defmodule BrandoAdmin.UnheardTypingTest do
     settle(a)
     for view <- [a, c.b], do: await(fn -> not has_element?(view, ~s([name="article[quotes][0][text]"])) end)
     refute told?(a)
+  end
+
+  # Ann's page is busy for as long as it takes, and hears of it all at once
+  @tag at: :row
+  test "a new row that a colleague has saved and taken out again is gone from its editor's page too", c do
+    params = fn view -> view |> render() |> form_params(@main) end
+    change = fn view, params -> view |> element(@main) |> render_change(params) end
+    texts = fn view -> for row <- FormRows.rows(params.(view)["article"], "quotes"), do: row["text"] end
+
+    c.a |> element("#article_quotes-table .add-entry-button") |> render_click()
+    change.(c.a, FormRows.change(params.(c.a), ~w(article quotes 1 text), "Ann's"))
+    await(fn -> texts.(c.b) == ["Before", "Ann's"] end)
+
+    hold(c.a)
+    save(c.b)
+    change.(c.b, FormRows.remove(params.(c.b), ~w(article quotes), 1))
+    save(c.b)
+    release(c.a)
+    for view <- [c.a, c.b], do: await(fn -> texts.(view) == ["Before"] end)
   end
 
   for {at, _place} <- @places do

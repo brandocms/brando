@@ -1,0 +1,1 @@
+- An entry's page no longer goes down when a colleague saves a row its editor has just added, takes it out and saves again while the page is busy.

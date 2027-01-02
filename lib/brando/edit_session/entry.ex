@@ -620,7 +620,7 @@ defmodule Brando.EditSession.Entry do
     Map.new(notice, fn {key, marker} ->
       stored = Text.stored(entry, key)
 
-      if marker[:retired?] || not Text.safe?(key, stored, rich),
+      if marker[:retired?] || (stored != :unloaded and not Text.safe?(key, stored, rich)),
         do: {key, retire(marker)},
         else: {key, confirmed_field(marker, stored)}
     end)
