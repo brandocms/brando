@@ -8,6 +8,7 @@ defmodule Brando.Content.RepeatedVarKeysTest do
 
   alias Brando.Content.Block
   alias Brando.Content.Blocks
+  alias Brando.Content.StaleBlocks
   alias Brando.Content.Transfer
   alias Brando.Content.Transfer.Catalog
   alias Brando.Content.Var
@@ -117,11 +118,19 @@ defmodule Brando.Content.RepeatedVarKeysTest do
     assert vars(:block_id, block.id) == [{"title__2", "Third"}, {"title__3", "First"}, {"title", "Last"}]
   end
 
-  test "a save of a module that has two gives a block both", c do
+  test "a save of a module that has two gives a block both, and the block is no longer behind", c do
     c = old_module!(c)
     block = insert!(c, %{"vars" => []})
+    Repo.update_all(from(b in Block, where: b.id == ^block.id), set: [module_version: 0])
+    assert {:ok, %{blocks: [%{leftovers: []}]}} = StaleBlocks.report(c.module, c.user)
+
     assert Blocks.sync_blocks([block.id], c.module.id) == [block.id]
-    assert vars(:block_id, block.id) == [{"title", "Default"}]
+    assert vars(:block_id, block.id) == [{"title__2", "Default"}, {"title", "Default"}]
+    assert Blocks.list_stale_block_ids(c.module) == []
+
+    Repo.update_all(from(b in Block, where: b.id == ^block.id), set: [module_version: 0])
+    assert {:ok, %{blocks: [%{leftovers: []}]}} = StaleBlocks.report(c.module, c.user)
+    assert StaleBlocks.count_with_leftovers(c.module) == 0
   end
 
   test "a block of a module that has two names them from the start, and keeps both when it moves", c do

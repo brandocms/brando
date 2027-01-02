@@ -2119,19 +2119,17 @@ defmodule Brando.Content.Blocks do
 
     new_refs = current_refs ++ missing_refs
 
-    module_vars = module.vars || []
+    module_vars = VarGuard.own_keys(module.vars || [])
     module_var_keys = Enum.map(module_vars, & &1.key)
 
     current_vars = Changeset.get_assoc(changeset, :vars)
     current_var_keys = Enum.map(current_vars, &Changeset.get_field(&1, :key))
 
-    # Of two with one key the last one prints
+    missing_var_keys = module_var_keys -- current_var_keys
+
     missing_vars =
       module_vars
-      |> Enum.reject(&(&1.key in current_var_keys))
-      |> Enum.reverse()
-      |> Enum.uniq_by(& &1.key)
-      |> Enum.reverse()
+      |> Enum.filter(&(&1.key in missing_var_keys))
       |> remove_pk_from_vars()
       |> Enum.map(&Changeset.change/1)
       |> Enum.map(&%{&1 | action: :insert})

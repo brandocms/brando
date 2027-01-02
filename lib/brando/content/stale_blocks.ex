@@ -55,6 +55,7 @@ defmodule Brando.Content.StaleBlocks do
   alias Brando.Content.Module
   alias Brando.Content.Ref
   alias Brando.Content.Var
+  alias Brando.Content.VarGuard
   alias Brando.Repo
   alias Brando.Villain.Blocks, as: RefTypes
   alias Ecto.Changeset
@@ -97,7 +98,7 @@ defmodule Brando.Content.StaleBlocks do
   """
   @spec count_with_leftovers(Module.t()) :: non_neg_integer()
   def count_with_leftovers(%Module{} = module) do
-    module = Repo.preload(module, [:refs, :vars])
+    module = preload_module(module)
     ids = Blocks.list_stale_block_ids(module)
     names = Enum.map(module.refs, & &1.name)
     keys = Enum.map(module.vars, & &1.key)
@@ -306,7 +307,9 @@ defmodule Brando.Content.StaleBlocks do
     end
   end
 
-  defp preload_module(module), do: Repo.preload(module, [:vars, refs: Ref.preloads()])
+  # Its variables with the keys its blocks have for them
+  defp preload_module(module),
+    do: module |> Repo.preload([:vars, refs: Ref.preloads()]) |> Map.update!(:vars, &VarGuard.own_keys/1)
 
   defp lock_blocks(module) do
     ids = Blocks.list_stale_block_ids(module)
