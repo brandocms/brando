@@ -91,9 +91,9 @@ function editor(t, { page = `page_form_${++pages}`, main = form('main'), enabled
     },
     patched: () => listeners.get('phx:update')?.(),
     // The focus goes `to` another element, or out of the page. Resolves when that has been seen to
-    blur: to => {
+    blur: (to, target = { closest: () => null }) => {
       if (!to) document.activeElement = null
-      listeners.get('focusout')({ relatedTarget: to ?? null })
+      listeners.get('focusout')({ target, relatedTarget: to ?? null })
       return new Promise(resolve => setTimeout(resolve))
     },
     leave: (kind, to) => listeners.get('phx:page-loading-start')({ detail: { kind, to } }),
@@ -684,8 +684,10 @@ test('what is typed on in a text that is kept apart goes out once its editor pau
 
 test('the toolbar of a rich text, and the dialog for its links, are where one writes in it', async t => {
   const button = {}
-  const dialog = { closest: selector => selector === '#tiptap-link-dialog' ? {} : null }
-  for (const [to, left] of [[button, false], [dialog, false], [{ closest: () => null }, true]]) {
+  const dialog = { closest: selector => selector === '#tiptap-link-dialog' ? dialog : null }
+  // The dialog has closed, and the focus is on its way back
+  const closed = [undefined, false, dialog]
+  for (const [to, left, from] of [[button, false], [dialog, false], closed, [undefined, true], [{ closest: () => null }, true]]) {
     const e = editor(t)
     const text = focusedText(e, form('block', 'u1'), 'child_block[text]', true, { type: 'hidden', classList: { contains: name => name === 'tiptap-text' } })
     const tiptap = { contains: el => el === text.el || el === button, dispatchEvent() {} }
@@ -695,7 +697,7 @@ test('the toolbar of a rich text, and the dialog for its links, are where one wr
     text.stored()
     text.draw('<p>His</p>')
     document.activeElement = to
-    await e.blur(to)
+    await e.blur(to, from)
     assert.equal(text.el.value, left ? '<p>His</p>' : '<p>Hers</p>')
   }
 })

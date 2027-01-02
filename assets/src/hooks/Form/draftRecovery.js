@@ -207,8 +207,9 @@ export default function draftRecovery(hook) {
 
   // After what LiveView, or a card, does when an input is left
   const giveTheirs = () => setTimeout(() => { if (enabled()) giveBack(buffer.settled, showIn) })
-  const onLeave = ({ relatedTarget }) => {
-    leave(relatedTarget)
+  const onLeave = ({ target, relatedTarget }) => {
+    // The dialog for a link gives the focus back to the text once it has closed
+    leave(relatedTarget ?? target.closest('#tiptap-link-dialog'))
     giveTheirs()
   }
 
