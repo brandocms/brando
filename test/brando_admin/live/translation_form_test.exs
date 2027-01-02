@@ -2311,7 +2311,7 @@ defmodule BrandoAdmin.TranslationFormTest do
         view |> element(line) |> render() |> LazyHTML.from_fragment() |> LazyHTML.query("a") |> Enum.map(&LazyHTML.text/1)
       end
 
-      assert [_, _, "Title", "and 1 more"] = names.()
+      assert ["Block 1 › " <> text, "Block 2 › " <> text, "Title", "and 1 more"] = names.()
       assert view |> element(line) |> render() =~ "added, moved or removed"
 
       for join <- [second, third],

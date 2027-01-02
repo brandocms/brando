@@ -22635,6 +22635,11 @@ msgstr "Blokkmalen feilet. Sjekk applikasjonsloggen for denne oppføringen og re
 msgid "The block you were writing in was deleted"
 msgstr "Blokken du skrev i, ble slettet"
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "The block you were writing in was removed from the original"
+msgstr "Blokken du skrev i, ble fjernet fra originalen"
+
 #: lib/brando_admin/live/sites/block_audit_live.ex
 #, elixir-autogen, elixir-format
 msgid "The blocks are back, as loose as they were."
