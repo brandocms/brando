@@ -1,4 +1,5 @@
 import { lineIsLost, pageIsOver } from '../../line.js'
+import ofForm from './ofForm.js'
 
 // Saving pushes the main form's fields as an event rather than submitting
 // the form.
@@ -26,8 +27,6 @@ import { lineIsLost, pageIsOver } from '../../line.js'
 // not from the element of the hook that calls it: a hook push locks its
 // element until the reply, and a lock on the element around the block
 // fields nests their own locks and drops blocks (see `draftRecovery.js`).
-
-import ofForm from './ofForm.js'
 
 // LiveView's private DOM keys (`DOM.putPrivate`), as its submit sets them.
 // They are LiveView internals, not API: check them on every LiveView
