@@ -305,7 +305,7 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     await(fn -> length(keys(a)) == 4 end)
     deliver(a, "u2", reef)
     deliver(a, "u3", reef)
-    await(fn -> length(keys(a)) == 5 end)
+    for view <- [a, b], do: await(fn -> length(keys(view)) == 5 end)
     assert Enum.count(pictures(b), &(&1 == {reef.id, nil})) == 2
   end
 
