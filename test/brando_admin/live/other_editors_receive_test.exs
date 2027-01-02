@@ -82,6 +82,15 @@ defmodule BrandoAdmin.OtherEditorsReceiveTest do
     view |> element("#article_form_form") |> render_submit(%{})
   end
 
+  defp faces(view) do
+    view
+    |> render()
+    |> Floki.parse_document!()
+    |> Floki.attribute(".page-presences [data-presence-user-id]", "data-presence-user-id")
+    |> Enum.map(&String.to_integer/1)
+    |> Enum.sort()
+  end
+
   defp form_source(view) do
     {components, _, _} = :sys.get_state(view.pid).components
 
@@ -123,6 +132,35 @@ defmodule BrandoAdmin.OtherEditorsReceiveTest do
   # Whatever one editor shipped has reached the other's form: B handles a
   # shipment once A has, and a render of each settles its mailbox
   defp settle_both(a, b), do: Enum.each([a, b, a, b], &settle/1)
+
+  # Who opens the form of a new entry while another saves one there is not in that entry
+  test "a first save takes along nobody from the form of a new entry", %{conn: conn, current_user: me} = c do
+    topic = "url:/admin/articles/create"
+    Phoenix.PubSub.subscribe(Brando.pubsub(), topic)
+    {a, _html} = live_form(conn, "/admin/articles/create", "article_form")
+    other = c.other.id
+    live_form(c.other_conn, "/admin/articles/create", "article_form")
+    assert_receive {BrandoAdmin.Presence, {:uri_presence, %{user_joined: %{user: %{id: ^other}}}}} = came
+    await(fn -> faces(a) == Enum.sort([me.id, other]) end)
+
+    type(a, "title", "New")
+    type(a, "slug", "new")
+    # This form has no status input
+    status = Ecto.Changeset.put_change(form_source(a), :status, :draft)
+
+    Phoenix.LiveView.send_update(a.pid, BrandoAdmin.Components.Form,
+      id: "article_form",
+      action: :update_changeset,
+      changeset: status
+    )
+
+    save(a)
+    await(fn -> faces(a) == [me.id] end)
+
+    # It came while the page was saving
+    send(a.pid, came)
+    assert faces(a) == [me.id]
+  end
 
   describe "a rich-text value the form's check refuses" do
     test "stays out of the other editor's form until it is corrected", %{conn: conn, article: article} = c do
