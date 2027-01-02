@@ -492,3 +492,65 @@ test('a transformer string list row inserted above a value keeps every value thr
   await saveAndReload(page, url)
   await expect.poll(aliasValues).toEqual(['First one', 'First between', 'First two', ''])
 })
+
+// A card's texts aren't locked while a colleague is in them: who comes last is stored
+for (const [name, was] of [['title', 'First'], ['label][en', 'First label'], ['phone', '55 55 55 55']]) {
+  test(`two in the ${name.split(']')[0]} of one card both see what is stored when they have left it`, async ({ page: ann, secondUserPage: bo }) => {
+    const socket = await replies(ann)
+    const url = await createClient(ann, { phone: '55 55 55 55' })
+    await bo.goto(url)
+    await syncLV(bo)
+    const [anns, bos] = [ann, bo].map(page => field(rows(page).first(), name))
+    for (const input of [anns, bos]) await input.click()
+    await anns.press(caretTo.lineEnd)
+    await ann.keyboard.type(' by Ann')
+    await expect(ann.locator('[phx-hook="Brando.Form"]')).not.toHaveClass(/draft-pending/)
+    const told = socket.received(message => message.includes(`${was} by Bo`))
+    await bos.fill(`${was} by Bo`)
+    await told
+    await syncLV(ann)
+    await expect(anns).toBeFocused()
+    await expect(anns).toHaveValue(`${was} by Ann`)
+
+    for (const input of [anns, bos]) await input.blur()
+    for (const input of [anns, bos]) await expect(input).toHaveValue(`${was} by Bo`)
+    await saveAndReload(bo, url)
+    await ann.reload()
+    await syncLV(ann)
+    for (const input of [anns, bos]) await expect(input).toHaveValue(`${was} by Bo`)
+  })
+}
+
+// LiveView draws in a copy of a form that waits for an answer, and then the form from that
+test('a letter that was deleted again in a card stays deleted when the form gets its answer', async ({ page: ann, secondUserPage: bo }) => {
+  const socket = await replies(ann)
+  await ann.clock.install()
+  const url = await createClient(ann)
+  await bo.goto(url)
+  await syncLV(bo)
+  const title = field(rows(ann).first(), 'title')
+  const other = page => field(rows(page).nth(1), 'title')
+
+  socket.hold()
+  const isBos = message => message.includes('by Bo')
+  const told = socket.received(isBos)
+  await other(bo).fill('Second by Bo')
+  await told
+  const answered = socket.received(socket.replyTo('validate'))
+  await ann.locator('[name="client[name]"]').fill('By Ann')
+  await answered
+  await title.click()
+  await title.press(caretTo.lineEnd)
+  await ann.clock.pauseAt(await ann.evaluate(() => Date.now() + 500))
+  await ann.keyboard.type('x')
+  socket.releaseThrough(isBos)
+  await ann.keyboard.press('Backspace')
+  socket.release()
+  await expect(other(ann)).toHaveValue('Second by Bo')
+
+  await ann.clock.resume()
+  await awaitFieldDebounce(ann)
+  await expect(ann.locator('[phx-hook="Brando.Form"]')).not.toHaveClass(/draft-pending/)
+  await title.blur()
+  await expect(title).toHaveValue('First')
+})

@@ -1,6 +1,7 @@
 import Sortable from 'sortablejs'
 import { destroySortable } from '../shared/destroySortable'
-import { arrange } from '../../keepPlaces'
+import { putInOrder } from '../../keepPlaces'
+import { drawnAs } from '../shared/heldRow'
 import { inInnerList } from '../shared/innerList'
 import { renumberFootnotes } from '../../components/TipTap/extensions/Footnote'
 import { beside } from '../PushSource'
@@ -15,7 +16,7 @@ export function keepDropped(list, to) {
   const dropped = drops.get(list)
   if (!dropped) return
   dropped.sent = [...to.children].map(el => el.id)
-  putBack(to, dropped.order)
+  putInOrder(to, byId(to, dropped.order))
 }
 
 export default app => ({
@@ -23,6 +24,7 @@ export default app => ({
     let group = this.el.dataset.blocksWrapperType
     let handle = this.el.dataset.sortableHandle || '.sort-handle'
     let isDragging = false
+    let atRelease = null
     this.onFocusOut = e => isDragging && e.stopImmediatePropagation()
     this.el.addEventListener('focusout', this.onFocusOut)
     this.sortable = new Sortable(this.el, {
@@ -52,13 +54,14 @@ export default app => ({
         isDragging = true // prevent phx-blur from firing while dragging
         this.dropTargets(group).forEach(list => list.classList.add('is-drop-target'))
       },
+      // Before anything moves the rows under a pointer that holds still
+      onUnchoose: e => { atRelease = elementAtRelease(e.originalEvent) },
       onEnd: e => {
         // Sortable leaves the block in the last list that took it, though
         // the pointer went on to one that does not: the row under the
         // pointer at release decides. The row is the list's block, as the
-        // pointer can rest on its edge, outside the list. It is read before
-        // anything moves the rows under a pointer that holds still.
-        let releasedInTarget = e.to.parentElement.contains(elementAtRelease(e.originalEvent))
+        // pointer can rest on its edge, outside the list.
+        let releasedInTarget = e.to.parentElement.contains(atRelease)
         isDragging = false
         this.dropTargets(group).forEach(list => list.classList.remove('is-drop-target'))
         // A drop into another list is the server's to show: the block goes
@@ -84,7 +87,7 @@ export default app => ({
     const letGo = () => {
       if (drops.get(this.el) !== dropped) return
       drops.delete(this.el)
-      if (dropped.sent) putBack(this.el, dropped.sent)
+      if (dropped.sent) drawnAs(this.el, dropped.sent)
     }
     answer.then(letGo, letGo)
   },
@@ -106,14 +109,7 @@ export default app => ({
   }
 })
 
-// Puts `list`'s children in `order`, by their ids. One that `order` has not
-// heard of keeps its place.
-function putBack(list, order) {
-  const children = [...list.children]
-  const wanted = order.map(id => children.find(el => el.id === id)).filter(Boolean)
-  let placed = 0
-  arrange(list, [...list.childNodes].map(node => (wanted.includes(node) ? wanted[placed++] : node)))
-}
+const byId = (list, ids) => ids.map(id => [...list.children].find(el => el.id === id)).filter(Boolean)
 
 // The element under the pointer where a drag ended. Sortable's clone that
 // follows the pointer takes no pointer events, so it is not this.

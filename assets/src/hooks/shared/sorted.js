@@ -7,8 +7,19 @@ const sortInputs = (within, list) =>
 
 export function sorted(row, list) {
   const [input] = sortInputs(row, list)
+  if (input) rememberMoved(input, list)
   input?.dispatchEvent(new Event('input', { bubbles: true }))
   return !!input
+}
+
+// Which rows have been dragged since the list was drawn, next to its order then: a row
+// that is dragged back before the first answer is in that order again, and was moved.
+function rememberMoved(input, list) {
+  const remembered = list.querySelector(':scope > [data-drawn-order]')
+  const row = input.closest('[data-row-key]')?.dataset.rowKey
+  if (!remembered || !row) return
+  const { order, moved } = JSON.parse(remembered.value)
+  remembered.value = JSON.stringify({ order, moved: [...moved.filter(key => key !== row), row] })
 }
 
 // The order the page drew the list in, by the rows' keys, for the form to tell
@@ -25,7 +36,7 @@ export function rememberOrder(list) {
   const order = document.createElement('input')
   order.type = 'hidden'
   order.name = inputs[0].name.replace(/([^[\]]+)\]\[\]$/, '_drawn_$1]')
-  order.value = JSON.stringify(keys)
+  order.value = JSON.stringify({ order: keys, moved: [] })
   order.setAttribute('data-drawn-order', '')
   list.append(order)
 }
