@@ -36,6 +36,7 @@ export function plainText(input) {
   let initial = input.value
   let doc, text, undo, deletion, Y
   let composing = false
+  let undoing = false
   const waiting = []
   let range
   const beforeInput = event => {
@@ -53,7 +54,7 @@ export function plainText(input) {
   }
 
   function type() {
-    if (!text || composing) return
+    if (!text || composing || undoing) return
     const current = text.toString()
     const before = initial ?? current
     initial = undefined
@@ -113,7 +114,13 @@ export function plainText(input) {
     if (!undo || composing || !(event.metaKey || event.ctrlKey) || event.altKey || event.key.toLowerCase() !== 'z') return
     event.preventDefault()
     event.stopPropagation()
+    const before = input.value
     remote(() => event.shiftKey ? undo.redo() : undo.undo())
+    // It is typing to everybody else: what is held until it is stored has the text from now.
+    // The text has it already. An input with other line breaks would be a change to that.
+    undoing = true
+    if (input.value !== before) input.dispatchEvent(new Event('input', { bubbles: true }))
+    undoing = false
   }
   input.addEventListener('beforeinput', beforeInput)
   input.addEventListener('compositionstart', begin)

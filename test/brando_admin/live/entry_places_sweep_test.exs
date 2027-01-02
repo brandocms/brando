@@ -15,7 +15,8 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   #
   # Every other sequence is played with one block drawn at first (`BlockField`, "Drawn in
   # turn"): the others come when an editor goes to one, or now and then, and are as they
-  # should be by then.
+  # should be by then. And two of four with shared typing, where what is typed in a table is
+  # a change of a text they have together.
   #
   # The pages run their own script (`Brando.Test.EditorTab`). What every step makes of the
   # entry is known here apart from the code: a list of things for each place, each with
@@ -25,7 +26,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   # with this file draws more sequences, and `SWEEP=17..17` one of them; once a week others
   # are drawn (`.github/workflows/every-combination.yml`). `SHRINK=1` leaves out steps as
   # long as it fails. A failure prints its steps, which `SEQUENCE='[{:ann, :save}, …]'` plays,
-  # and with `IN_TURN=1` as an even run has them.
+  # and with `IN_TURN=1` as an even run has them, with `SHARED=1` with shared typing.
   #
   # Grouped, one at a time: ProposalFixtures' module saves broadcast to every open form.
   use Brando.LiveCase, async: true, group: :shared_locks
@@ -68,7 +69,8 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
     @tag every_combination: run > @played
     test "#{run}: both pages show what was done, and nothing typed is lost", context do
       :rand.seed(:exsss, {unquote(run), 2, 4})
-      context |> Map.put(:in_turn?, unquote(rem(run, 2) == 0)) |> sound(@steps)
+      modes = %{in_turn?: unquote(rem(run, 2) == 0), shared?: unquote(rem(div(run, 2), 2) == 1)}
+      context |> Map.merge(modes) |> sound(@steps)
     end
   end
 
@@ -158,11 +160,18 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   for {name, steps} <- @found,
       do: test(name, context, do: sound(context, unquote(Macro.escape(steps))))
 
+  for {name, steps} <- @found, inspect(steps, limit: :infinity) =~ ":cell" do
+    test("#{name}, with shared typing", context,
+      do: context |> Map.put(:shared?, true) |> sound(unquote(Macro.escape(steps)))
+    )
+  end
+
   if sequence = System.get_env("SEQUENCE") do
     @tag sequence: sequence
     test "the sequence that is asked for", context do
       {steps, _} = Code.eval_string(context.sequence)
-      context |> Map.put(:in_turn?, System.get_env("IN_TURN") == "1") |> sound(steps)
+      modes = %{in_turn?: System.get_env("IN_TURN") == "1", shared?: System.get_env("SHARED") == "1"}
+      context |> Map.merge(modes) |> sound(steps)
     end
   end
 
@@ -173,9 +182,11 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   defp play(context, steps) do
     Process.put(:steps, [])
     if context[:in_turn?], do: put_test_env(:blocks_in_turn, {1, 1})
+    if context[:shared?], do: put_test_env(:collaborative_text, true)
     # Those of the article that was played in before have the same uids
     Repo.delete_all(Brando.Content.Block)
-    w = context |> article_with_places() |> Map.put(:in_turn?, context[:in_turn?]) |> world()
+    modes = %{in_turn?: context[:in_turn?], shared?: context[:shared?]}
+    w = context |> article_with_places() |> Map.merge(modes) |> world()
     w = if is_list(steps), do: Enum.reduce(steps, w, &(take(&2, &1) || &2)), else: draw(w, steps)
     w |> all_drawn() |> offered()
     nil
@@ -541,8 +552,10 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   # What is typed is sent while what the colleague did is on its way to the page. A
   # picture's text has a script of its own, and goes as the rest does.
   defp late(w, who, tab, {colleague, change}, {:type, place, n}) when place != :picture do
-    if w.tabs[colleague].online? and thing(w.doc, place, n) != nil,
-      do: EditorTab.late(tab, fn -> type_late(w, who, tab, {colleague, change}, {place, n}) end)
+    if w.tabs[colleague].online? and thing(w.doc, place, n) != nil and not together?(w, change, place, n) do
+      tab = come_to(w, tab, w.doc, place, n)
+      EditorTab.late(tab, fn -> type_late(w, who, tab, {colleague, change}, {place, n}) end)
+    end
   end
 
   defp late(w, who, tab, {colleague, change}, own) do
@@ -563,6 +576,23 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
       EditorTab.settle(w.tabs[colleague])
       :sys.get_state(EntryPlaces.session(w.c))
       %{type(%{w | n: w.n + 100}, who, tab, was, place, n, behind: true) | n: w.n}
+    end
+  end
+
+  # What each has typed in a text they share is in it then, in an order that isn't known here
+  defp together?(w, {_who, :type, place, m, _heard}, place, n), do: shared?(w, place) and same?(w, place, m, n)
+  defp together?(_w, _change, _place, _n), do: false
+  defp same?(w, place, m, n), do: thing(w.doc, place, m) == thing(w.doc, place, n)
+  defp shared?(w, place), do: place == :cell and w.c[:shared?] == true
+
+  defp come_to(w, tab, doc, place, n) do
+    if shared?(w, place) do
+      {id, _, _} = thing(doc, place, n)
+      tab = draw(tab)
+      {form, path} = EntryPlaces.input(tab.html, place, index(doc, place, id))
+      EditorTab.come_to(tab, form, path)
+    else
+      tab
     end
   end
 
@@ -602,8 +632,9 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
         EntryPlaces.type(tab.view, place, index, text)
         tab
       else
+        tab = if opts[:behind], do: tab, else: come_to(w, tab, doc, place, n)
         {form, path} = EntryPlaces.input(tab.html, place, index)
-        EditorTab.type(tab, form, path, text, opts)
+        EditorTab.type(tab, form, path, text, [shared: shared?(w, place)] ++ opts)
       end
 
     w = w |> put_tab(who, tab) |> let_go(who, {place, id})
