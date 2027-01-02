@@ -7,3 +7,5 @@
 - After a server restart, your unsaved text in a block is back in the block also when a tab that only shows the entry is the first to return. It could stay in a draft.
 
 - What you type in a block no longer disappears when you go quickly from one input to the next on a slow connection. The answer to the first input could empty the second one, or put back what it had before, and the next change stored it so.
+
+- When a colleague takes out an entry you have written a note on, and you pick it again and write another, your unsaved changes now offer the new note. They offered the first one.

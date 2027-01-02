@@ -118,6 +118,8 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
      [{:ann, :add, :cell}, {:bob, :late, {:ann, :take_out, :cell, 3}, {:type, :cell, 3}}]},
     {"a picture that a colleague has just taken out of a block stays out when another goes",
      [{:ann, :late, {:bob, :take_out, :block_picture, 2}, {:take_out, :block_picture, 0}}]},
+    {"one is offered the note they wrote last in an entry that was taken out and that they picked again",
+     [{:bob, :type, :picked, 0, :heard}, {:ann, :take_out, :picked, 0}, {:bob, :add, :picked}]},
     {"a note to an entry that was taken out and picked again is on offer",
      [{:bob, :take_out, :picked, 0}, {:bob, :add, :picked}]},
     {"what is typed on in a thing goes on in it when a colleague drags another past it",
