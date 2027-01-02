@@ -315,6 +315,8 @@ export default function unstored(main, number = counter()) {
 
     // The server could not keep some of it
     get refused() { return [...entries.values()].some(({ refused }) => refused) },
+    // What is held though the push that had it is stored is a secret, or markup that is refused
+    get refuses() { return [...entries.values()].some(({ refused, sent }) => refused || (sent !== null && sent <= last)) },
 
     // `stamp`: which input of this page it is (`stream:sequence`), so that one
     // that did arrive is not taken twice. `draft`: what the form names its draft,
@@ -568,6 +570,8 @@ export const leavesBehind = (to, stays) => {
   const next = to && documentAt(to)
   return some((buffer, page) => buffer.waiting && !(next && (buffer.leadsTo === next || (stays && page.startsWith(`${next}#`)))))
 }
+// Whether some of it can't be stored, so that nobody need wait for it
+export const refuses = () => some(buffer => buffer.refuses)
 export const letGo = () => pages.forEach(({ buffer }) => buffer.clear())
 export const holds = input => some(buffer => buffer.holds(input))
 export const unheard = (input, to) => some(buffer => buffer.unheard(input, to))
