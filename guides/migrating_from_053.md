@@ -1023,6 +1023,18 @@ yarn or its own build; without it the task installs and builds both with pnpm.
 Commit the `assets/backend/pnpm-lock.yaml` it writes: the Docker build installs
 from it.
 
+The site's own lock files decide which Vite and Terser build it. Brando's
+templates ask for Vite 8.3.8 and Terser 5.51.4, or newer. Bring both folders
+there, build, and commit the lock files:
+
+```shell
+cd assets/backend && pnpm update vite@^8.3.8 && pnpm build
+cd ../frontend && pnpm update vite@^8.3.8 terser@^5.51.4 && pnpm build
+```
+
+A frontend on Vite 6 or 7 can stay on it: `pnpm update vite` takes the newest
+release of that major.
+
 When the first task's notice says `assets/backend/pnpm-lock.yaml` holds more
 than one version of a CodeMirror package, dedupe the lockfile after the install,
 build the admin again and commit the lockfile. With two copies of
