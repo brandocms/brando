@@ -438,8 +438,8 @@ editor saved meanwhile is in the join patch, which renders the saved entry,
 and the recovery keeps it), and follows that once. The recovery draws no
 input it leaves as the join patch had it, so it also pushes
 `b:form_recovered`. With only the join patch in, nothing is put in: a recovered form that comes later is followed as any
-patch. Once activated, an editor stays mounted to
-retain undo history.
+patch. Of a text that was kept apart as typed over, the editor goes on showing its
+own until it is left. Once activated, an editor stays mounted to retain undo history.
 Open a dormant editor programmatically with `brando:tiptap:activate` on its hook
 element, rather than assuming a `contenteditable=true` node already exists.
 
