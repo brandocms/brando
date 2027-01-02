@@ -25,6 +25,8 @@
 // element until the reply, and a lock on the element around the block
 // fields nests their own locks and drops blocks (see `draftRecovery.js`).
 
+import ofForm from './ofForm.js'
+
 // LiveView's private DOM keys (`DOM.putPrivate`), as its submit sets them.
 // They are LiveView internals, not API: check them on every LiveView
 // upgrade. `test/javascript/save_form.test.mjs` reads LiveView's own source
@@ -99,7 +101,7 @@ export function flushPendingEdits(form, collect, key = collect) {
 
 // A save that closes the editor asks first when it would leave typing behind that
 // the server could not keep (`draftRecovery.js`)
-const mayClose = form => !form.brandoMayClose || form.brandoMayClose()
+const mayClose = form => ofForm(form).mayClose?.() ?? true
 
 // Leave LiveView's click commands, focus handling and native submit alone
 // when ready. Otherwise stop the event before any of its handlers run and
@@ -139,7 +141,8 @@ export default function saveForm(hook, form, { token, stay, mode, collect } = {}
     form.dispatchEvent(new CustomEvent('brando:save', { bubbles: true }))
 
     const value = { form: formPayload(form) }
-    if (form.brandoInputRevision !== undefined) value.input_revision = form.brandoInputRevision
+    const { inputRevision } = ofForm(form)
+    if (inputRevision !== undefined) value.input_revision = inputRevision
     if (token !== undefined) value.token = token
     if (stay) value.stay = true
     if (mode) value.mode = mode

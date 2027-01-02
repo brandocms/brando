@@ -1,5 +1,6 @@
 import { Dom } from '@brandocms/jupiter'
 import slugify from 'slugify'
+import ofForm from '../Form/ofForm'
 
 export default app => ({
   async mounted() {
@@ -46,7 +47,7 @@ export default app => ({
         el.addEventListener('input', () => {
           if (!this.followsSource()) return
           const value = this.generate()
-          this.el.form?.brandoFollows?.(el, this.el.name, value)
+          ofForm(this.el.form).follows?.(el, this.el.name, value)
           if (value === this.el.value) return
           this.generated = value
           this.el.value = value
