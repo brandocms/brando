@@ -1140,6 +1140,44 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert block_ids(saved) == block_ids(translation)
     end
 
+    test "two working copies that bring one block back and are saved at once have it once", %{conn: conn} = c do
+      c = pair(c, &TranslationFixtures.add_block(&1, c.module, c.current_user, "Andre avsnitt", 1))
+      %{entry_blocks: [_, second]} = translation = load(c.target.id)
+      {:ok, %{revision: number}} = Brando.Revisions.create_revision(translation, c.current_user, false)
+      drop_block(second)
+      {other, other_conn} = other_conn()
+      @endpoint.subscribe("user:#{other.id}")
+
+      [ann, bob] =
+        for {conn, text} <- [{conn, "Ann's"}, {other_conn, "Bob's"}] do
+          {copy, _html} = live_form(conn, copy_address(c, number), "article_form")
+          [_, own] = shown_uids(copy)
+          Brando.EditSessionEditors.type(copy, own, text)
+          push_save(copy, "article_form", %{"stay" => true})
+          assert_push_event(copy, "b:submit", %{token: token})
+          {copy, token}
+        end
+
+      # Bob's page writes before it hears of Ann's save
+      {bob, token} = bob
+      form = bob |> render() |> form_params("#article_form_form") |> Plug.Conn.Query.encode()
+      cid = cid_of(bob, "#article_form-el")
+      value = %{"form" => form, "token" => token}
+      payload = %{"type" => "hook", "event" => "save_form", "value" => value, "cid" => cid}
+      :sys.suspend(bob.pid)
+      send(bob.pid, %Phoenix.Socket.Message{topic: "lv:" <> bob.id, event: "event", payload: payload})
+      {ann, token} = ann
+      push_save(ann, "article_form", %{"token" => token})
+      settle(ann)
+      :sys.resume(bob.pid)
+      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "Another change" <> _}}
+      assert texts(load(c.target.id)) == ["Første avsnitt", "Ann's"]
+
+      save_and_stay(bob)
+      saved = load(c.target.id)
+      assert {texts(saved), block_ids(saved)} == {["Første avsnitt", "Bob's"], block_ids(translation)}
+    end
+
     defp copy_address(c, number),
       do: "/admin/articles/update/#{c.target.id}?revision=#{number}&copy=#{Ecto.UUID.generate()}"
 
