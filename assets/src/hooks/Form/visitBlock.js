@@ -255,7 +255,7 @@ function slotControls(slot) {
 
   return {
     drawer,
-    opening: control && !control.matches(':disabled') && !control.closest('[inert]') ? opening : null,
+    opening: control && !control.matches(':disabled') && !control.closest('[inert], [data-closed]') ? opening : null,
     closing: { to: block || drawer, event: 'close_block_slot', value: parent ? { slot_uid: uid } : {} },
   }
 }

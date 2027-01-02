@@ -279,7 +279,7 @@ defmodule BrandoAdmin.DraftRecoveryLiveTest do
     settle(view)
     assert status(view) =~ "Recovery copy saved at"
     # It is none of Bob's
-    assert status(bob) =~ "No unsaved changes"
+    assert status(bob) =~ "Somebody else has unsaved changes"
   end
 
   describe "a page that is back after its connection was lost" do

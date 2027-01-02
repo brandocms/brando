@@ -5,6 +5,7 @@ import sendOneInput from './oneInput'
 import { textSession } from '../../Presence/textSession'
 import formTabs from './tabs'
 import carryOpen from './carryOpen'
+import keepClosed, { closedForGood } from './closed'
 import { matches } from '../../shortcuts/registry'
 import locateBlock from './locateBlock'
 import visitBlock, { expectVisit, visitField } from './visitBlock'
@@ -102,6 +103,8 @@ export default (app) => ({
     this.dirtyFields = dirtyFields(this)
     this.presence = trackColleagues(this)
     this.follow = follow(this)
+    this.closed = keepClosed(this)
+    this.handleEvent('b:closed', () => closedForGood(this.el, app.liveSocket))
     this.notes = notes(this)
     app.notes = this.notes
     // A conditional field can mount in a patch confined to Fields.
@@ -349,6 +352,7 @@ export default (app) => ({
     this.tabs?.destroy()
     this.open?.destroy()
     this.follow?.destroy()
+    this.closed?.()
     this.presence?.destroy()
     this.el.removeEventListener('brando:visit-block', this.onVisitBlock)
     this.el.removeEventListener('brando:visit-field', this.onVisitField)
