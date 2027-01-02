@@ -473,6 +473,26 @@ test('a page that is back with another form and nothing held takes typing as any
   assert.equal(unheard(title), false)
 })
 
+// A row that isn't saved is taken out of the page and put in again when LiveView draws that
+test('a widget that is drawn anew while the page waits is told of the answer, and once', t => {
+  const main = form('main')
+  const e = editor(t, { main })
+  const date = input(main, 'page[on]')
+  e.recovery.disconnected()
+  e.type(date, '2027-02-02')
+  e.recovery.reconnected()
+  const [{ key, stamp }] = e.sent.findLast(({ event }) => event === 'unstored').inputs
+
+  Object.assign(date, { isConnected: false, form: null })
+  const anew = input(main, 'page[on]')
+  const told = []
+  anew.dispatchEvent = ({ type }) => told.push(type)
+  assert.equal(unheard(anew), true)
+  e.tell({ answers: [[key, stamp, true]] })
+  e.tell({ stored: 1 })
+  assert.deepEqual(told, ['brando:heard'])
+})
+
 // "Save and continue" on a new entry, whose answer never came. The page draws a
 // blank form when it is back, so a block of the entry is gone from it.
 test('a page that is led to the entry its lost first save made sends all it holds at once', t => {

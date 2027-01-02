@@ -10,9 +10,7 @@ export default app => ({
     this.picker = null
     // Until the server has answered a page that is back, it shows what its editor chose
     const chosen = () => unheard(Dom.find(this.el.dataset.input))
-    Dom.find(this.el.dataset.input).addEventListener('brando:heard', ({ detail }) => {
-      if (detail.instead) this.setColor(this.el.dataset.color)
-    })
+    Dom.find(this.el.dataset.input).addEventListener('brando:heard', ({ target }) => this.setColor(target.value))
 
     const observer = new MutationObserver(mutations => {
       mutations.forEach(mutation => {

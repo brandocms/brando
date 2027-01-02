@@ -215,6 +215,8 @@ export default function unstored(main, number = counter()) {
   let last = 0
   // From a lost connection until everything held is sent again
   let away = false
+  // Who waits for an answer: LiveView can have drawn an input anew since it was typed in
+  const asked = new Set()
 
   // What every input of the row that `input` takes out had shown: a colleague can have
   // typed in one since. A hidden one that isn't held has what the server drew, and one
@@ -451,7 +453,10 @@ export default function unstored(main, number = counter()) {
       if (!waits()) return false
       const held = heldOf(input)
       if (!held?.unheard || held.list) return false
-      if (!to) return true
+      if (!to) {
+        asked.add(input)
+        return true
+      }
       if (!same(valueOf(input), held.value)) return false
       // A component that LiveView draws by itself is in no form there
       const form = to.form ?? input.form
@@ -469,7 +474,11 @@ export default function unstored(main, number = counter()) {
     // The form, the rows and the name an input is by, for `samePlace`
     where: input => input.form ? placeOf(input) : null,
 
-    get unheardInputs() { return [...entries.values()].filter(({ input, unheard }) => input && unheard).map(({ input }) => input) },
+    get unheardInputs() {
+      for (const { input, unheard } of entries.values()) if (input && unheard) asked.add(input)
+      for (const input of asked) if (!this.unheard(input)) asked.delete(input)
+      return [...asked]
+    },
 
     // These could go nowhere, this page's or what another tab handed over. The
     // server stores none of it: it is sent again after a while, and when the page
