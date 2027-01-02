@@ -94,7 +94,11 @@ defmodule Brando.TwoArticleEditors do
   """
   def two_photos(c) do
     photos = for label <- ~w(First Second), do: %{"type" => "image", "key" => "photo", "label" => label}
-    module = ProposalFixtures.module!(c.user, "Photos", "{{ photo }}", vars: photos)
+    named = for photo <- photos, do: %{photo | "key" => photo["label"]}
+
+    module =
+      c.user |> ProposalFixtures.module!("Photos", "{{ photo }}", vars: named) |> ProposalFixtures.one_key!("photo")
+
     vars = for {photo, n} <- Enum.with_index(photos), do: Map.put(photo, "sequence", n)
     add_root!(c, %{"uid" => "photos", "type" => "module", "module_id" => module.id, "vars" => vars})
     for _ <- 1..2, do: Factory.insert(:image, creator_id: c.user.id, status: :processed).id

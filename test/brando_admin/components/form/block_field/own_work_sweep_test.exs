@@ -2534,7 +2534,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   defp content(:same_key, c) do
     vars = for text <- ~w(one two), do: var("it", "string", %{"value" => "saved #{text}"})
-    module = Fixtures.module!(c.user, "Two", "{{ it }}", vars: Enum.map(vars, &Map.delete(&1, "value")))
+    named = for key <- ~w(one two), do: var(key, "string", %{})
+    module = c.user |> Fixtures.module!("Two", "{{ it }}", vars: named) |> Fixtures.one_key!("it")
     fn -> block(module, vars: vars) end
   end
 
