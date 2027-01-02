@@ -131,24 +131,27 @@ defmodule Brando.Content.VarGuard do
     end
   end
 
+  @held [:type, :key, :options]
+
   defp hold_saved(var, attrs, definitions) do
-    held = [:type, :key, :options]
+    %{by_key: by_key, restore?: restore?} = definitions || no_definitions()
     var = Changeset.change(var)
-    by_key = (definitions && definitions.by_key) || %{}
     key = param(attrs, "key")
 
     cond do
-      definitions && definitions.restore? && key not in [nil, var.data.key] ->
-        if definition = by_key[key], do: {define(var, definition), [:type, :options]}, else: {var, []}
-
-      definition = reset?(attrs) && by_key[var.data.key] ->
-        values = [Map.get(attrs, "value", var.data.value), definition.value]
-        fits? = &fits?(%{type: definition.type, options: definition.options || [], value: &1})
-        {var |> define(definition) |> Changeset.put_change(:value, Enum.find(values, fits?)), [:value | held]}
-
-      true ->
-        {var, held}
+      restore? and key not in [nil, var.data.key] -> rename(var, by_key[key])
+      definition = reset?(attrs) && by_key[var.data.key] -> reset(var, attrs, definition)
+      true -> {var, @held}
     end
+  end
+
+  defp rename(var, nil), do: {var, []}
+  defp rename(var, definition), do: {define(var, definition), [:type, :options]}
+
+  defp reset(var, attrs, definition) do
+    values = [Map.get(attrs, "value", var.data.value), definition.value]
+    fits? = &fits?(%{type: definition.type, options: definition.options || [], value: &1})
+    {var |> define(definition) |> Changeset.put_change(:value, Enum.find(values, fits?)), [:value | @held]}
   end
 
   defp define(var, definition),
@@ -228,7 +231,9 @@ defmodule Brando.Content.VarGuard do
   @spec own_keys([var], (var -> String.t() | nil), (var, String.t() -> var)) :: [var] when var: term()
   def own_keys(vars, read \\ & &1.key, write \\ &%{&1 | key: &2}) do
     {vars, _seen, _taken} =
-      List.foldr(vars, {[], [], Enum.map(vars, read)}, fn var, {vars, seen, taken} ->
+      vars
+      |> Enum.reverse()
+      |> Enum.reduce({[], [], Enum.map(vars, read)}, fn var, {vars, seen, taken} ->
         key = read.(var)
 
         if key && key in seen do
