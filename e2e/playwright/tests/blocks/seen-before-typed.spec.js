@@ -30,18 +30,23 @@ const create = async (page, modules) => {
   return `/admin/pages/update/${(await response.json()).id}`
 }
 
+// Waits until the server has sent `text` to one of the pages
+const hearing = (...pages) => {
+  const heard = []
+  for (const on of pages) {
+    on.on('websocket', socket => socket.on('framereceived', ({ payload }) => heard.push([on, String(payload)])))
+  }
+  return (on, text) => expect.poll(() => heard.some(([by, said]) => by === on && said.includes(text))).toBe(true)
+}
+
 const contentOf = async text => (await text.inputValue().catch(() => text.textContent())) ?? ''
 
 for (const [name, { modules, text, shows = (text, value) => expect(text).toHaveValue(value) }] of Object.entries(texts)) {
   test(`${name} a colleague has changed meanwhile isn't typed over`, async ({ page, secondUserPage: peer }) => {
     test.setTimeout(90000)
     const url = await create(page, modules)
-    const heard = []
-    for (const on of [page, peer]) {
-      await on.clock.install()
-      on.on('websocket', socket => socket.on('framereceived', ({ payload }) => heard.push([on, String(payload)])))
-    }
-    const hears = (on, text) => expect.poll(() => heard.some(([by, said]) => by === on && said.includes(text))).toBe(true)
+    for (const on of [page, peer]) await on.clock.install()
+    const hears = hearing(page, peer)
     for (const on of [page, peer]) {
       await on.goto(url)
       await syncLV(on)
@@ -117,3 +122,69 @@ for (const [name, { modules, text, shows = (text, value) => expect(text).toHaveV
     await shows(mine, `${before} typXe`)
   })
 }
+
+// A field of the entry that a colleague is in can't be clicked in, but the keyboard gets there
+const openClient = async (...pages) => {
+  const inline_rows = ['First', 'Second'].map((title, sequence) => ({ title, slug: title.toLowerCase(), sequence, status: 'published' }))
+  const attributes = { name: 'MyApp', slug: 'my-app', status: 'draft', language: 'en', inline_rows }
+  const response = await pages[0].request.post('/__e2e/db/factory', { data: { schema: 'E2eProject.Projects.Client', attributes, creator_id: 1, fields: ['id'] } })
+  expect(response.ok(), await response.text()).toBeTruthy()
+  const { id } = await response.json()
+  for (const page of pages) {
+    await page.goto(`/admin/projects/clients/update/${id}`)
+    await syncLV(page)
+  }
+}
+
+const clientName = page => page.locator('input[name="client[name]"]')
+const inlineRows = page => page.locator('#client_inline_rows-sortable > .subform-entry')
+const rowTitle = (page, n) => inlineRows(page).nth(n).locator('input[name$="[title]"]')
+
+for (const [name, text] of [
+  ['the entry', clientName],
+  ['a row', page => rowTitle(page, 1)],
+]) {
+  test(`an input of ${name} that is typed in goes on showing that until its editor leaves it`, async ({ page, secondUserPage: peer }) => {
+    const hears = hearing(page)
+    await openClient(page, peer)
+    if (name === 'a row') for (const on of [page, peer]) await on.getByRole('button', { name: 'Inline fields' }).click()
+    const [mine, theirs] = [text(page), text(peer)]
+    for (const its of [theirs, mine]) await its.focus()
+
+    // I haven't typed, and see theirs
+    await theirs.fill('By them')
+    await expect(mine).toHaveValue('By them')
+    await expect(mine).toBeFocused()
+    await theirs.blur()
+
+    await mine.press(caretTo.end)
+    await page.keyboard.type(', and me')
+    await workStored(page)
+    await expect(theirs).toHaveValue('By them, and me')
+    await theirs.fill('By them alone')
+    await hears(page, 'By them alone')
+    await syncLV(page)
+    await expect(mine).toHaveValue('By them, and me')
+    await expect(mine).toBeFocused()
+
+    await mine.blur()
+    await expect(mine).toHaveValue('By them alone')
+    await expect(theirs).toHaveValue('By them alone')
+  })
+}
+
+test("a colleague's text reaches the input of a row one is in, wherever the row is by then", async ({ page, secondUserPage: peer }) => {
+  await openClient(page, peer)
+  for (const on of [page, peer]) await on.getByRole('button', { name: 'Inline fields' }).click()
+  const mine = rowTitle(page, 1)
+  await mine.focus()
+  await rowTitle(peer, 1).fill('Second by them')
+  await expect(mine).toHaveValue('Second by them')
+
+  await inlineRows(peer).first().locator('.subform-delete').click()
+  await expect(inlineRows(page)).toHaveCount(1)
+  await expect(rowTitle(page, 0)).toBeFocused()
+  await rowTitle(peer, 0).fill('Second, and on')
+  await expect(rowTitle(page, 0)).toHaveValue('Second, and on')
+  await expect(rowTitle(page, 0)).toBeFocused()
+})

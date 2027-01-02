@@ -23,7 +23,7 @@ const isPlain = input => input.matches?.(`${TEXTS}, input[type=number]`)
 const isText = input => (isRich(input) || isPlain(input)) && !input.brandoText
 
 // A colleague's text in an input its editor is still in
-export const showIn = (input, value) => {
+const showIn = (input, value) => {
   if (!isText(input)) return
   if (isRich(input)) {
     pendingInputs.releaseRichChange(input)

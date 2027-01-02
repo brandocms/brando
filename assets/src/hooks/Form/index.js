@@ -1,5 +1,5 @@
 import tippy from 'tippy.js'
-import draftRecovery, { showIn } from './draftRecovery'
+import draftRecovery from './draftRecovery'
 import saveForm, { guardCollection } from './saveForm'
 import sendOneInput from './oneInput'
 import { textSession } from '../../Presence/textSession'
@@ -226,15 +226,6 @@ export default (app) => ({
 
     this.handleEvent('b:set_dirty_fields', ({ user_id, fields, label }) => {
       this.dirtyFields.set(user_id, fields, label)
-    })
-
-    // LiveView leaves a focused input alone. A peer can correct a field
-    // that just gained focus because we submitted an invalid form. Keep
-    // unsent typing, the selection, and ownership of any Yjs binding.
-    this.handleEvent('b:entry_field', ({ form, name, from, to }) => {
-      if (this.$form.id !== `${form}_form`) return
-      const input = this.$form.elements.namedItem(name)
-      if (input && input.type !== 'hidden' && input.value === from && from !== to) showIn(input, to)
     })
 
     // Another editor's tab moved to an entry field, which is locked for us

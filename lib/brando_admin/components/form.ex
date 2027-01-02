@@ -3430,7 +3430,6 @@ defmodule BrandoAdmin.Components.Form do
 
     socket
     |> put_form(to_form(changeset, []), delivery)
-    |> refresh_focused_input(previous, changes)
     |> follow_focused_row(socket.assigns[:rows])
     |> assign(:uncast_fields, MapSet.difference(uncast_fields(socket), MapSet.new(fields)))
     |> own_changed_assets(fields)
@@ -3444,56 +3443,22 @@ defmodule BrandoAdmin.Components.Form do
     |> preview_changed_fields(fields ++ Enum.map(relations, & &1.field))
   end
 
-  # LiveView preserves a focused text input through a patch. A failed
-  # submit can focus an empty field just as its author corrects it in
-  # another browser. Let the hook replace only the value it still shows.
-  defp refresh_focused_input(%{assigns: %{focused_field: name, singular: root}} = socket, previous, changes)
-       when is_binary(name) do
-    Enum.reduce(changes, socket, fn
-      %{field: key, value: value} = change, socket
-      when not is_map_key(change, :local?) and not is_map_key(change, :list?) ->
-        before = Map.get(previous.params || %{}, to_string(key), get_field(previous, key))
-        refresh_input(socket, name, "#{root}[#{key}]", before, value)
-
-      _, socket ->
-        socket
-    end)
-  end
-
-  defp refresh_focused_input(socket, _, _), do: socket
-
   # The row this editor is in can have a new place, and so its input a new
-  # name. The other editors' lock follows it. A colleague's change to that
-  # very input replaces what the editor has not typed over.
+  # name. The other editors' lock follows it.
   defp follow_focused_row(%{assigns: %{focused_field: name, singular: root}} = socket, %Rows{} = before)
        when is_binary(name) do
     case EntryRows.focused(socket, before, name, root) do
-      nil ->
+      moved when is_binary(moved) and moved != name ->
+        socket = assign(socket, :focused_field, moved)
+        if socket.assigns.entry.id, do: broadcast_active_field(socket, moved)
         socket
 
-      {name, from, to} ->
-        moved? = name != socket.assigns.focused_field
-        socket = assign(socket, :focused_field, name)
-        if moved? and socket.assigns.entry.id, do: broadcast_active_field(socket, name)
-        refresh_input(socket, name, name, from, to)
+      _ ->
+        socket
     end
   end
 
   defp follow_focused_row(socket, _), do: socket
-
-  defp refresh_input(socket, name, name, before, value)
-       when (is_nil(before) or is_binary(before)) and
-              (is_nil(value) or is_binary(value)) do
-    push_event(socket, "b:entry_field", %{form: socket.assigns.id, name: name, from: before || "", to: value || ""})
-  end
-
-  defp refresh_input(socket, name, field, before, values) when is_map(before) and is_map(values) do
-    for {lang, value} <- values, "#{field}[#{lang}]" == name, reduce: socket do
-      socket -> refresh_input(socket, name, name, before[lang], value)
-    end
-  end
-
-  defp refresh_input(socket, _, _, _, _), do: socket
 
   defp note_replaced(socket, previous, changeset, fields) do
     replaced = Enum.reduce(fields, replaced_values(socket), &replace_value(&2, previous, changeset, &1))

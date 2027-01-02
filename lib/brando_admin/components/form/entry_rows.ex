@@ -840,9 +840,8 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   def redrawn(_, _), do: []
 
   @doc """
-  Where the input `name`, focused when the form had drawn `before`, is now:
-  its name, and the values it showed then and shows now. Nil for an input
-  that is in no list, or whose row has gone.
+  The name that the input `name`, focused when the form had drawn `before`, has now.
+  Nil for an input that is in no list, or whose row has gone.
   """
   def focused(socket, %Rows{} = before, name, root) do
     with [^root, field | path] <- Regex.scan(~r/[^\[\]]+/, name) |> List.flatten(),
@@ -850,7 +849,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
          state = state(socket),
          {key, to} <- focused_leaf(lists(socket), [field], path, before, state, "#{root}[#{field}]"),
          true <- is_map_key(state.shown, key) do
-      {to, text(before.shown[key]), text(state.shown[key])}
+      to
     else
       _ -> nil
     end
@@ -1015,10 +1014,6 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
       {outer, [owner, _]} -> list_path(ctx, outer, owner) ++ here
     end
   end
-
-  defp text(value) when is_binary(value) or is_nil(value), do: value
-  defp text(value) when is_number(value) or is_boolean(value), do: to_string(value)
-  defp text(_), do: nil
 
   @doc "The form is built again on a stored entry: what was typed or opened on the last one is done with."
   def reset(socket), do: put_state(socket, %{state(socket) | layer: %{}, private: %{}, local: %{}, used: MapSet.new()})
