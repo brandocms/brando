@@ -417,6 +417,11 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     socket |> let_go(number) |> stored(%{event | number: nil})
   end
 
+  def stored(%{assigns: %{draft: %{} = draft}} = socket, %{status: :unsaved, by: ids}) do
+    before = Map.new(draft.unsaved_by)
+    put_draft(socket, %{draft | unsaved_by: for(id <- ids, do: {id, name(socket, id) || before[id]})})
+  end
+
   def stored(%{assigns: %{draft: %{} = draft}} = socket, event) do
     case event do
       %{status: :stored, unsaved?: unsaved?, moving: moving} ->
@@ -435,10 +440,6 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
       %{status: :failed} ->
         put_draft(socket, %{draft | status: :error})
-
-      %{status: :unsaved, by: ids} ->
-        before = Map.new(draft.unsaved_by)
-        put_draft(socket, %{draft | unsaved_by: for(id <- ids, do: {id, name(socket, id) || before[id]})})
 
       # Its entry or account is gone, or the content was replaced
       %{status: :refused} ->
