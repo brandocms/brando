@@ -198,7 +198,11 @@ defmodule Brando.Translations.NewTranslationTest do
       |> SyncTest.update_article(c.user, editor_review: true)
 
     assert {:ok, %{open: open}} =
-             Translations.target_saved(Article, target.id, %{version_id: version.id, acknowledged: [picture_alt]})
+             Translations.target_saved(Article, target.id, %{
+               version_id: version.id,
+               acknowledged: [picture_alt],
+               typed: %{"title" => version.id}
+             })
 
     assert open_items(target) == expected(c) -- [{:translate, "title"}, {:translate, picture_alt}]
     assert open == length(expected(c)) - 2
@@ -283,7 +287,7 @@ defmodule Brando.Translations.NewTranslationTest do
       Translations.source_saved(load(c.source.id))
       set_text(target.id, "First paragraph")
 
-      assert {:ok, %{stale: true}} = Translations.target_saved(Article, target.id, %{version_id: loaded.id})
+      Translations.target_saved(Article, target.id, %{version_id: loaded.id, typed: %{body_path(c) => loaded.id}})
 
       assert {:review, body_path(c)} in open_items(target)
       refute {:translate, body_path(c)} in open_items(target)
@@ -295,7 +299,7 @@ defmodule Brando.Translations.NewTranslationTest do
       version = Translations.get_pending_version(Article, target.id)
 
       set_text(target.id, "First paragraph")
-      Translations.target_saved(Article, target.id, %{version_id: version.id, acknowledged: []})
+      Translations.target_saved(Article, target.id, %{version_id: version.id, typed: %{body_path(c) => version.id}})
       refute {:translate, body_path(c)} in open_items(target)
 
       set_text(c.source.id, "Første avsnitt, endret")

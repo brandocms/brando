@@ -99,9 +99,8 @@ defmodule Brando.EditSession.Data do
     joiner seeded the new session from the database, must not lose what it
     had.
   * Otherwise `:mismatch`: the editor's rows are older or newer than the
-    session's, or the editor brings the pending version the field is without, and
-    the caller decides (see `Brando.EditSession.join/4`). So for a field that is on
-    another version than the session, or would begin with one.
+    session's, or the editor brings another pending version, and the caller decides
+    (see `Brando.EditSession.join/4`). So for an unknown field: a session has one version.
 
   `opts` are that function's `:seen`, `:confirmed`, `:wrote` and `:over`.
   """
@@ -128,9 +127,9 @@ defmodule Brando.EditSession.Data do
   defp on_same?(%{base: known}, base),
     do: Ops.signature(known) == Ops.signature(base) and known.row_order == base.row_order
 
-  # A session has one version: a field is on that, or begins with it
+  # A session has one version: a field is on that, and so is what is brought
   defp one_version?(data, nil, {version, _ops}), do: data.version in [:unset, version]
-  defp one_version?(data, %{version: version}, _over), do: version != :unset and version == data.version
+  defp one_version?(data, %{version: own}, {version, _ops}), do: own == version and data.version == version
 
   # Over a version nothing is carried. Nobody has done anything here yet, so what
   # is held is all there is. A save that runs has read none of it, and has to ask what is
@@ -389,6 +388,18 @@ defmodule Brando.EditSession.Data do
     update_field(data, field, fn entry ->
       %{entry | marks: Map.put(expire_marks(entry.marks, now), client, {entry.rev, now})}
     end)
+  end
+
+  @doc "The blocks that something was done in since `client` read `field` for its save (`mark_save/4`)."
+  @spec since_mark(t(), field(), term()) :: [String.t()]
+  def since_mark(%__MODULE__{fields: fields}, field, client) do
+    case fields[field] do
+      %{marks: %{^client => {read, _at}}, log: log} ->
+        for {rev, op, _by} <- log, rev > read, uid <- Ops.op_uids(op), do: uid
+
+      _unread ->
+        []
+    end
   end
 
   @doc "Forget the save `client` had in flight on any field: it failed."

@@ -59,6 +59,12 @@ defmodule Brando.EditSessionEditors do
     ScopedEnv.delete(self(), EditSession)
   end
 
+  @doc "The values of the entry's fields in the session, their versions, and what has been seen of its saves."
+  def snapshot(session) do
+    %{text: text, text_save: seen} = :sys.get_state(session)
+    {Brando.EditSession.Text.values(text), Brando.EditSession.Text.versions(text), seen}
+  end
+
   @doc "The text ref's path in a block form's params."
   def text_path, do: @text
 

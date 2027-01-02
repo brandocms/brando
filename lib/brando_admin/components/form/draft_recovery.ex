@@ -329,22 +329,19 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
 
   # What this editor typed where a colleague's change stays (`TypedOver`)
   defp typed_over(assigns) do
-    # The names go to their places, so the sentence is drawn around them
     sentence =
       if name = assigns.notice.name,
         do: gettext("%{name} changed %{fields} while you were away", name: name, fields: "\0"),
         else: gettext("Somebody else changed %{fields} while you were away", fields: "\0")
 
-    [before, rest] = String.split(sentence, "\0")
-    {items, more} = Enum.split(assigns.notice.items, 3)
-    assigns = assign(assigns, before: before, rest: rest, items: items, more: length(more))
+    assigns = assign(assigns, :sentence, sentence)
 
     ~H"""
     <div class="draft-recovery-notice draft-typed-over" role="status" data-testid="typed-over">
       <div class="draft-notice-content">
         <span class="draft-heading-icon"><Brando.HTML.Icon.icon name="users" class="draft-icon" /></span>
         <div>
-          <h2 phx-no-format>{@before}<%= for {item, index} <- Enum.with_index(@items) do %>{separator(index, length(@items), @more)}<a href="#" class="draft-typed-over-field" phx-click={visit(item.to)}>{label(item, @notice.items)}</a><% end %><%= if @more > 0 do %>{" " <> gettext("and %{count} more", count: @more)}<% end %>{@rest}</h2>
+          <h2><.names sentence={@sentence} items={@notice.items} /></h2>
           <p>{gettext("Their version is in the entry now, and yours is kept.")}</p>
         </div>
       </div>
@@ -385,6 +382,22 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
     """
   end
 
+  attr :sentence, :string, required: true, doc: "what is said of them, with a zero byte where they go"
+  attr :items, :list, required: true, doc: "`TypedOver.item/0`s"
+  attr :visited, :any, default: nil, doc: "what a click does besides, given the JS commands and the item"
+  attr :more, :any, default: nil, doc: "what a click on the rest does"
+
+  @doc "Three places that a notice is about, each of which goes to itself, and how many more there are."
+  def names(assigns) do
+    [before, rest] = String.split(assigns.sentence, "\0")
+    {items, more} = Enum.split(assigns.items, 3)
+    assigns = assign(assigns, before: before, rest: rest, shown: items, count: length(more))
+
+    ~H"""
+    <span phx-no-format>{@before}<%= for {item, index} <- Enum.with_index(@shown) do %>{separator(index, length(@shown), @count)}<a href="#" class="draft-typed-over-field" phx-click={visit(item, @visited)}>{label(item, @items)}</a><% end %><%= if @count > 0 do %>{" "}<a :if={@more} href="#translation-panel" class="draft-typed-over-field" phx-click={@more}>{gettext("and %{count} more", count: @count)}</a><%= if is_nil(@more) do %>{gettext("and %{count} more", count: @count)}<% end %><% end %>{@rest}</span>
+    """
+  end
+
   # Two blocks of one module have the same name
   defp label(%{label: label, place: place}, items) do
     if place && Enum.count(items, &(&1.label == label)) > 1, do: "#{place} › #{label}", else: label
@@ -393,6 +406,9 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
   defp separator(0, _count, _more), do: ""
   defp separator(index, count, 0) when index == count - 1, do: " #{gettext("and")} "
   defp separator(_index, _count, _more), do: ", "
+
+  defp visit(item, nil), do: visit(item.to)
+  defp visit(item, visited), do: item.to |> visit() |> visited.(item)
 
   defp visit(%{uid: uid}), do: JS.dispatch("brando:visit-block", detail: %{uid: uid})
   defp visit(%{name: name, row: row}), do: JS.dispatch("brando:visit-field", detail: %{name: name, row: row})

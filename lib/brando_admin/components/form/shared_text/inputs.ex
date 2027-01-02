@@ -352,22 +352,10 @@ defmodule BrandoAdmin.Components.Form.SharedText.Inputs do
         do: operation(member, key, value, mode, nil)
   end
 
-  # The recovery copy belongs to this user and named form. Only the
-  # server recorded these names, and the current grants still apply.
-  def restored_actions(member, source, names) do
-    for key <- member.fields.scalar,
-        to_string(key) in names,
-        not Map.has_key?(member.visible, key),
-        action?(member, key),
-        not Brando.RichText.refused?(source, key),
-        {:ok, value} <- [Changeset.fetch_change(source, key)],
-        shareable?(member, key, value),
-        do: Map.put(operation(member, key, value, :action, nil), :order, nil)
-  end
+  @doc "What the form `source` has in the field `key`."
+  def read(source, {field, lang}), do: Registers.languages(Changeset.get_field(source, field))[lang] || ""
 
-  defp read(source, {field, lang}), do: Registers.languages(Changeset.get_field(source, field))[lang] || ""
-
-  defp read(source, field) do
+  def read(source, field) do
     case Keyword.has_key?(source.errors, field) && Map.fetch(source.params || %{}, to_string(field)) do
       {:ok, raw} -> raw
       _ -> Changeset.get_field(source, field)
