@@ -2047,10 +2047,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     [stored, now, since] = [leaves(there, base), leaves(there, again), leaves(c, lost)]
     kept = work(c, state, lost)
     drafts = for who <- state.accounts, leaf <- kept |> stored(who) |> draft_leaves(), do: leaf
-    not_told_apart = not_told_apart(c, there.rows, state.was)
 
     for {part, _who} <- state.owners,
-        part not in not_told_apart and Enum.all?([state.was, stored], &has_rows?(&1, part)),
+        Enum.all?([state.was, stored], &has_rows?(&1, part)),
         was = state.was[part],
         # What the other write has stored of it was saved, and is nobody's since. A block that
         # is gone is brought back whole.
