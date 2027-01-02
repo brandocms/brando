@@ -262,8 +262,9 @@ defmodule BrandoAdmin.EntryPlacesTest do
         test "is offered what they type in a #{place} that is gone at once (behind: the #{behind})", c do
           {a, b} = editors(c)
           type_in_gone(c, {a, b}, c.place, ["begun", by("Bob", c.place)])
-          settle(b)
-          b |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+          notice = "[data-testid=draft-notice] button[phx-click=draft_open]"
+          await_selector(b, notice)
+          b |> element(notice) |> render_click()
           panel = b |> element("[data-testid=draft-panel]") |> render()
           assert panel =~ by("Bob", c.place)
           # Once, as it was in the end
