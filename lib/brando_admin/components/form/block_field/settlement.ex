@@ -209,8 +209,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   the blocks that are gone (`make_again/4`).
   """
   @spec again(Ops.t(), Ops.t(), Ground.t()) :: {Ops.t(), [Ops.uid()]}
-  def again(%Ops{authors: authors}, _base, %Ground{ops: ops}) when authors == %{}, do: {ops, []}
-
   def again(%Ops{} = state, %Ops{} = base, %Ground{} = ground),
     do: ground.ops |> written(state, base) |> make_again(unsaved(state, [], base, ground), state)
 
