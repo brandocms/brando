@@ -189,11 +189,13 @@ function place(input, main, form = input.form) {
 // What an input showed before the typing in it, as the server can tell it again:
 // a long text by its size and a checksum of its bytes (FNV-1a)
 const SHORT = 1000
+// Every keystroke says it, so there it is shorter
+const SHORTER = 100
 // An input says of so many of its pushes that had no answer what was in them
 const PUSHED = 50
 
-export function print(value) {
-  if (typeof value !== 'string' || value.length <= SHORT) return value
+export function print(value, short = SHORT) {
+  if (typeof value !== 'string' || value.length <= short) return value
   const bytes = new TextEncoder().encode(value)
   let sum = 0x811c9dc5
   for (const byte of bytes) sum = Math.imul(sum ^ byte, 0x01000193) >>> 0
@@ -263,10 +265,14 @@ export default function unstored(main, number = counter()) {
     return at
   }
 
+  // What is typed at a place is held by it, and a block that has moved can have other names.
+  // `gone`: its own element has to be. Two variables can have the same names too.
+  const keyAt = (at, gone) => entries.has(at.key) ? at.key : [...entries].find(([, { input, form, list, name, rows }]) =>
+    !list && !(gone && input?.isConnected !== false) && samePlace({ form, name, items: rows }, at))?.[0]
+
   const heldOf = input => {
     const at = entries.size && input.form ? placeOf(input) : null
-    return at && (entries.get(at.key) ?? [...entries.values()].find(({ form, list, name, rows }) =>
-      !list && samePlace({ form, name, items: rows }, at)))
+    return at && entries.get(keyAt(at))
   }
 
   const waits = () => {
@@ -279,19 +285,22 @@ export default function unstored(main, number = counter()) {
   }
 
   // What an input showed before the typing in it that is held: from the first of it,
-  // unless the server has drawn something else there since, which isn't theirs
+  // unless it has shown something else since, which isn't theirs. What it was drawn with
+  // and its editor hasn't seen (`drew`) says nothing of that.
   const showed = (input, held) => {
     const now = print(drawn(input))
-    const known = held && [held.was, ...held.pushed.map(([, value]) => value)].some(value => same(value, now))
-    return held && (known || now === undefined) ? held.was : now
+    return held && (knows(held, now) || now === undefined || same(now, print(held.drew))) ? held.was : now
   }
+
+  // It is that, or what has been sent of it since
+  const knows = (held, value) => [held.was, ...held.pushed.map(([, value]) => value)].some(its => same(its, value))
 
   // What is there where the page still shows what it sent. In a page that is back LiveView
   // has drawn that: last over what it holds (`drew`), or in an input that was new then.
   const showInstead = (key, { input, value, unheard, drew }, show, shows) => {
     if (!input?.form || placeOf(input)?.key !== key || !same(valueOf(input), value)) return
     const there = unheard ? drew ?? shows ?? drawn(input) : shows
-    if (there != null) show(input, there)
+    if (there != null) show(input, there, !!unheard)
   }
 
   // The answer has come about the input that was sent as `stamp`
@@ -325,25 +334,27 @@ export default function unstored(main, number = counter()) {
     typed(input, stamp, draft) {
       const at = placeOf(input)
       if (!at) return
-      const { form, field, rows, key, name, list, change, drawn } = at
+      const { form, field, rows, key, name, list, change } = at
       // A row is taken out by a button or a checkbox of its own
       const takesOut = input.type !== 'checkbox' || input.checked
       const value = change !== 'drop' ? valueOf(input) : takesOut ? [input.value] : []
-      const was = entries.get(key)
-      const rowsOfList = change && (form === 'main' ? told(at, was, takesOut) : { drawn })
+      const before = keyAt(at, true)
+      const was = entries.get(before)
+      // Put in the element that has come in the place of its own (`pendingInputs.js`)
+      if (was && was.input !== input) was.drew = same(value, was.value) ? drawn(input) : undefined
+      const rowsOfList = change && (form === 'main' ? told(at, was, takesOut) : { drawn: at.drawn })
       if (was && !was.inForm) draft = was.draft
-      const before = list ? undefined : showed(input, was)
-      entries.delete(key)
+      const over = list ? undefined : showed(input, was)
+      entries.delete(before)
       const rest = {
         ...(draft !== undefined && { draft }),
-        ...(list ? { list, ...rowsOfList } : before !== undefined && { was: before }),
+        ...(list ? { list, ...rowsOfList } : over !== undefined && { was: over }),
         ...(change === 'drop' && takesOut && { holds: was?.holds ?? rowOf(input) }),
       }
-      const pushed = (list ? was : sentSince(was, before))?.pushed ?? []
+      const pushed = (list ? was : sentSince(was, over))?.pushed ?? []
       // Until the answer about what was sent before this, if it hasn't come
       const unheard = away || was?.unheard || false
-      const drew = was?.input === input ? was.drew : undefined
-      entries.set(key, { input, form, field, rows, name, value, stamp, ...rest, sent: null, pushed, unheard, drew })
+      entries.set(key, { input, form, field, rows, name, value, stamp, ...rest, sent: null, pushed, unheard, drew: was?.drew })
     },
 
     // The page made the value of `name`, a slug beside it, from `input`
@@ -355,11 +366,25 @@ export default function unstored(main, number = counter()) {
     // The number of a push that is going out
     number,
 
-    // Whether the server has all that was typed in `input`, one of the entry's or a block's
-    settled(input) {
-      const at = placeOf(input)
-      return !!at && !entries.has(at.key)
+    // What a push of `input` says of it, before it goes (`sent`): all but what it has,
+    // which the push has itself. The server sees from it what its editor had before them.
+    says(input) {
+      const held = heldOf(input)
+      if (!held || held.list || held.was === undefined) return null
+      const { form, field, rows, name } = placeOf(input)
+      const { stamp, follows } = held
+      const pushed = held.pushed.slice(-1).map(([stamp, value]) => [stamp, print(value, SHORTER)])
+      return { key: keyAt(placeOf(input)), form, field, rows, name, stamp, follows, was: print(held.was, SHORTER), pushed }
     },
+
+    // Whether `value` is from before what is held of `input`, or what the server has of that
+    had(input, value) {
+      const held = heldOf(input)
+      return !!held && knows(held, print(value))
+    },
+
+    // Whether the server has all that was typed in `input`, one of the entry's or a block's
+    settled: input => !!placeOf(input) && !heldOf(input),
 
     // `push` carries `input`, or everything typed in `form`
     sent(push, { input, form }) {
@@ -442,7 +467,10 @@ export default function unstored(main, number = counter()) {
       for (const [key, stamp, wentIn] of answers) {
         const entry = entries.get(key)
         if (entry?.unheard?.stamp !== stamp) continue
-        if (!wentIn && entry.stamp === stamp) showInstead(key, entry, show)
+        if (!wentIn && entry.stamp === stamp) {
+          showInstead(key, entry, show)
+          entry.drew = undefined
+        }
         heard(entry, stamp)
       }
     },
@@ -471,11 +499,22 @@ export default function unstored(main, number = counter()) {
       return true
     },
 
-    holds: input => !!heldOf(input),
+    // What is held of the texts in block `uid`, for an element that comes in the place of its
+    // own. What has gone to the server doesn't go on over what that has there since.
+    heldIn: uid => [...entries]
+      .filter(([, { input, form, value, list, entry }]) => input && form === uid && typeof value === 'string' && !list && !entry)
+      .map(([key, entry]) => ({
+        place: { form: uid, key, name: entry.name, items: entry.rows }, value: entry.value,
+        goesOn: shown => entry.sent === null || entry.unheard || knows(entry, print(shown)),
+      })),
 
     // Whether something was typed in `input` itself that isn't stored. What is drawn there can
     // be from before it, so a widget goes on showing it until then (`brando:heard`).
-    keeps: input => [...entries.values()].some(entry => entry.input === input),
+    keeps(input) {
+      const held = [...entries.values()].find(entry => entry.input === input)
+      if (held && input.form && !same(valueOf(input), held.value)) held.drew = valueOf(input)
+      return !!held
+    },
     get inputs() { return [...entries.values()].flatMap(({ input }) => input ?? []) },
 
     // The form, the rows and the name an input is by, for `samePlace`
@@ -501,8 +540,8 @@ export default function unstored(main, number = counter()) {
 
     // The server has these in another place, where the editor is offered them.
     // `stamps` says what each was then: what is typed in it since stays. `shows`, what
-    // a colleague has there instead, for `show(input, value)` to put in it: LiveView
-    // leaves the one with the focus as it is.
+    // a colleague has there instead, for `show(input, value, back)` to put in it: LiveView
+    // leaves the one with the focus as it is. `back`: a page that is back has sent it.
     release(keys, stamps = [], shows = [], show = () => {}) {
       const kept = new Map(keys.map((key, i) => [key, { stamp: stamps[i], shows: shows[i] }]))
       drop((entry, key) => {
@@ -573,7 +612,7 @@ export const leavesBehind = (to, stays) => {
 // Whether some of it can't be stored, so that nobody need wait for it
 export const refuses = () => some(buffer => buffer.refuses)
 export const letGo = () => pages.forEach(({ buffer }) => buffer.clear())
-export const holds = input => some(buffer => buffer.holds(input))
+export const heldIn = uid => [...pages.values()].flatMap(({ buffer }) => buffer.heldIn(uid))
 export const unheard = (input, to) => some(buffer => buffer.unheard(input, to))
 export const keeps = input => some(buffer => buffer.keeps(input))
 export const where = input => {

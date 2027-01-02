@@ -1,6 +1,7 @@
 import { draw } from '../../Presence/drawn.js'
 import pendingInputs from '../../Presence/pending.js'
-import { giveBack, own } from '../../Presence/theirs.js'
+import { TEXTS } from '../../Presence/plainText.js'
+import { giveBack, inUse, leave, note, own, typedSince } from '../../Presence/theirs.js'
 import { documentAt, forget, moved, unstoredOn } from '../../Presence/unstored.js'
 import { lineIsLost, pageIsOver } from '../../line.js'
 import { flushChanges } from './saveForm.js'
@@ -17,11 +18,15 @@ function showDraftPayload() {
 
 export const DraftPayload = { mounted: showDraftPayload, updated: showDraftPayload }
 
+const isRich = input => input.classList?.contains('tiptap-text')
+// One that is typed together is its editors' (`brandoText`)
+const isText = input => (isRich(input) || input.matches?.(`${TEXTS}, input[type=number]`)) && !input.brandoText
+
 // What a colleague has in an input, which its editor can still be in. A date, a colour and
 // code are drawn by their widgets too (`brando:heard`).
-export const showIn = (input, value) => {
+const showIn = (input, value) => {
   if (input.brandoText) return
-  if (input.classList?.contains('tiptap-text')) {
+  if (isRich(input)) {
     pendingInputs.answered(input)
     draw(input, value)
     input.closest('[phx-hook="Brando.TipTap"]')?.dispatchEvent(new CustomEvent('brando:tiptap:sync'))
@@ -66,6 +71,9 @@ export default function draftRecovery(hook) {
   // From a lost connection until everything held is sent again, and once the
   // page is left: nothing goes by itself
   let away = false
+  // What a page that is back has sent, by its number, until the server has stored it. The
+  // page is drawn with what was saved first, and with what the session has by then.
+  let back = 0
   // The server has asked for all that is held, and has not answered yet
   let asked = false
   const enabled = () => hook.el.dataset.draftEnabled === 'true'
@@ -121,9 +129,17 @@ export default function draftRecovery(hook) {
   // for its form
   const onPush = ({ target, detail }) => {
     if (!push || detail.eventType !== 'change' || target.form !== push.form) return
+    const typed = says(target)
+    // Beside the form, where it takes up half of what it does in there
+    if (typed && detail.payload) detail.payload.meta.__entry_typed = typed
     buffer.sent(push.number, { input: target })
     push = null
   }
+
+  // What was typed in a text, for the server to see whether a colleague has another there
+  // that its editor hasn't seen. A text that is typed together has both, and what is chosen
+  // is chosen with what there is before one's eyes.
+  const says = input => isText(input) ? buffer.says(input) : null
 
   // `part`: the page holds more than this
   const send = ({ number, inputs, part } = buffer.again()) => {
@@ -177,7 +193,12 @@ export default function draftRecovery(hook) {
   }
 
   // After what LiveView, or a card, does when an input is left
-  const onLeave = () => setTimeout(() => { if (enabled()) giveBack(buffer.settled, showIn) })
+  const giveTheirs = () => setTimeout(() => { if (enabled()) giveBack(buffer.settled, showIn) })
+  const onLeave = ({ target, relatedTarget }) => {
+    // The dialog for a link gives the focus back to the text once it has closed
+    leave(relatedTarget ?? target.closest('#tiptap-link-dialog'))
+    giveTheirs()
+  }
 
   const copyContent = async event => {
     const button = event.target.closest('[data-draft-copy]')
@@ -218,12 +239,15 @@ export default function draftRecovery(hook) {
     if (!ours(event)) return
     const { unheardInputs: unheard, inputs: typed } = buffer
     const instead = new Set()
-    const show = (input, value) => {
+    // Its editor goes on with their own in the text they are in, unless the page is back
+    const show = (input, value, back) => {
+      if (!back && isText(input) && inUse(input)) return note(input, value, true)
       instead.add(input)
       showIn(input, value)
     }
     if (event.answers) buffer.answered(event.answers, show)
     if (event.stored || event.saved) buffer.stored(event.stored, event.keep)
+    if (event.stored >= back) back = 0
     if (event.leaves) buffer.saved()
     if (event.forget) buffer.release(event.forget, event.stamps, event.shows, show)
     if (event.hold) buffer.hold(event.hold)
@@ -238,7 +262,7 @@ export default function draftRecovery(hook) {
       else sendLeft(asked && event.forget && !buffer.leadsTo)
     }
     if (event.release || event.forget) asked = !!event.release
-    onLeave()
+    giveTheirs()
     tryAgain()
     showPending()
     // No reply to a change will come for these, and a shared text is asked for
@@ -265,6 +289,21 @@ export default function draftRecovery(hook) {
       buffer.typed(input, stamp, hook.$form.elements.namedItem('__entry_draft')?.value ?? null)
       showPending()
     },
+    // The server has all that was typed in `input`, a text. It can have another's there since.
+    settled: input => enabled() && isText(input) && buffer.settled(input),
+    // The server has `value` in the input that its editor is in. What it has from before
+    // the last they typed is no one's: a block isn't drawn with that once it has it.
+    // `noted`: it had another than theirs there already.
+    show(input, value, noted) {
+      if (!enabled() || !buffer.where(input)) return true
+      const inBlock = input.closest('[data-block-uid]')
+      if (inBlock && buffer.had(input, value)) return true
+      const follows = !noted && isRich(input) && !inBlock
+      if (!isText(input) || typedSince(input) && !follows || !buffer.settled(input)) return false
+      if (back) note(input, value)
+      else showIn(input, value)
+      return true
+    },
     follows: buffer.follows,
     takenBack(input) {
       buffer.takenBack(input)
@@ -272,9 +311,12 @@ export default function draftRecovery(hook) {
     },
     // A push that is not LiveView's own of a form's change: its number
     number: () => buffer.number(),
+    // Returns what goes along with it (`says`)
     sent(input, number = push?.number) {
+      const typed = says(input)
       if (number) buffer.sent(number, { input })
       push = null
+      return typed
     },
     // What that push had of the input, a change of a shared text, isn't in the text that
     // there is now (`textSession.js`)
@@ -289,6 +331,7 @@ export default function draftRecovery(hook) {
     },
     disconnected() {
       away = true
+      back = Infinity
       showLine()
       buffer.lost()
       pendingInputs.lost()
@@ -297,7 +340,9 @@ export default function draftRecovery(hook) {
     reconnected() {
       away = false
       showLine()
-      send()
+      const held = buffer.again()
+      back = held.number
+      send(held)
     },
     destroy() {
       clearTimeout(retry)

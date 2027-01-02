@@ -722,6 +722,31 @@ defmodule Brando.EditSession.FlushTest do
     end
   end
 
+  # Every editor's page is in the session, and goes with it
+  test "an edit that can't be read doesn't take the session with it", ctx do
+    %{page: page, alice: alice} = ctx
+    block = %Block{uid: "x", type: :module, children: [], refs: [], vars: [], table_rows: [], block_identifiers: []}
+    base = Ops.from_entry_blocks([%{id: 1, block: block}])
+    {ann, session} = editor(page, alice)
+
+    input = %{"form" => "x", "name" => "entry_block[block][description]", "key" => "k", "value" => "Hers"}
+    stamp = %{stream: Ecto.UUID.generate(), sequence: 1}
+    typed = %{"inputs" => [Map.put(input, "stamp", "#{stamp.stream}:1")]}
+    edit = [{["block", "description"], "Hers"}]
+    broken = [{["block", "vars"], {:list, nil, [%{"uid" => "v"}]}} | edit]
+
+    run(ann, fn ->
+      {:ok, _} = EditSession.join(ctx.ref, :blocks, {base, base}, user_id: alice.id, form: :default)
+
+      for {changes, number} <- [{broken, 1}, {edit, 2}],
+          do:
+            EditSession.submit(session, :blocks, {:set_fields, "x", changes, nil}, number, Map.put(stamp, :typed, typed))
+    end)
+
+    assert %{data: %{fields: %{blocks: %{state: %{diffs: %{"x" => %{"block" => %{"description" => "Hers"}}}}}}}} =
+             :sys.get_state(session)
+  end
+
   test "blocks are stored with the entry's fields, and with what was saved of them", ctx do
     %{page: page, ref: ref, alice: alice} = ctx
     {ann, session} = editor(page, alice)

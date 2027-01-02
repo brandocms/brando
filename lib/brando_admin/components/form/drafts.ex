@@ -166,25 +166,26 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   defp new_type(%{entry: %{id: nil}, schema: schema}), do: schema |> Brando.Blueprint.get_singular() |> String.downcase()
   defp new_type(_assigns), do: nil
 
-  # What the notice says: whose they are, if they are all of one who is here
+  # What the notice says: whose they are, if they are all of one who is here, and whether
+  # this editor was writing there when those came
   defp notice(socket, draft) do
     items = asked_about(draft)
     names = for item <- items, uniq: true, do: name(socket, item.by)
 
-    if items != [],
-      do: %{items: items, shown: TypedOver.print(items), name: if(match?([_], names), do: hd(names))}
+    name = if match?([_], names), do: hd(names)
+    if items != [], do: %{items: items, shown: TypedOver.print(items), name: name, here?: Enum.all?(items, & &1.here?)}
   end
 
   # The one list of what this editor typed where a colleague's change stays: each in
   # the last offer that has it
   defp asked_about(%{offers: offers, over: over}) do
     items =
-      for %{over?: true, dismissed_at: nil, id: id} <- offers,
+      for %{over?: true, dismissed_at: nil, id: id, here?: here?} <- offers,
           {_field, items} <- Enum.sort_by(over[id] || %{}, &(elem(&1, 0) != :fields)),
           item <- items,
-          do: Map.put(item, :offer, id)
+          do: Map.merge(item, %{offer: id, here?: here?})
 
-    Enum.uniq_by(items, & &1.address)
+    Enum.uniq_by(items, &{&1.address, &1[:at]})
   end
 
   # What the review of the offer `id` is about: also when that was put away
@@ -1233,12 +1234,14 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
     {kept, failed} =
       allowed
-      |> Enum.group_by(fn {input, _edits} -> {input.of, revision(socket, input.page), is_map_key(input, :over)} end)
-      |> Enum.split_with(fn {{of, revision, over?}, typed} ->
+      |> Enum.group_by(fn {input, _edits} ->
+        {input.of, revision(socket, input.page), is_map_key(input, :over), input.here}
+      end)
+      |> Enum.split_with(fn {{of, revision, over?, here?}, typed} ->
         # Not as a `"working_copy"`: that one can't be gone on in
         payload = %{"actions" => actions, "apart" => true}
         payload = if revision, do: Map.put(payload, "typed_in", revision), else: payload
-        payload = if over?, do: Map.put(payload, "over", true), else: payload
+        payload = if over?, do: Map.merge(payload, %{"over" => true, "here" => here?}), else: payload
         store_draft(socket, Enum.flat_map(typed, &elem(&1, 1)), of, payload) == :ok
       end)
 

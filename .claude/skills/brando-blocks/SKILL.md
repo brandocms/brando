@@ -1027,10 +1027,15 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   own form took what was left out: the field shows it from the store again (`"page_behind"`).
   An op says which form it was made in (`form_number`), and one from before the latest has the
   block shown again too. Neither goes by the time.
-  `{:update, ...}` remains only for forms that cannot be compared. Last arrival wins per field. The
+  `{:update, ...}` remains only for forms that cannot be compared. Last arrival wins per field,
+  but for a text typed over a colleague's that its editor hasn't seen: its op says what the
+  input showed (`:typed` in its stamp), and the session refuses it with `:unseen`
+  (`Flush.unseen/5`). The block field takes it back like any refused op, and it is kept
+  apart as what comes late is. The
   replica's pending ops keep this editor's value until the session confirms it. Other
   editors' changes refresh a root even while it is in use (`remount_js: :skip_focused`);
-  the input with the focus keeps its value (LiveView, and
+  the input with the focus shows them when nobody has typed in it
+  (`Presence/theirs.js`). Otherwise it keeps its value (LiveView, and
   `Presence/pendingInputs.js` for rich text's hidden input) and takes another editor's
   value when the editor leaves it, if they did not type since. Server answers to this
   editor's own earlier keystrokes are never noted (`test/javascript/pending_inputs.test.mjs`).

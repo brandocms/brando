@@ -444,20 +444,15 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
 
   # What this editor typed where a colleague's change stays (`TypedOver`)
   defp typed_over(assigns) do
-    sentence =
-      if name = assigns.notice.name,
-        do: gettext("%{name} changed %{fields} while you were away", name: name, fields: "\0"),
-        else: gettext("Somebody else changed %{fields} while you were away", fields: "\0")
-
-    assigns = assign(assigns, :sentence, sentence)
+    assigns = assign(assigns, told(assigns.notice))
 
     ~H"""
     <div class="draft-recovery-notice draft-typed-over" role="status" data-testid="typed-over">
       <div class="draft-notice-content">
         <span class="draft-heading-icon"><Brando.HTML.Icon.icon name="users" class="draft-icon" /></span>
         <div>
-          <h2><.names sentence={@sentence} items={@notice.items} /></h2>
-          <p>{gettext("Their version is in the entry now, and yours is kept.")}</p>
+          <h2><.names sentence={@sentence} items={@items} /></h2>
+          <p>{@kept}</p>
         </div>
       </div>
       <div class="draft-actions">
@@ -495,6 +490,40 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
       </div>
     </div>
     """
+  end
+
+  defp told(%{here?: false, name: name, items: items}) do
+    sentence =
+      if name,
+        do: gettext("%{name} changed %{fields} while you were away", name: name, fields: "\0"),
+        else: gettext("Somebody else changed %{fields} while you were away", fields: "\0")
+
+    %{items: items, sentence: sentence, kept: gettext("Their version is in the entry now, and yours is kept.")}
+  end
+
+  defp told(%{name: name, items: items}) do
+    count = length(items)
+    items = if count == 1, do: [%{hd(items) | label: gettext("this text")}], else: items
+
+    {sentence, kept} =
+      if name do
+        {ngettext(
+           "%{name} changed %{fields} while you were writing in it",
+           "%{name} changed %{fields} while you were writing in them",
+           count,
+           name: name,
+           fields: "\0"
+         ), gettext("%{name}’s version is there now, and yours is kept.", name: name)}
+      else
+        {ngettext(
+           "Somebody changed %{fields} while you were writing in it",
+           "Somebody changed %{fields} while you were writing in them",
+           count,
+           fields: "\0"
+         ), gettext("That version is there now, and yours is kept.")}
+      end
+
+    %{items: items, sentence: sentence, kept: kept}
   end
 
   attr :sentence, :string, required: true, doc: "what is said of them, with a zero byte where they go"
@@ -759,11 +788,13 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
 
   @doc """
   The draft badge's save state: `"error"`, `"dirty"` while the editor has
-  unsaved work, stored or on its way, and `"clean"` when there is none.
+  unsaved work, stored, on its way, or kept beside what a colleague has in its
+  place, and `"clean"` when there is none.
   """
   def save_state(%{status: status}) when status in [:error, :refused], do: "error"
   def save_state(%{status: :saving}), do: "dirty"
   def save_state(%{unsaved?: true}), do: "dirty"
+  def save_state(%{notice: %{}}), do: "dirty"
   def save_state(%{}), do: "clean"
   def save_state(nil), do: "clean"
 
@@ -802,6 +833,9 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
       )
 
   defp status(%{status: :saving}), do: gettext("Saving recovery copy…")
+
+  defp status(%{unsaved?: false, notice: %{}}),
+    do: gettext("What you typed isn’t saved in the entry, but it is kept as a recovery copy")
 
   defp status(%{unsaved?: false} = state),
     do: if(theirs = theirs(state), do: theirs_label(theirs), else: gettext("No unsaved changes in this editor"))

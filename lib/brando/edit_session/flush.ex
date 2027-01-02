@@ -27,10 +27,12 @@ defmodule Brando.EditSession.Flush do
   alias Brando.Drafts
   alias Brando.Drafts.Modules
   alias Brando.EditSession.Data
+  alias Brando.EditSession.Entry
   alias Brando.EditSession.Recovery
   alias Brando.Tenant
   alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.BlockField.Ops
+  alias BrandoAdmin.Components.Form.TypedInput
 
   require Logger
 
@@ -333,6 +335,32 @@ defmodule Brando.EditSession.Flush do
   end
 
   def taken?(_session, _field, _op, _client, _stamp), do: false
+
+  @doc """
+  What a colleague has where `op` is typing (`:typed` in its stamp, `TypedInput.unstored/1`) of
+  an editor who hasn't seen that, `{:ok, value}`. Nil when they have, when nobody is known to
+  have changed it, and where no draft can be stored: nothing would keep what is refused.
+  An edit that can't be compared goes in: the session, and every page in it, must not go with it.
+  """
+  def unseen(session, field, op, %{author_id: id}, %{typed: %{"inputs" => [typed]}}) do
+    with true <- enabled?(session),
+         [input] <- TypedInput.read(typed, nil, nil),
+         {uid, address, value} <- BlockField.PageInput.in_op(op, input),
+         {operation, there} when there != value <- Data.last(session.data, field, uid, address),
+         held = %{value: there, operation: operation, pending?: true},
+         {:by, author, _value} when author != nil <-
+           Entry.changed_since(held, id, TypedInput.shown(input, nil), &TypedInput.shows?(there, &1)) do
+      {:ok, there}
+    else
+      _ -> nil
+    end
+  rescue
+    error ->
+      Logger.error("[EditSession] comparing an edit raised: " <> Exception.message(error))
+      nil
+  end
+
+  def unseen(_session, _field, _op, _client, _stamp), do: nil
 
   @doc "The edits at `addresses` of a client's account were restored from the draft `source`."
   def restored(session, pid, client, source, addresses) do

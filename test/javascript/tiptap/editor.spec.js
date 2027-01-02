@@ -307,6 +307,53 @@ test('list input rules, Tab and Shift-Tab use one ProseMirror runtime', async ({
   expect(await page.evaluate(() => harness.errors)).toEqual([])
 })
 
+// A colleague's text can be on its way to one that its editor has only been in
+test('a text with footnotes that nobody has typed in goes nowhere when it is left', async ({ page }) => {
+  await setup(page, { content: '<p>Oslo</p>' })
+  await page.evaluate(() => {
+    const root = document.getElementById('fixture')
+    root.setAttribute('phx-hook', 'Brando.Form')
+    window.stored = true
+    root.brandoSettled = () => window.stored
+    root.addEventListener('input', () => { window.stored = false }, true)
+  })
+  const visit = async typed => {
+    await page.locator('.ProseMirror').click()
+    if (typed) await page.keyboard.type(typed)
+    await page.getByRole('button', { name: 'After editor', exact: true }).focus()
+    await expect(page.locator('.ProseMirror')).not.toBeFocused()
+    return page.evaluate(() => harness.current.sent.filter(({ name }) => name === 'commit_tiptap').length)
+  }
+  expect(await visit()).toBe(0)
+  expect(await visit('Ski ')).toBe(1)
+})
+
+test('what another writes while a letter is composed comes after it, or stays out', async ({ page }) => {
+  const ime = await page.context().newCDPSession(page)
+  const compose = text => ime.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length })
+  const state = () => page.evaluate(() => ({ input: harness.current.input.value, text: harness.current.editor.getText() }))
+  const arrives = value => page.evaluate(value => {
+    harness.current.input.value = value
+    harness.current.hook.replaceContent()
+  }, value)
+  await setup(page, { content: '<p>Oslo</p>' })
+  await page.locator('.ProseMirror').click()
+  await page.keyboard.press('End')
+
+  await compose('e')
+  await arrives('<p>Bergen</p>')
+  // The next letter is over what the editor shows
+  expect(await state()).toEqual({ input: '<p>Osloe</p>', text: 'Osloe' })
+  await compose('é')
+  await ime.send('Input.insertText', { text: 'é' })
+  expect(await state()).toEqual({ input: '<p>Osloé</p>', text: 'Osloé' })
+
+  await compose('e')
+  await arrives('<p>Bergen</p>')
+  await ime.send('Input.insertText', { text: 'e' })
+  await expect.poll(state).toEqual({ input: '<p>Bergen</p>', text: 'Bergen' })
+})
+
 test('restrictions gate shortcuts/commands while preserving legacy HTML', async ({ page }) => {
   await setup(page, { extensions: 'p|bold', content: '<h6>Legacy heading</h6><blockquote><p>Old quote</p></blockquote><p><u>Underlined</u></p>' })
   expect(await html(page)).toContain('<h6>Legacy heading</h6>')
@@ -363,6 +410,31 @@ test('echoes retain history; real replacement resets it without recreating edito
   expect(result).toEqual({ same: true, undo: false, html: '<p>Remote revision</p>', source: 'Remote revision' })
   await page.evaluate(() => harness.current.hook.destroyed())
   expect(await page.evaluate(() => harness.app.components.length)).toBe(0)
+})
+
+test("another paragraph that changes leaves what is selected, and what can be undone", async ({ page }) => {
+  await setup(page, { content: '<p>First.</p><p>Two words here.</p><p>Third.</p>' })
+  await command(page, 'insertContentAt', { from: 1, to: 1 }, 'My ')
+  const result = await page.evaluate(() => {
+    const { hook, editor, input } = harness.current
+    const selected = () => editor.state.doc.textBetween(editor.state.selection.from, editor.state.selection.to)
+    const typed = []
+    input.addEventListener('input', () => typed.push(input.value))
+    editor.commands.setTextSelection({ from: 16, to: 21 })
+    const before = selected()
+    const theirs = '<p>My First.</p><p>Two words here.</p><p>Third, by them.</p><p>And more</p>'
+    const texts = [theirs, `<p>New</p>${theirs}`].map(html => {
+      hook.replaceContent({ html })
+      return [editor.getHTML() === html, selected()]
+    })
+    const sent = [...typed]
+    editor.commands.undo()
+    return { before, texts, sent, html: editor.getHTML() }
+  })
+  expect(result.before).toBe('words')
+  expect(result.texts).toEqual([[true, 'words'], [true, 'words']])
+  expect(result.sent).toEqual([])
+  expect(result.html).toBe('<p>New</p><p>First.</p><p>Two words here.</p><p>Third, by them.</p><p>And more</p>')
 })
 
 test('anchors retain readable IDs across formatting and can be removed at a caret', async ({ page }) => {

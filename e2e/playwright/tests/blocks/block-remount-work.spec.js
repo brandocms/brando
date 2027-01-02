@@ -168,6 +168,32 @@ test.describe('Block editor: work in a block that mounts again', () => {
     await expect.poll(() => names(rows(page).nth(1))).toEqual(['Carol', 'Bobby'])
   })
 
+  // The browser takes the focus from the input as it goes, and what was typed is sent with that
+  test("text typed in an entry that another editor has changed and moves isn't typed over theirs", async ({ page, secondUserPage: other }) => {
+    const server = await replies(page)
+    await createPage(page, 'Remount typed over other')
+    await saveAndContinue(page)
+    await other.goto(page.url())
+    await syncLV(other)
+
+    const bob = nameField(entries(rows(page).nth(0)).nth(1))
+    await bob.click()
+    // Nothing of it is sent before the entry has moved
+    await bob.evaluate(input => input.setAttribute('phx-debounce', '600000'))
+    await bob.fill('Bobby')
+    const moved = entries(rows(other).nth(0)).nth(1)
+    const told = server.received(message => message.includes('Robert'))
+    await nameField(moved).fill('Robert')
+    await told
+    await pickUpAndHold(other, moved, rows(other).nth(1), { settle: true })
+    await other.mouse.up()
+
+    await expect(page.getByTestId('typed-over')).toContainText('changed this text while you were writing in it')
+    const mine = nameField(entries(rows(page).nth(1)).nth(1))
+    await expect(mine).toHaveValue('Robert')
+    await expect.poll(() => names(rows(other).nth(1))).toEqual(['Carol', 'Robert'])
+  })
+
   // The components in a moved entry (its variables) are the ones it had in its
   // first row. LiveView draws them again only once it has taken that row's off
   // the page, and it takes nothing off an element that is locked: one a push

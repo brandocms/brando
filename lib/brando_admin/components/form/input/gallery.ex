@@ -14,7 +14,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
   use Gettext, backend: Brando.Gettext
 
   import Brando.Utils, only: [loaded_assoc?: 2]
-  import BrandoAdmin.Components.Form.Input.Gallery.Media, only: [edit: 2, form_id: 1]
+  import BrandoAdmin.Components.Form.Input.Gallery.Media, only: [edit: 2, edit: 3, form_id: 1]
 
   alias Brando.Images.Focal
   alias Brando.Uploads
@@ -243,6 +243,8 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
                           myself: @myself,
                           preview_layout: @preview_layout,
                           placement: @by_key[SubformHelpers.row_key(row)],
+                          name: row.name,
+                          above: for({_fields, key} <- [@owner], is_nil(@only_row), do: key),
                           index: row.index,
                           editing: editing(@text_editor, SubformHelpers.row_name(row))
                         }
@@ -524,7 +526,15 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
           target={@myself}
           save_event="save_object_text"
           close_event="close_text_editor"
-          params={%{key: @placement.name, kind: @editing}}
+          params={
+            %{
+              key: @placement.name,
+              kind: @editing,
+              form: "main",
+              name: "#{@name}[config][#{text_config_key(@placement.object, to_string(@editing))}]",
+              rows: @above ++ [@placement.key]
+            }
+          }
         />
       </:editor>
     </Tile.tile>
@@ -769,7 +779,8 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
       case find(socket, params) do
         %{key: key, object: object} ->
           text = if kind == "caption", do: Brando.Captions.normalize(value), else: plain_text(value)
-          if name = text_config_key(object, kind), do: put_config(socket, key, %{name => text}), else: socket
+          typed = %{"typed" => [Map.put(params, "value", text || "")], "operation" => params["stamp"]}
+          if name = text_config_key(object, kind), do: put_config(socket, key, %{name => text}, typed), else: socket
 
         nil ->
           typed_in_gone(socket, params["key"], %{kind => value})
@@ -896,11 +907,11 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
 
   # `settings` by name, nil for one that goes back to the library's. Only those
   # that change: a colleague can have changed another since.
-  defp put_config(socket, key, settings) do
+  defp put_config(socket, key, settings, typed \\ nil) do
     with %{key: key, object: object} <- find(socket, key),
          held = object_config(object),
          changed when changed != %{} <- Map.reject(settings, fn {name, value} -> held[name] == value end) do
-      edit(socket, [{:put, key, %{config: changed}}])
+      edit(socket, [{:put, key, %{config: changed}}], typed)
     else
       _ -> socket
     end

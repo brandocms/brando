@@ -1081,6 +1081,13 @@ msgstr ""
 msgid "%{name} changed %{fields} while you were away"
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "%{name} changed %{fields} while you were writing in it"
+msgid_plural "%{name} changed %{fields} while you were writing in them"
+msgstr[0] ""
+msgstr[1] ""
+
 #: lib/brando_admin/components/release_changes.ex
 #, elixir-autogen, elixir-format
 msgid "%{name} changed here after the apply"
@@ -1230,6 +1237,11 @@ msgstr ""
 #: lib/brando_admin/live/content/release_changes_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{name}’s edit stays and this module is left out of the apply. The release file is then out of date: Block modules marks it until a developer exports the module (Block modules → Export, or mix brando.modules export) and commits it to priv/modules."
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "%{name}’s version is there now, and yours is kept."
 msgstr ""
 
 #: lib/brando_admin/components/impact_visual.ex
@@ -21484,6 +21496,13 @@ msgstr ""
 
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen, elixir-format
+msgid "Somebody changed %{fields} while you were writing in it"
+msgid_plural "Somebody changed %{fields} while you were writing in them"
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
 msgid "Somebody else changed %{fields} while you were away"
 msgstr ""
 
@@ -22314,6 +22333,11 @@ msgstr ""
 #: lib/brando_admin/controllers/user_session_controller.ex
 #, elixir-autogen
 msgid "That passkey did not work. Try again, or use another way to log in."
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "That version is there now, and yours is kept."
 msgstr ""
 
 #: lib/brando_admin/live/sites/webhooks_live.ex
@@ -27048,6 +27072,11 @@ msgstr ""
 msgid "What you sent"
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "What you typed isn’t saved in the entry, but it is kept as a recovery copy"
+msgstr ""
+
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "When"
@@ -28991,6 +29020,11 @@ msgstr ""
 #: lib/brando_admin/components/form/block/events.ex
 #, elixir-autogen, elixir-format
 msgid "this block no longer takes dropped files"
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "this text"
 msgstr ""
 
 #: lib/brando_admin/components/form/structured_data.ex

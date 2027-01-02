@@ -86,11 +86,12 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery.Media do
 
   @doc """
   What was done to the pictures, for the form that has them
-  (`Form.EntryRows.edit/3`). `:owner` is the row the gallery is in, if any.
+  (`Form.EntryRows.edit/3`). `:owner` is the row the gallery is in, if any, and `typed`
+  what the page says of a text that was typed.
   """
-  def edit(%{assigns: %{field: %{field: field}} = assigns} = socket, ops) do
+  def edit(%{assigns: %{field: %{field: field}} = assigns} = socket, ops, typed \\ nil) do
     gallery = with {fields, key} <- assigns[:owner], do: {fields, key, field}
-    send_update(Form, id: form_id(socket), action: :edit_rows, field: gallery || field, ops: ops)
+    send_update(Form, id: form_id(socket), action: :edit_rows, field: gallery || field, ops: ops, typed: typed)
     socket
   end
 

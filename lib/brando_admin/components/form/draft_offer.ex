@@ -106,6 +106,7 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
         # Of what this editor typed where a colleague's change stays (`TypedOver`). Of
         # content that was replaced since there is nothing to ask
         over?: (Map.get(original, :payload) || %{})["over"] == true and not Map.get(original, :review_only, false),
+        here?: (Map.get(original, :payload) || %{})["here"] == true,
         # Kept apart from what is in the entry (`Drafts.keep_apart/2`), and compared with that
         apart?: apart?(original) and not Map.get(original, :review_only, false),
         same: [],

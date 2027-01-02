@@ -692,6 +692,8 @@ on Brando itself):
   after a change ([Draft recovery](revisions.md#draft-recovery)). A page that
   reconnects gets them back from there, and sends what it had typed since. Where a
   colleague has changed the same meanwhile, theirs stays, and the page's is offered.
+  The same holds while the page is connected: what is typed over a colleague's text
+  that its editor hasn't seen doesn't go in, and is offered.
 
 Practical implications:
 

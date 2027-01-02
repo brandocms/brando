@@ -394,6 +394,24 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       end
     end
 
+    # As the session judges what was typed. A whole block is sent when its forms can't be compared.
+    test "the input of a page is found in an op that changes more" do
+      captions = for {uid, title} <- [{"g1", "Ann"}, {"g2", "Bob"}], do: %{"uid" => uid, "title" => title, "on" => false}
+      list = ["block", {:at, "refs", {"uid", "r"}, []}, "data", "gallery_object_overrides"]
+      data = %{"gallery_object_overrides" => captions}
+      whole = %{"block" => %{"description" => "Bob", "refs" => [%{"uid" => "r", "data" => data}]}}
+      input = %{path: ~w(block refs 0 data gallery_object_overrides g2 title), value: "Bob"}
+      at = ["block", {"refs", {"uid", "r"}}, "data", {"gallery_object_overrides", {"uid", "g2"}}, "title"]
+
+      for op <- [
+            {:set_fields, "a", [{["block", "description"], "Bob"}, {list, {:list, [hd(captions)], captions}}], nil},
+            {:update, "a", whole}
+          ],
+          do: assert(PageInput.in_op(op, input) == {"a", at, "Bob"})
+
+      assert PageInput.in_op({:set_field, "a", ["block", "description"], "Bob", nil}, input) == nil
+    end
+
     test "a selection's metas, a removal among them" do
       rows = [entry_block("a", 1, identifier_metas: %{"P_1" => %{"day" => "1"}, "P_2" => %{"day" => "2"}})]
       set = &{:set_field, "a", ["block", {:merge, "identifier_metas"} | &1], &2, nil}

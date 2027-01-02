@@ -260,8 +260,8 @@ area in [the section map](form-map.md) and grep for the names it lists.
   computed the version sends to every node (`EditSession.version_computed/2`) and the session
   when it moves; never on a parent update. A session that didn't hear of a version is on it with
   the next join, save or write.
-  - A field its editor is in waits until `"blur"` (`leave_in_hand/3`), and `:earlier_versions`
-    says whose text it can have.
+  - Nothing waits for the field its editor is in. The page shows what comes there when they
+    haven't typed in it (`assets/src/Presence/theirs.js`).
   - What came in is told in one line (`Translation.source_changes/1`): the new items of the work
     list by name, and in words that blocks or rows have moved. Nothing waits for a click.
   - A save resolves only what its page was drawn with (`translation_review[version_id]`), not
@@ -269,8 +269,9 @@ area in [the section map](form-map.md) and grep for the names it lists.
     author's form stood on: the edit session keeps that with the operation
     (`EditSession.stands_on/2`, `Form.TypedOn`), so it makes no difference who saves. Work that
     comes back, from a draft or a page that was away, is from an unknown one, and is to review.
-    An input that a new version leaves as it is, as its editor is in it, stands on the one
-    before until they leave it, through a save and a new session too (`stand_on_new/1`).
+    The input its editor is in stands on the version from before until they leave it, through
+    a save and a new session too (`stand_on_new/1`): the form doesn't know whether they had
+    typed in it when the new one came.
   - What a form stands on, the entry and the version's fields and rows, is read in one go
     (`take_ground/2`), for a translation's save too. Another entry's save reads only its
     rows again (`read_rows_again/1`). A register that a save settled says nothing once it is
@@ -372,6 +373,22 @@ its changes reach the session as registers or block ops.
    What the page had sent of an input before its connection went is its editor's own,
    though it never heard of it: the input says so (`pushed`, by stamp), and the last of
    it that the draft's streams have is what was shown (`TypedInput.shown/2`).
+   A text says the same with each push (`__entry_typed`, or `typed` beside a card's), with
+   long ones by size and checksum (`says` in `unstored.js`): what is typed over a
+   colleague's change that its editor hasn't seen isn't made. For the entry's fields and
+   rows the form tells (`take_typed/3`), and for a block's op the session, which answers
+   `:unseen` (`Flush.unseen/5`). A save is no end to that: the session remembers who
+   made what it stored (`settled` in `EditSession.Data`). The text goes the way of what
+   comes late, in one draft however much is typed on. Each push makes that again, so the
+   input sends what is typed on after a second's pause. It goes on showing it
+   until its editor leaves it, also with the window or when the connection is lost. One they
+   haven't typed in since they came to it shows the colleague's at once; on a page that is
+   back once the server has answered, as what was saved is drawn first. So a hook that
+   writes in an input from a script has to tell of it with an `input` event.
+   What was there before the first letter stays with the text that is held, whatever is
+   drawn in its input since. A push says it of its own input alone, and a block's form goes
+   whole: whatever sends that while its editor writes sends their text first
+   (`flushFocused`).
    In a value with several inputs, as hours are, a colleague's part is looked up before
    any of them goes in (`with_theirs/3`): the register is this editor's after that.
    Such a draft says `"over"`, as one from `Drafts.keep_late/3` does, and has a
@@ -466,8 +483,8 @@ editor saved meanwhile is in the join patch, which renders the saved entry,
 and the recovery keeps it), and follows that once. The recovery draws no
 input it leaves as the join patch had it, so it also pushes
 `b:form_recovered`. With only the join patch in, nothing is put in: a recovered form that comes later is followed as any
-patch. Once activated, an editor stays mounted to
-retain undo history.
+patch. Of a text that was kept apart as typed over, the editor goes on showing its
+own until it is left. Once activated, an editor stays mounted to retain undo history.
 Open a dormant editor programmatically with `brando:tiptap:activate` on its hook
 element, rather than assuming a `contenteditable=true` node already exists.
 

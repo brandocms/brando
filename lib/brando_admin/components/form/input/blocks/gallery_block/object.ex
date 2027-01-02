@@ -131,6 +131,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
       myself: assigns.myself,
       display: assigns.display,
       gallery_name: assigns.gallery_form.name,
+      overrides_name: assigns.block_data[:gallery_object_overrides].name,
       index: form.index,
       image_id: form[:image_id].value,
       object_key: object_key,
@@ -158,11 +159,15 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
         _ -> empty_tile(assigns.image_id)
       end
 
+    text_uid = GalleryObjectOverride.uid(assigns.override)
+    field = if assigns.editing == :caption, do: caption_field, else: :alt
+
     assigns =
       assign(assigns,
         tile: tile,
         editor_value: if(assigns.editing == :caption, do: caption, else: alt),
-        text_uid: GalleryObjectOverride.uid(assigns.override)
+        editor_name: "#{assigns.overrides_name}[#{BrandoAdmin.Utils.id_part(text_uid)}][#{field}]",
+        text_uid: text_uid
       )
 
     ~H"""
@@ -197,7 +202,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object do
           target={@myself}
           save_event="save_object_text"
           close_event="close_text_editor"
-          params={%{uid: @text_uid, kind: @editing}}
+          params={%{uid: @text_uid, kind: @editing, key: @text_uid, name: @editor_name, rows: [%{uid: @uid}]}}
         />
       </:editor>
     </Tile.tile>

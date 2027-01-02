@@ -151,7 +151,6 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:loose_rows, [])
      |> assign(:late_text, [])
      |> assign(:take_after_save?, false)
-     |> assign(:earlier_versions, [])
      |> assign(:in_block?, false)
      |> assign(:stands_on, nil)
      |> assign(:replaced_values, %{})
@@ -316,8 +315,15 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  # What the edit session says of its writes (`Drafts.stored/2`)
+  # What the edit session says of its writes (`Drafts.stored/2`). What it has refused before
+  # that comes by way of a block field (`"typed_unseen"`), and this goes after it: the page
+  # holds that text until it is kept.
   def update(%{event: "edit_text", pid: pid, message: {:recovery, event}}, socket) do
+    send_update(__MODULE__, id: socket.assigns.id, event: "told", pid: pid, told: event)
+    {:ok, socket}
+  end
+
+  def update(%{event: "told", pid: pid, told: event}, socket) do
     if SharedText.joined?(socket, pid), do: {:ok, Drafts.stored(socket, event)}, else: {:ok, socket}
   end
 
@@ -1100,9 +1106,22 @@ defmodule BrandoAdmin.Components.Form do
   # typed in.
   def update(%{action: :edit_rows, field: field, ops: ops} = params, socket) do
     typed = params[:typed] || %{}
-    socket = edit_rows(socket, field, ops, SharedText.identity(%{"__entry_operation" => typed["operation"]}))
-    number = SharedText.push_number(typed)
-    {:ok, if(number, do: Drafts.received(socket, number), else: socket)}
+
+    take = fn compared ->
+      identity = compared |> Map.put("__entry_operation", typed["operation"]) |> SharedText.identity()
+      edit_rows(socket, field, ops, identity)
+    end
+
+    with {:taken, socket} <- take_typed(socket, TypedInput.unstored(typed), take) do
+      number = SharedText.push_number(typed)
+      {:ok, if(number, do: Drafts.received(socket, number), else: socket)}
+    end
+  end
+
+  # Typed in a block whose session has a colleague's text there, which its editor hasn't seen
+  def update(%{event: "typed_unseen", typed: {input, edits}}, socket) do
+    typed = {%{input | page: socket.assigns.draft_token}, edits}
+    {:ok, socket |> keep_typing_apart([typed]) |> Drafts.refresh()}
   end
 
   def update(
@@ -1434,10 +1453,6 @@ defmodule BrandoAdmin.Components.Form do
 
     socket
   end
-
-  # It doesn't change the field that its editor is in (`in_hand/3`)
-  defp take_waiting_version(%{assigns: %{earlier_versions: []}} = socket), do: socket
-  defp take_waiting_version(socket), do: take_saved_entry(socket, %{})
 
   # Field texts from Translate with AI, written as one change of the form
   # through its local-change path (`put_written_form/2`), so they reach the
@@ -3106,8 +3121,9 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   # The page stands on the version it shows. When another has come, the input that its editor
-  # is in goes on showing the one before, and what they type there is from that, until they
-  # leave it. The session is told each time: it can be another one.
+  # has typed in goes on showing that, and what they type there is from the one before, until
+  # they leave it. Whether they have typed in the one they are in, nobody knows here: what
+  # the page sent can be on its way. The session is told each time: it can be another one.
   defp stand_on_new(%{assigns: assigns} = socket) do
     if assigns[:in_block?] || assigns[:focused_field],
       do: stand_on(socket, assigns[:stands_on]),
@@ -3459,7 +3475,6 @@ defmodule BrandoAdmin.Components.Form do
 
     socket
     |> put_form(to_form(changeset, []), delivery)
-    |> refresh_focused_input(previous, changes)
     |> follow_focused_row(socket.assigns[:rows])
     |> assign(:uncast_fields, MapSet.difference(uncast_fields(socket), MapSet.new(fields)))
     |> own_changed_assets(fields)
@@ -3473,56 +3488,22 @@ defmodule BrandoAdmin.Components.Form do
     |> preview_changed_fields(fields ++ Enum.map(relations, & &1.field))
   end
 
-  # LiveView preserves a focused text input through a patch. A failed
-  # submit can focus an empty field just as its author corrects it in
-  # another browser. Let the hook replace only the value it still shows.
-  defp refresh_focused_input(%{assigns: %{focused_field: name, singular: root}} = socket, previous, changes)
-       when is_binary(name) do
-    Enum.reduce(changes, socket, fn
-      %{field: key, value: value} = change, socket
-      when not is_map_key(change, :local?) and not is_map_key(change, :list?) ->
-        before = Map.get(previous.params || %{}, to_string(key), get_field(previous, key))
-        refresh_input(socket, name, "#{root}[#{key}]", before, value)
-
-      _, socket ->
-        socket
-    end)
-  end
-
-  defp refresh_focused_input(socket, _, _), do: socket
-
   # The row this editor is in can have a new place, and so its input a new
-  # name. The other editors' lock follows it. A colleague's change to that
-  # very input replaces what the editor has not typed over.
+  # name. The other editors' lock follows it.
   defp follow_focused_row(%{assigns: %{focused_field: name, singular: root}} = socket, %Rows{} = before)
        when is_binary(name) do
     case EntryRows.focused(socket, before, name, root) do
-      nil ->
+      moved when is_binary(moved) and moved != name ->
+        socket = assign(socket, :focused_field, moved)
+        if socket.assigns.entry.id, do: broadcast_active_field(socket, moved)
         socket
 
-      {name, from, to} ->
-        moved? = name != socket.assigns.focused_field
-        socket = assign(socket, :focused_field, name)
-        if moved? and socket.assigns.entry.id, do: broadcast_active_field(socket, name)
-        refresh_input(socket, name, name, from, to)
+      _ ->
+        socket
     end
   end
 
   defp follow_focused_row(socket, _), do: socket
-
-  defp refresh_input(socket, name, name, before, value)
-       when (is_nil(before) or is_binary(before)) and
-              (is_nil(value) or is_binary(value)) do
-    push_event(socket, "b:entry_field", %{form: socket.assigns.id, name: name, from: before || "", to: value || ""})
-  end
-
-  defp refresh_input(socket, name, field, before, values) when is_map(before) and is_map(values) do
-    for {lang, value} <- values, "#{field}[#{lang}]" == name, reduce: socket do
-      socket -> refresh_input(socket, name, name, before[lang], value)
-    end
-  end
-
-  defp refresh_input(socket, _, _, _, _), do: socket
 
   defp note_replaced(socket, previous, changeset, fields) do
     replaced = Enum.reduce(fields, replaced_values(socket), &replace_value(&2, previous, changeset, &1))
@@ -3983,8 +3964,7 @@ defmodule BrandoAdmin.Components.Form do
     drawn = before.assigns[:rows]
 
     {socket, clean} = unedited(socket, before)
-    {socket, waits} = leave_in_hand(before, socket, clean)
-    kept = Enum.uniq(unsaved_edits(before, previous, clean, fields, belongs_to) ++ waits)
+    kept = unsaved_edits(before, previous, clean, fields, belongs_to)
     changeset = Enum.reduce(kept, clean, &carry_edit(&2, previous, &1))
     taken = Enum.reject(fields -- belongs_to, &(&1 in kept))
     changeset = carry_form_state(changeset, previous, kept, taken)
@@ -4032,31 +4012,6 @@ defmodule BrandoAdmin.Components.Form do
   defp sent?(%{assigns: %{entry: entry, form_blueprint: blueprint}}, changeset, field) do
     Atom.to_string(field) in Drafts.input_names(blueprint) or field_value(changeset, field) == Map.get(entry, field)
   end
-
-  # A version leaves the field its editor is in as it is, until they are out of it. What
-  # somebody has written there comes at once. The field has a text of the version there was
-  # meanwhile, or of one before that.
-  defp leave_in_hand(before, socket, clean) do
-    waits = in_hand(before, socket, clean)
-    earlier = if waits == [], do: [], else: [Translation.version_id(before.assigns) | before.assigns.earlier_versions]
-    {assign(socket, :earlier_versions, earlier), waits}
-  end
-
-  defp in_hand(%{assigns: %{focused_field: name, form: %{source: previous}} = assigns} = before, socket, clean)
-       when is_binary(name) do
-    {fields, _belongs_to} = sync_fields(before)
-    [then, now] = for state <- [assigns[:translation], socket.assigns[:translation]], do: (state && state.shown) || %{}
-
-    for field <- fields,
-        String.starts_with?(name, "#{assigns.singular}[#{field}]"),
-        not EntryRows.field?(before, field),
-        Map.get(previous.data, field) == Map.get(socket.assigns.entry, field),
-        assigns.earlier_versions != [] or Map.get(then, field) != Map.get(now, field),
-        field_value(previous, field) != field_value(clean, field),
-        do: field
-  end
-
-  defp in_hand(_before, _socket, _clean), do: []
 
   # A change of the pending version the form had
   defp from_version?(%{assigns: %{form: form, translation: %{applied_version_id: id, payload: payload}}}, field)
@@ -5360,10 +5315,12 @@ defmodule BrandoAdmin.Components.Form do
   # lost connection, or another of the editor's tabs takes over. `part`, when it
   # holds more than this.
   def handle_event("unstored", %{"inputs" => inputs, "push" => number} = params, socket) when is_list(inputs) do
-    # By the draft its form named when that was typed, or when the page was back
+    # By the draft its form named when that was typed, or when the page was back. What is typed
+    # here is of what the form shows, which can be another since.
     inputs =
       for input <- inputs,
-          %{page: page} = typed <- TypedInput.read(input, socket.assigns.singular, socket.assigns.page_token) do
+          page <- [if(input["here"], do: socket.assigns.draft_token, else: socket.assigns.page_token)],
+          %{page: page} = typed <- TypedInput.read(input, socket.assigns.singular, page) do
         replaced = Drafts.content_of(socket, page)
         %{typed | of: Drafts.typed_in(socket, replaced, Drafts.another_entry(socket, input["entry"]))}
       end
@@ -5529,9 +5486,16 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   def handle_event("validate", params, socket) do
-    result = validate(params, socket)
-    tell_received(socket, params)
-    result
+    take = fn compared -> params |> Map.merge(compared) |> validate(socket) |> elem(1) end
+
+    case take_typed(socket, TypedInput.unstored(params), take) do
+      {:taken, socket} ->
+        tell_received(socket, params)
+        {:noreply, socket}
+
+      {:ok, socket} ->
+        {:noreply, socket}
+    end
   end
 
   # LiveView's form recovery after a reconnect (`phx-auto-recover` on the main
@@ -5653,11 +5617,11 @@ defmodule BrandoAdmin.Components.Form do
   def handle_event("blur", params, socket) do
     case params["field"] do
       nil ->
-        {:noreply, socket |> leave_field() |> take_waiting_version() |> stand_on_new()}
+        {:noreply, socket |> leave_field() |> stand_on_new()}
 
       field ->
         if entry_field?(socket, field),
-          do: {:noreply, socket |> leave_field(field) |> take_waiting_version() |> stand_on_new()},
+          do: {:noreply, socket |> leave_field(field) |> stand_on_new()},
           else: {:noreply, socket}
     end
   end
@@ -7983,6 +7947,43 @@ defmodule BrandoAdmin.Components.Form do
     end)
   end
 
+  # `take` makes the edit that an event brings of what was typed in `unstored`, unless a
+  # colleague has another text there that its editor hasn't seen. The session can have that
+  # before this form does, and makes nothing of the edit then (`compared/2`). What was typed
+  # goes the way of what comes late: it is compared again, and its editor offered theirs.
+  # Where no draft can be stored nothing would keep it, and the last one stays.
+  defp take_typed(socket, unstored, take) do
+    if unstored && SharedText.header(socket),
+      do: take_seen(socket, unstored, take),
+      else: {:taken, take.(%{})}
+  end
+
+  defp take_seen(socket, %{"inputs" => inputs} = unstored, take) do
+    typed = %{holds: Enum.flat_map(inputs, &TypedInput.read(&1, socket.assigns.singular, nil))}
+    compared = in_row(socket, typed)
+    socket = if unseen?(socket, typed), do: socket, else: take.(%{compared: compared})
+
+    if unseen?(socket, typed) or (in_row(socket, typed) != compared and lost?(socket, typed)),
+      do: {:ok, elem(handle_event("unstored", unstored, socket), 1)},
+      else: {:taken, socket}
+  end
+
+  # Nobody is known to have made a change without an author
+  defp unseen?(socket, %{holds: typed}) do
+    Enum.any?(typed, fn input ->
+      placed = placed(socket, input)
+      placed.named? and match?({:by, author, _value} when author != nil, changed_since(socket, placed, %{}))
+    end)
+  end
+
+  # Another has made a change, and what there is now its editor can have seen before
+  defp lost?(socket, %{holds: typed}) do
+    Enum.any?(typed, fn input ->
+      placed = placed(socket, input)
+      placed.named? and not typed_in?(socket, placed)
+    end)
+  end
+
   # The page can send more before this has come through the block fields
   defp add_typed(%{assigns: assigns} = socket, key, typed) do
     earlier = assigns[key] || %{}
@@ -9183,14 +9184,6 @@ defmodule BrandoAdmin.Components.Form do
 
   defp put_unedited(socket, before) do
     {socket, changeset} = unedited(socket, before)
-    {socket, waits} = leave_in_hand(before, socket, changeset)
-
-    changeset =
-      for field <- waits, reduce: changeset do
-        changeset ->
-          changeset = carry_edit(changeset, before.assigns.form.source, field)
-          %{changeset | params: drop_param(changeset.params, field)}
-      end
 
     socket
     |> put_form(to_form(put_row_lists(socket, changeset), []))

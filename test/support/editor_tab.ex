@@ -187,14 +187,18 @@ defmodule Brando.Test.EditorTab do
   Types `value` in the input at `path` (as the form's params have it) of the form with
   the ID `form`. LiveView sends the form, as it is drawn with the one value changed.
   With `behind: true` the page hasn't drawn what came since `hear/1` (`late/2`). With
-  `shared: true` it is the text that its editor came to (`come_to/3`).
+  `shared: true` it is the text that its editor came to (`come_to/3`). With `waits: true`
+  the page waits for a pause in it, and has sent nothing (`pause/1`).
   """
   def type(tab, form, path, value, opts \\ []) do
     input = [form: form, name: name(path)]
     tab = if opts[:shared], do: tab, else: %{tab | text: nil}
     tab = if tab.port && tab.online? && !opts[:behind], do: draw(tab), else: tab
     document = if tab.online? && !opts[:behind], do: parsed(tab), else: tab.html
-    typed(tab, input, path, value, document, opts[:behind])
+
+    if opts[:waits],
+      do: script(tab, :type, [value: value] ++ input),
+      else: typed(tab, input, path, value, document, opts[:behind])
   end
 
   @doc """
@@ -202,16 +206,25 @@ defmodule Brando.Test.EditorTab do
   its text, and its element, while the page is drawn around it. Returns what is in it with
   the tab, or nil when it is gone.
   """
-  @spec type_on(t(), String.t()) :: {String.t(), t()} | nil
-  def type_on(tab, more) do
+  @spec type_on(t(), String.t(), keyword()) :: {String.t(), t()} | nil
+  def type_on(tab, more, opts \\ []) do
     {%{"input" => input}, tab} = tab |> draw() |> command(:focused, [])
 
     with %{"form" => form, "name" => name, "value" => value} <- input do
       value =
         if String.ends_with?(value, "</p>"), do: String.replace_suffix(value, "</p>", more <> "</p>"), else: value <> more
 
-      {value, type(tab, form, String.split(name, ["[", "]"], trim: true), value, shared: tab.text != nil)}
+      {value, type(tab, form, path(name), value, [shared: tab.text != nil] ++ opts)}
     end
+  end
+
+  @doc "They type no more for a while, and the input goes as it is, by the name it has by now. Returns as `type_on/2`."
+  @spec pause(t()) :: {String.t(), t()} | nil
+  def pause(tab) do
+    {%{"input" => input}, tab} = tab |> draw() |> command(:focused, [])
+
+    with %{"form" => form, "name" => name, "value" => value} <- input,
+         do: {value, send_input(tab, [form: form, name: name], path(name), value, parsed(tab), false)}
   end
 
   defp typed(%{online?: false} = tab, input, _path, value, _document, _behind?),
@@ -231,15 +244,18 @@ defmodule Brando.Test.EditorTab do
     if behind?, do: %{tab | answer: Task.async(send)}, else: tap(tab, fn _ -> send.() end)
   end
 
-  defp typed(tab, [form: form, name: _name] = input, path, value, document, behind?) do
+  defp typed(tab, input, path, value, document, behind?) do
+    tab = if tab.port, do: script(tab, :type, [value: value] ++ input), else: tab
+    send_input(tab, input, path, value, document, behind?)
+  end
+
+  defp send_input(tab, [form: form, name: _name] = input, path, value, document, behind?) do
     params = document |> form_params("##{form}") |> put_in(path, value)
     # Of an entry's rows, the one that is typed in (`assets/src/hooks/Form/oneInput.js`)
     params = if form == tab.form <> "_form", do: FormRows.one_input(params, path), else: params
     params = Map.put(params, "_target", path)
 
-    {added, tab} =
-      if tab.port, do: tab |> script(:type, [value: value] ++ input) |> command(:push, input), else: {%{}, tab}
-
+    {added, tab} = if tab.port, do: command(tab, :push, input), else: {%{}, tab}
     params = Map.merge(params, added["form"] || %{})
     if behind?, do: push_drawn(tab, form, params), else: tab.view |> element("##{form}") |> render_change(params)
     tab
@@ -270,7 +286,19 @@ defmodule Brando.Test.EditorTab do
 
   @doc "Its editor clicks somewhere, and is out of the input they typed in."
   @spec blur(t()) :: t()
-  def blur(tab), do: if(tab.port, do: script(%{tab | text: nil}, :blur), else: tab)
+  def blur(%{port: nil} = tab), do: tab
+
+  def blur(%{text: nil, online?: true} = tab) do
+    {%{"input" => input}, tab} = tab |> draw() |> command(:change, [])
+
+    with %{"form" => form, "name" => name, "value" => value} <- input do
+      send_input(tab, [form: form, name: name], path(name), value, parsed(tab), false)
+    end
+
+    script(tab, :blur)
+  end
+
+  def blur(tab), do: script(%{tab | text: nil}, :blur)
 
   @doc """
   Its editor comes to the text at `path` in the block with the form `form`, which they share
@@ -295,7 +323,12 @@ defmodule Brando.Test.EditorTab do
     end
   end
 
+  @doc "What its page shows in an input, which is not what the server has drawn while its editor is in it."
+  @spec value(t(), String.t(), [String.t()]) :: String.t()
+  def value(tab, form, path), do: tab |> command(:show, form: form, name: name(path)) |> elem(0) |> Map.fetch!("value")
+
   defp name([root | path]), do: root <> Enum.map_join(path, &"[#{&1}]")
+  defp path(name), do: String.split(name, ["[", "]"], trim: true)
 
   @doc "Pushes an event to the component with `selector`, the form's own without one."
   def push(tab, event, params, selector \\ nil) do
@@ -443,11 +476,13 @@ defmodule Brando.Test.EditorTab do
 
   defp input(tag, attrs, children) do
     textarea? = tag == "textarea"
+    # A block's description is a text in its settings, and tests type in it without opening those
+    settings? = String.ends_with?(attrs["name"], "[block][description]")
 
     %{
       name: attrs["name"],
       value: if(textarea?, do: Floki.text(children), else: attrs["value"] || ""),
-      type: if(textarea?, do: tag, else: attrs["type"] || "text"),
+      type: if(textarea?, do: tag, else: (!settings? && attrs["type"]) || "text"),
       rich: (attrs["class"] || "") =~ "tiptap-text",
       checked: is_map_key(attrs, "checked"),
       own: is_map_key(attrs, "phx-change")

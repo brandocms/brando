@@ -31,6 +31,7 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
       the entry or a working copy (`Drafts.shows?/2`);
     * `:over` — for one that a colleague's change stays in the place of, what its page
       shows there from now on (`over/2`);
+    * `:here` — typed while the page was there, and not without a connection;
     * `:sent` — all of it as the page sent it, which is how it gets it back: a list,
       with the value and the label of a form builder's option when both were typed.
   """
@@ -64,6 +65,7 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
           follows: follows(input["follows"]),
           list: list(input),
           of: nil,
+          here: input["here"] == true,
           page: page(input, page),
           was: was(input["was"]),
           pushed: pushed(input["pushed"]),
@@ -77,6 +79,31 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
   end
 
   def read(_input, _singular, _page), do: []
+
+  @doc """
+  What an event says of the texts that were typed in it (`says` in
+  `assets/src/Presence/unstored.js`), as a page that is back would send them
+  (`"unstored"`), or nil when it says nothing. The event of a form has the value itself.
+  """
+  def unstored(%{"typed" => [_ | _] = inputs} = params) do
+    inputs = for input <- inputs, do: Map.put(input, "here", true)
+    %{"inputs" => inputs, "push" => SharedText.push_number(params), "part" => true}
+  end
+
+  def unstored(%{"__entry_typed" => %{"name" => name} = typed} = params) when is_binary(name) do
+    value = name |> Drafts.name_path() |> Enum.reduce(params, &if(is_map(&2), do: &2[&1]))
+    unstored(%{"typed" => [Map.put(typed, "value", value)], "__entry_push" => params["__entry_push"]})
+  end
+
+  # A rich text's own push has it in the form
+  def unstored(%{"__entry_typed" => typed} = params) when is_binary(typed) do
+    case Jason.decode(typed) do
+      {:ok, %{} = typed} -> unstored(%{params | "__entry_typed" => typed})
+      _ -> nil
+    end
+  end
+
+  def unstored(_params), do: nil
 
   defp holds(inputs, typed) when is_list(inputs) do
     for %{"name" => name} = input when is_binary(name) <- inputs, [_root | [_ | _] = path] <- [Drafts.name_path(name)] do

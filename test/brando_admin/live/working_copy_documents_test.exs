@@ -26,6 +26,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   #   * what was typed in a copy goes when a revision is activated from it;
   #   * typing over a text one sees lets go of it, and typing in a place in the entry of
   #     what one had typed there and a colleague's was kept instead of;
+  #   * what is typed on over a colleague's text that one hasn't seen is in a draft, and
+  #     theirs stays;
   #   * typed offline, a text is there again when the page is back in its document. In the
   #     entry a colleague's stays that was typed there meanwhile, and the page says so. In
   #     a copy nobody is ever asked. When the block is taken out since, or the page only
@@ -357,7 +359,17 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
        {:bob, :save}
      ]},
     {:note, "a page holds nothing any more that it typed before its copy was saved",
-     [{:ann, :revision, 1}, {:ann, :type, "title", :unheard}, {:ann, :save}]}
+     [{:ann, :revision, 1}, {:ann, :type, "title", :unheard}, {:ann, :save}]},
+    {:article, "a page that came back in a copy types in the entry once that is saved",
+     [
+       {:bob, :type, 1, :heard},
+       {:bob, :save},
+       {:ann, :revision, 1},
+       {:ann, :offline, :noticed},
+       {:ann, :online},
+       {:ann, :save},
+       {:ann, :type, 1, :heard}
+     ]}
   ]
 
   # What the source has got goes in the blocks beneath what somebody has typed
@@ -870,8 +882,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   #     has been saved with the same in it as the copy (`same`) follows the entry since,
   #     and `perhaps` has what it can have or not;
   #   * `typed`: the texts that must be somewhere, and `texts` all there were;
-  #   * `focus`: the input each is in, by its part, and what they have typed there. LiveView
-  #     leaves it as it is, so it doesn't show what a colleague types in it meanwhile;
+  #   * `focus`: the input each is in, by its part, and what they have typed there. It goes
+  #     on showing that, and not what a colleague types in it meanwhile;
   #   * `offline`, `offered`: what a page was given without a connection, and what can
   #     come of a draft;
   #   * `unsure`: what the entry can still have after a save, or not.
@@ -1224,9 +1236,10 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
       text = "#{who} #{String.pad_leading("#{w.n}", 2, "0")}"
       value = if is_map_key(w.texts, in_part.(text)), do: in_part.(text <> " again"), else: in_part.(text)
       if heard == :unheard and tab.online?, do: write_later(session_of(tab))
+      goes_in = if tab.online?, do: goes_in(w, who, part), else: :offline
       w = w |> put_tab(who, EditorTab.type(tab, form, path, value)) |> typed(who, part, value)
       w = put_in(w.focus[who], {part, value})
-      if tab.online?, do: edited(w, who, part, value), else: put_in(w.offline[who].typed[part], value)
+      typed_over(w, who, part, value, goes_in)
     else
       _ -> nil
     end
@@ -1371,8 +1384,9 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     end
   end
 
-  defp act(w, who, %{view: view}, :claim) do
+  defp act(w, who, %{view: view} = tab, :claim) do
     if has_element?(view, @claim) do
+      w = put_tab(%{w | focus: Map.delete(w.focus, who)}, who, EditorTab.blur(tab))
       view |> element(@claim) |> render_click()
       w |> until(&edits?(&1.tabs[who], "#{w.c.form}_form")) |> anew(who)
     end
@@ -1409,7 +1423,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     :sys.suspend(pid)
     w = fun.(w)
     for {other, %{online?: true} = tab} <- w.tabs, other != who, do: EditorTab.settle(tab)
-    if session = EditSession.whereis(EditSession.ref(w.c.schema, w.c.id)), do: :sys.get_state(session)
+    if session = EditSession.whereis(EditSession.ref(w.c.schema, w.c.id)), do: state_of(session)
 
     :sys.replace_state(pid, fn state ->
       send(test, {:unheard, pid, news([])})
@@ -1919,13 +1933,11 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   # colleague's text that is there since stays. What a save or an activation has put there
   # is nobody's by then, or somebody's, and who typed can be lost with a session.
   defp comes?(w, who, of, part, now, was) do
-    crashed? = Enum.any?(Process.get(:steps), &match?({:crash, :entry}, &1))
-
     cond do
       # A copy that is its revision again can be without the block it was typed in
       is_nil(now) or taken_out?(w, part) -> :perhaps
       of != :entry or now == value(was, part) -> :now
-      w.texts[now][:by] in [nil, owner(who)] or crashed? -> :perhaps
+      w.texts[now][:by] in [nil, owner(who)] or crashed?() -> :perhaps
       true -> false
     end
   end
@@ -2208,6 +2220,35 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     end
   end
 
+  # Whether what is typed goes in. She hasn't seen what came in the input that she is in and
+  # has typed in, and what he has put there stays. Who put a text there isn't always known:
+  # a save from a copy, an activation or the source, and who typed can be lost with a
+  # session. His page has no script, and says nothing of what it showed.
+  defp goes_in(w, who, part) do
+    there = value(document(w, w.shows[who]), part)
+
+    with true <- who != :bob and w.shows[who] == :entry,
+         {^part, shown} when shown != there <- w.focus[who] do
+      case {w.texts[there], crashed?()} do
+        {%{by: :bob, of: :entry}, false} -> false
+        {%{by: :ann}, _} -> true
+        _ -> {:perhaps, there}
+      end
+    else
+      _ -> true
+    end
+  end
+
+  defp typed_over(w, who, part, value, :offline), do: put_in(w.offline[who].typed[part], value)
+  # It is on offer
+  defp typed_over(w, _who, _part, _value, false), do: w
+  defp typed_over(w, who, part, value, true), do: edited(w, who, part, value)
+
+  defp typed_over(w, who, part, value, {:perhaps, there}),
+    do: edited(%{w | unsure: [{part, there} | w.unsure]}, who, part, value)
+
+  defp crashed?, do: Enum.any?(Process.get(:steps), &match?({:crash, :entry}, &1))
+
   # What a part is called, the form its input is in and where
   defp input(w, who, cell) when cell in @cells do
     path = ["table_rows", to_string(Enum.find_index(@cells, &(&1 == cell))), "vars", "0", "value"]
@@ -2336,9 +2377,10 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
   ## Sessions
 
-  defp session_of(%{view: view}) do
+  # Those of other tests are among them, and can be ending
+  defp session_of(%{view: %{pid: editor}}) do
     Enum.find_value(DynamicSupervisor.which_children(EditSession.Supervisor), fn {_, pid, _, _} ->
-      is_pid(pid) and Process.alive?(pid) and is_map_key(:sys.get_state(pid).clients, view.pid) and pid
+      is_pid(pid) and match?(%{clients: %{^editor => _}}, state_of(pid)) and pid
     end)
   end
 

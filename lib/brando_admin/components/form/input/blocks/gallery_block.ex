@@ -475,13 +475,15 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
   # Writes the override the object's settings dialog edits (`OverrideForm`),
   # with its `use_default_*` flag, through the block's ref data. An image's
   # caption is `title`, a video's is `caption`; alt text stays plain.
-  def handle_event("save_object_text", %{"uid" => uid, "kind" => kind, "value" => value}, socket)
+  def handle_event("save_object_text", %{"uid" => uid, "kind" => kind, "value" => value} = params, socket)
       when kind in ["caption", "alt"] and is_binary(value) do
     socket =
       case socket.assigns.named do
         %{^uid => {type, _, _}} when type == :image or kind == "caption" ->
           field = override_text_field(type, kind)
-          Block.commit_ref_data(socket, ref_data: put_override_text(socket, uid, field, override_text(kind, value)))
+          text = override_text(kind, value)
+          typed = Map.put(params, "value", text || "")
+          Block.commit_ref_data(socket, ref_data: put_override_text(socket, uid, field, text), typed: typed)
 
         %{^uid => _} ->
           socket

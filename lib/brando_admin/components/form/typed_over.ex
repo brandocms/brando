@@ -27,9 +27,11 @@ defmodule BrandoAdmin.Components.Form.TypedOver do
   @typedoc """
   `:by` is an account, and nil when it isn't known, or is of several. `:place` is where
   a block is, as the review of a draft says it. `:there` tells what is there from
-  something else: of a row or a block that was taken out all that is in it.
+  something else: of a row or a block that was taken out all that is in it. `:at` is the
+  parts of a block it is of, whose address is the block's.
   """
   @type item :: %{
+          optional(:at) => [list()],
           address: [String.t()],
           label: String.t(),
           place: String.t() | nil,
@@ -75,8 +77,8 @@ defmodule BrandoAdmin.Components.Form.TypedOver do
   defp in_inputs(%{assigns: %{schema: schema, form_blueprint: blueprint, current_user: user}} = socket, edits) do
     labels = Labels.field_labels(schema, blueprint)
 
-    for {%{address: address, value: value}, module} <- asked_of(socket, edits),
-        not again?(socket, module, address) and not module.holds?(socket, address, typed(address, value)) do
+    for {%{address: address} = edit, module} <- asked_of(socket, edits),
+        not again?(socket, module, address) and not module.holds?(socket, address, typed(edit)) do
       by = with id when id == user.id <- module.author(socket, address), do: nil
       there = checksum(module.value(socket, address))
 
@@ -109,8 +111,8 @@ defmodule BrandoAdmin.Components.Form.TypedOver do
         do: {edit, if(first == "rows", do: EntryRows, else: SharedText)}
   end
 
-  # A language's value is one further in
-  defp typed(address, value) do
+  @doc "What `edit`, of one input, has for it. A language's value is one further in."
+  def typed(%{address: address, value: value}) do
     [value] = Map.values(value)
     {_rows, column} = column(address)
     if match?([_column, _language], column), do: value |> Map.values() |> hd(), else: value
@@ -148,7 +150,7 @@ defmodule BrandoAdmin.Components.Form.TypedOver do
       by = if match?([_], others), do: hd(others)
       label = block_label(values[uid], at, shown[uid])
       there = checksum(there({uid, value, at, with_it}, now, rows, shown[uid]))
-      %{address: uid, label: label, place: place(now, uid), by: by, there: there, to: %{uid: uid}}
+      %{address: uid, at: at, label: label, place: place(now, uid), by: by, there: there, to: %{uid: uid}}
     end
   end
 
@@ -172,13 +174,13 @@ defmodule BrandoAdmin.Components.Form.TypedOver do
     for %{after: lines} <- DraftPreview.gone_blocks([value]), line <- lines, line[:type] != :heading, do: line
   end
 
-  def lines(socket, %{address: ["rows", "leaf" | _] = address, value: value}),
-    do: UnsavedRows.lines(socket, address, typed(address, value))
+  def lines(socket, %{address: ["rows", "leaf" | _] = address} = edit),
+    do: UnsavedRows.lines(socket, address, typed(edit))
 
   def lines(_socket, %{address: ["rows" | _]}), do: []
 
-  def lines(%{assigns: %{schema: schema}}, %{address: [field | _] = address, value: value}),
-    do: DraftPreview.value(schema, field, typed(address, value))
+  def lines(%{assigns: %{schema: schema}}, %{address: [field | _]} = edit),
+    do: DraftPreview.value(schema, field, typed(edit))
 
   @doc "What an edit has beside a later one of the same address: the other parts of a block, nil when there are none."
   @spec beside(map(), map()) :: map() | nil

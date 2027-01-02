@@ -317,8 +317,22 @@ defmodule Brando.Test.EntryPlaces do
     validate(view, html, &FormRows.change(&1, ["article", list, to_string(index), column], text))
   end
 
-  defp send_text(view, :picture, index, text, html),
-    do: photos(view, "save_object_text", %{"key" => Enum.at(pictures(html), index), "kind" => "alt", "value" => text})
+  # As its popover says it, which was opened on the page `html` (`hooks/GalleryTextEditor`)
+  defp send_text(view, :picture, index, text, html) do
+    key = Enum.at(pictures(html), index)
+    name = "article[photos][gallery_objects][#{index}][config][alt]"
+    was = html |> shown([:picture]) |> Map.fetch!(:picture) |> Enum.at(index)
+
+    typed = %{
+      "form" => "main",
+      "name" => name,
+      "rows" => [key],
+      "was" => was || "",
+      "stamp" => "#{Ecto.UUID.generate()}:1"
+    }
+
+    photos(view, "save_object_text", Map.merge(typed, %{"key" => key, "kind" => "alt", "value" => text}))
+  end
 
   defp send_text(view, :cell, index, text, html),
     do: post(view, "table", ["table_rows", to_string(index), "vars", "0", "value"], text, html)

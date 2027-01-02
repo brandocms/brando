@@ -59,6 +59,8 @@ defmodule BrandoAdmin.Components.Form.DraftRecoveryBadgeTest do
       assert DraftRecovery.save_state(state(%{status: :saving})) == "dirty"
       assert DraftRecovery.save_state(state(%{unsaved?: true})) == "dirty"
       assert DraftRecovery.save_label(state(%{unsaved?: true}), ~U[2026-09-28 16:40:12Z]) == "Unsaved changes"
+      # What is on offer to the editor in the place of a colleague's
+      assert DraftRecovery.save_label(state(%{notice: %{items: []}}), ~U[2026-09-28 16:40:12Z]) == "Unsaved changes"
     end
 
     test "work that can't be stored any more says so" do

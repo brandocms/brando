@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
-import { drawing, forget, giveBack, lost, own } from '../../assets/src/Presence/theirs.js'
+import { drawing, forget, giveBack, leave, lost, own, typedSince } from '../../assets/src/Presence/theirs.js'
 
 const input = value =>
-  ({ value, defaultValue: value, dataset: {}, isConnected: true, closest: () => null, contains(el) { return el === this } })
+  ({ name: 'title', value, defaultValue: value, dataset: {}, isConnected: true, closest: () => null, contains(el) { return el === this } })
 
 // The input as the server has it
 const server = value => ({ value, defaultValue: value, dataset: {}, closest: () => null })
@@ -11,9 +11,9 @@ const server = value => ({ value, defaultValue: value, dataset: {}, closest: () 
 // draws goes in that, and with the answer in the page
 const copy = el => ({ ...el, dataset: { ...el.dataset }, isConnected: false })
 
-// As LiveView does: the input with the focus keeps its text, and gets the attributes
+// As LiveView does: the input with the focus keeps its text
 function draw(from, to) {
-  drawing(from, to)
+  drawing(from, to, show)
   from.dataset = { ...to.dataset }
   if (from !== document.activeElement) Object.assign(from, { value: to.value, defaultValue: to.defaultValue })
 }
@@ -27,18 +27,67 @@ function type(el, value) {
 function page() {
   globalThis.document = { activeElement: null }
   return {
-    focus: el => { document.activeElement = el ?? null },
+    focus: el => {
+      leave()
+      document.activeElement = el ?? null
+    },
     give: (settled = () => true) => giveBack(settled, (el, value) => { el.value = value }),
   }
 }
 
 afterEach(() => { page().give() })
 
-test('a colleague\'s text is shown when its editor leaves the input', () => {
-  const title = input('by Ann')
+// As `show` in `draftRecovery.js`
+const show = (el, value) => {
+  if (typedSince(el)) return false
+  Object.assign(el, { value, defaultValue: value })
+  return true
+}
+
+test('an input that nobody has typed in shows a colleague\'s text, with the cursor in it', () => {
+  for (const block of [null, {}]) {
+    const title = input('')
+    title.closest = selector => selector === '[data-block-uid]' ? block : null
+    const { focus, give } = page()
+    focus(title)
+    drawing(title, server('by Bo'), show)
+    assert.equal(title.value, 'by Bo')
+
+    // Typed in, until its editor has left it
+    type(title, 'by Ann')
+    drawing(title, server('by Bo, again'), show)
+    assert.equal(title.value, 'by Ann')
+    focus()
+    give()
+    focus(title)
+    drawing(title, server('by Bo, at last'), show)
+    assert.equal(title.value, 'by Bo, at last')
+  }
+})
+
+// The input has the focus all the while, and the browser says that it has lost it
+test('its editor has left it with the window', () => {
+  const title = input('')
   const { focus, give } = page()
   focus(title)
-  drawing(title, server('by Bo'))
+  type(title, 'by Ann')
+  drawing(title, server('by Bo'), show)
+  leave()
+  // The server hasn't what was typed yet
+  give(() => false)
+  assert.equal(title.value, 'by Ann')
+  give()
+  assert.equal(title.value, 'by Bo')
+  drawing(title, server('by Bo, again'), show)
+  assert.equal(title.value, 'by Bo, again')
+})
+
+test('a colleague\'s text is shown when its editor leaves the input', () => {
+  const title = input('')
+  const { focus, give } = page()
+  focus(title)
+  type(title, 'by Ann')
+  drawing(title, server('by Bo'), show)
   give()
   assert.equal(title.value, 'by Ann')
   focus()
@@ -109,7 +158,7 @@ test('a colleague\'s text is not shown in another entry', () => {
   const title = input('by Ann')
   const { focus, give } = page()
   focus(title)
-  drawing(title, server('by Bo'))
+  drawing(title, server('by Bo'), () => false)
   forget(title)
   focus()
   give()
@@ -121,11 +170,11 @@ test('what its editor typed stays until the server has it, and then what the ser
   const { focus, give } = page()
   focus(title)
   // An echo of what was typed first
-  drawing(title, server('by An'))
+  drawing(title, server('by An'), () => false)
   focus()
   give(() => false)
   assert.equal(title.value, 'by Ann')
-  drawing(title, server('by Ann'))
+  drawing(title, server('by Ann'), () => false)
   give()
   assert.equal(title.value, 'by Ann')
 })
@@ -134,26 +183,23 @@ test('what was typed over a colleague\'s text stays', () => {
   const title = input('by Ann')
   const { focus, give } = page()
   focus(title)
-  drawing(title, server('by Bo'))
+  drawing(title, server('by Bo'), () => false)
   title.value = 'by Ann after all'
   focus()
   give()
   assert.equal(title.value, 'by Ann after all')
 })
 
-test('an input nobody is in, a block\'s, and one that is gone are left alone', () => {
-  const [still, block, gone] = [input('still'), input('block'), input('gone')]
-  block.closest = selector => selector === '[data-block-uid]' ? {} : null
+test('an input nobody is in and one that is gone are left alone', () => {
+  const [still, gone] = [input('still'), input('gone')]
   const { focus, give } = page()
-  drawing(still, server('by Bo'))
-  for (const el of [block, gone]) {
-    focus(el)
-    drawing(el, server('by Bo'))
-  }
+  drawing(still, server('by Bo'), () => false)
+  focus(gone)
+  drawing(gone, server('by Bo'), () => false)
   gone.isConnected = false
   focus()
   give()
-  assert.deepEqual([still.value, block.value, gone.value], ['still', 'block', 'gone'])
+  assert.deepEqual([still.value, gone.value], ['still', 'gone'])
 })
 
 test('what was noted before the connection was lost is not shown after it', () => {
@@ -162,7 +208,7 @@ test('what was noted before the connection was lost is not shown after it', () =
   focus(title)
   type(title, 'by A')
   type(title, 'by Ann')
-  drawing(title, server('by A'))
+  drawing(title, server('by A'), () => false)
   lost()
   focus()
   give()

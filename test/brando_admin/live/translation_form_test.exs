@@ -2296,8 +2296,8 @@ defmodule BrandoAdmin.TranslationFormTest do
     defp rename_source(c, title, year),
       do: {:ok, _} = SyncTest.update_article(c.source.id, %{title: title, year: year}, c.current_user)
 
-    # The title is what it was under the cursor, and so is a text in a block
-    test "what is typed in an input that has the source's earlier text is to review", %{conn: conn} = c do
+    # The form doesn't know if its editor had begun to type when the source's new text came
+    test "what is typed in an input that had the source's earlier text is to review", %{conn: conn} = c do
       c = untranslated(c)
       view = open_version(conn, c.target.id, Translations.get_pending_version(Article, c.target.id))
       [%{block: block}] = load(c.source.id).entry_blocks
@@ -2401,44 +2401,27 @@ defmodule BrandoAdmin.TranslationFormTest do
       settle(view)
     end
 
-    test "the field an editor is in is the source's once they leave it, and the others at once", %{conn: conn} = c do
+    test "the field an editor is in is the source's at once, unless they have typed in it", %{conn: conn} = c do
       c = untranslated(c)
       view = open_version(conn, c.target.id, Translations.get_pending_version(Article, c.target.id))
       focus_field(view, "title")
-
       rename_source(c, "Nyere kilde", 2030)
       await(fn -> shown_year(view) == "2030" end)
-      assert shown_title(view) == "Ny kilde"
-      blur_field(view, "title")
       assert shown_title(view) == "Nyere kilde"
 
-      # Or theirs, if they have typed in it
-      focus_field(view, "title")
-      rename_source(c, "Nyeste kilde", 2031)
-      await(fn -> shown_year(view) == "2031" end)
-      type_title(view, "Newest source")
-      blur_field(view, "title")
-      assert shown_title(view) == "Newest source"
-    end
-
-    # It is stored as it is shown, and is no translation for that
-    test "a text that was left under the cursor is still to be translated when it is saved", %{conn: conn} = c do
-      c = untranslated(c)
-      view = open_version(conn, c.target.id, Translations.get_pending_version(Article, c.target.id))
-      focus_field(view, "title")
-      rename_source(c, "Nyere kilde", 2030)
-      await(fn -> shown_year(view) == "2030" end)
-
-      # Nor the next time, when they are still in it
+      # It is stored as it is shown, and is no translation for that
       for _ <- 1..2 do
         save_and_stay(view)
-        await(fn -> load(c.target.id).year == 2030 end)
-        assert load(c.target.id).title == "Ny kilde"
+        await(fn -> load(c.target.id).title == "Nyere kilde" end)
         assert {:translate, nil} = work(c, "title")
       end
 
+      type_title(view, "Newer source")
+      rename_source(c, "Nyeste kilde", 2031)
+      await(fn -> shown_year(view) == "2031" end)
+      assert shown_title(view) == "Newer source"
       blur_field(view, "title")
-      assert shown_title(view) == "Nyere kilde"
+      assert shown_title(view) == "Newer source"
     end
 
     # Nobody has compared it with what the source has there now

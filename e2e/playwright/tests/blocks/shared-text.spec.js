@@ -178,7 +178,7 @@ test.describe('Ordered entry fields', () => {
     await expect(a.input).toHaveValue(literal)
     await syncLV(peer)
     await expect(b.input).toBeFocused()
-    await expect(b.input).toHaveValue('Public')
+    await expect(b.input).toHaveValue(literal)
     await b.saveHere()
     expect((await storedProject(peer, url)).introduction).toBe(literal)
   })
@@ -315,9 +315,10 @@ test.describe('Ordered entry fields', () => {
       expect(await page.evaluate(() => window.replaced)).toBe('AB')
       const expected = edited ? '<p>AB</p>' : 'AB'
       expect.soft(await submitted()).toBe(expected)
-      const committed = socket.sent(frame => frame.includes('commit_tiptap'))
+      // What nobody has typed in has nothing to commit
+      const left = socket.sent(frame => frame.includes(edited ? 'commit_tiptap' : '"event":"blur"'))
       await rich.blur()
-      await committed
+      await left
       await page.clock.resume()
       await syncLV(page)
       expect.soft(await submitted()).toBe(expected)

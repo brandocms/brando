@@ -1,6 +1,6 @@
 import tippy from 'tippy.js'
-import draftRecovery, { showIn } from './draftRecovery'
-import saveForm, { guardCollection } from './saveForm'
+import draftRecovery from './draftRecovery'
+import saveForm, { flushFocused, guardCollection } from './saveForm'
 import sendOneInput from './oneInput'
 import { textSession } from '../../Presence/textSession'
 import formTabs from './tabs'
@@ -39,18 +39,28 @@ export default (app) => ({
     const inputSeen = new WeakSet()
     this.stamp = () => `${stream}:${this.$form.brandoInputRevision}`
     const typed = target => this.draftRecovery?.typed(target, this.stamp())
-    this.trackInput = ({ target, type }) => {
+    this.trackInput = event => {
+      const { target, type } = event
       if (target.brandoText?.binding) return this.trackBound(target, type, typed)
       // Some custom controls only dispatch change. A native control's
       // change on blur must not advance the identity of an earlier input.
-      if (type === 'change' && inputSeen.delete(target)) return
+      if (type === 'change' && inputSeen.delete(target)) {
+        // LiveView and a card can send the text once more here
+        if (this.draftRecovery?.settled(target)) event.stopPropagation()
+        return
+      }
       if (type === 'input') inputSeen.add(target)
       if (target.dataset?.entryRetained) delete target.dataset.entryRetained
-      if (target.form === this.$form || target.form?.getAttribute('phx-change') === 'validate_block') this.markInput()
-      if (stream && operation && target.form === this.$form) operation.value = this.stamp()
+      const inBlock = target.form?.getAttribute('phx-change') === 'validate_block'
       // The browser's word that LiveView has sent a widget's own change isn't
       // typing (`PublishInput`)
-      if (stream && !target.form?.hasAttribute('phx-value-_publish_input')) typed(target)
+      const published = target.form?.hasAttribute('phx-value-_publish_input')
+      // A block's form goes whole. What is typed beside this (a file is dropped there) goes
+      // first, by itself: in here it would say nothing of what a colleague has there.
+      if (inBlock && !published) flushFocused(target.form, target)
+      if (target.form === this.$form || inBlock) this.markInput()
+      if (stream && operation && target.form === this.$form) operation.value = this.stamp()
+      if (stream && !published) typed(target)
     }
     this.el.addEventListener('input', this.trackInput, true)
     this.el.addEventListener('change', this.trackInput, true)
@@ -63,14 +73,22 @@ export default (app) => ({
     this.$form.brandoFollows = (input, name, value) => this.draftRecovery.follows(input, name, value)
     // On a screen that stays open when it is saved there is nothing to ask
     if (this.el.hasAttribute('data-save-closes')) this.$form.brandoMayClose = () => this.draftRecovery.mayClose()
+    // What the server has in an input that its editor hasn't typed in (`Presence/theirs.js`)
+    this.el.brandoShow = (...args) => this.draftRecovery.show(...args)
     // A rich text's own push of its form (`commitInput` in hooks/TipTap)
     this.el.brandoSent = input => this.draftRecovery.sent(input)
-    // A card's push of what was typed in it (hooks/TransformerFields)
-    this.el.brandoPush = inputs => {
+    this.el.brandoSettled = input => this.draftRecovery.settled(input)
+    // A card's push of what was typed in it (hooks/TransformerFields), which `params` has:
+    // the server can have drawn another text in the input since
+    this.el.brandoPush = (inputs, params) => {
       if (inputs.length === 0) return {}
       const push = this.draftRecovery.number()
-      inputs.forEach(input => this.draftRecovery.sent(input, push))
-      return { push, ...(stream && { operation: this.stamp() }) }
+      const values = new URLSearchParams(params)
+      const typed = inputs.flatMap(input => {
+        const says = this.draftRecovery.sent(input, push)
+        return says ? [{ ...says, value: values.get(input.name) }] : []
+      })
+      return { push, typed, ...(stream && { operation: this.stamp() }) }
     }
     this.tabs = formTabs(this)
     this.open = carryOpen(this)
@@ -213,15 +231,6 @@ export default (app) => ({
 
     this.handleEvent('b:set_dirty_fields', ({ user_id, fields, label }) => {
       this.dirtyFields.set(user_id, fields, label)
-    })
-
-    // LiveView leaves a focused input alone. A peer can correct a field
-    // that just gained focus because we submitted an invalid form. Keep
-    // unsent typing, the selection, and ownership of any Yjs binding.
-    this.handleEvent('b:entry_field', ({ form, name, from, to }) => {
-      if (this.$form.id !== `${form}_form`) return
-      const input = this.$form.elements.namedItem(name)
-      if (input?.matches?.(`${TEXTS}, input[type=number]`) && input.value === from && from !== to) showIn(input, to)
     })
 
     // Another editor's tab moved to an entry field, which is locked for us

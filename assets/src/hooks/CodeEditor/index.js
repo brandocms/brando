@@ -57,7 +57,8 @@ export default (app) => ({
   syncInput() {
     return (transaction) => {
       this.view.update([transaction])
-      if (!transaction.changes.empty && !transaction.annotation(serverUpdate)) {
+      if (transaction.changes.empty) return
+      if (!transaction.annotation(serverUpdate)) {
         this.$input.value = this.view.state.sliceDoc()
         this.texts = [...this.texts.slice(-49), this.$input.value]
         this.$input.dispatchEvent(new Event('input', { bubbles: true }))

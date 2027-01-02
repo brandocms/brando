@@ -11,6 +11,7 @@ import { resolveCapabilities } from '../../components/TipTap/config'
 import { defaultLabels } from '../../components/TipTap/labels'
 import { write } from '../../Presence/drawn'
 import pending from '../../Presence/pending'
+import { inUse } from '../../Presence/theirs'
 import { unheard } from '../../Presence/unstored'
 import RichTextPreview from './preview'
 import visitBlock from '../Form/visitBlock'
@@ -199,13 +200,16 @@ export default app => ({
         // leaving the editor must flush it: otherwise a click on Done, Duplicate
         // or Add is answered first and the late change re-casts the form from
         // params that predate it. LiveView sends a pending debounce on the
-        // input's blur event, and does nothing when none is pending.
+        // input's blur event, and does nothing when none is pending. One that is
+        // committed here is not when the server has all that was typed in it: it can
+        // have another's by now.
         //
         // An entry's rich text field then tells the form it was left, as
         // `FieldBase` does for other inputs: that releases the field the other
         // editors see locked.
         onBlur: () => {
-          if (this.el.dataset.footnotes === 'true' || this.el.closest('.block-slot-drawer')) this.commitInput()
+          const commits = this.el.dataset.footnotes === 'true' || this.el.closest('.block-slot-drawer')
+          if (commits && !this.el.closest('[phx-hook="Brando.Form"]')?.brandoSettled?.(this._input)) this.commitInput()
           else this._input.dispatchEvent(new Event('blur'))
           const entryForm = this.el.dataset.tiptapType === 'rich_text' && !this.el.closest('[data-block-uid]') && this.el.closest('.brando-form')
           if (entryForm) this.pushEventTo(entryForm, 'blur', { field: this._field })
@@ -320,7 +324,13 @@ export default app => ({
 
   followInput() {
     if (this._collaboration || this._input.brandoText) return
-    if (this.el.dataset.tiptapType !== 'rich_text' || this.el.closest('[data-block-uid]')) return
+    if (this.el.dataset.tiptapType !== 'rich_text' || this.el.closest('[data-block-uid]')) {
+      // A block's editor in use shows its own text until it's left
+      // (`Presence/pendingInputs.js`). Its input has that too: what is typed next would
+      // else be over the server's text, as if that had been seen.
+      if (inUse(this._input)) this._input.value = this._shown
+      return
+    }
     // A form that is not followed is read on Save (the gallery caption's
     // popover, an object config's form): its input keeps the editor's text,
     // not the stored one a patch renders into it.
@@ -520,13 +530,16 @@ export default app => ({
     this._activateListener = event => this.activate(null, null, event.detail?.signal)
     this._compositionEnd = () => { if (this._pendingReplacement) { const payload = this._pendingReplacement; this._pendingReplacement = null; this.replaceContent(payload) } }
     // What this editor writes to its input (typing, clearing) is shown already.
-    this._inputListener = event => { if (event.target === this._input) this._shown = this._input.value }
+    this._inputListener = event => {
+      if (event.target !== this._input) return
+      this._shown = this._input.value
+      this._pendingReplacement = null
+    }
     this.el.addEventListener('input', this._inputListener)
     this.el.addEventListener('brando:tiptap:clear', this._clearListener)
     this.el.addEventListener('brando:tiptap:ai', this._aiListener)
     this.el.addEventListener('brando:tiptap:activate', this._activateListener)
-    // Another editor's value, taken when this editor left (see
-    // initializeLiveSocket.js): show what the input now holds.
+    // Another editor's value (`Form/draftRecovery.js`): show what the input now holds.
     this._syncListener = () => this.replaceContent()
     this.el.addEventListener('brando:tiptap:sync', this._syncListener)
     this.el.addEventListener('compositionend', this._compositionEnd)
@@ -551,7 +564,9 @@ export default app => ({
     if (epoch != null && epoch !== this._epoch) { this._epoch = epoch; this._revision = -1 }
     if (this._destroyed || revision != null && revision <= this._revision) return
     if (this._editor?.view.composing) {
-      if (revision == null || this._pendingReplacement?.revision == null || epoch !== this._pendingReplacement.epoch || revision > this._pendingReplacement.revision) this._pendingReplacement = { html, revision, epoch }
+      if (revision == null || this._pendingReplacement?.revision == null || epoch !== this._pendingReplacement.epoch || revision > this._pendingReplacement.revision) this._pendingReplacement = { html: html ?? this._input.value, revision, epoch }
+      // The next letter is over what the editor shows, and then this isn't put in
+      this._input.value = this._shown
       return
     }
     if (revision != null) this._revision = revision
@@ -572,7 +587,17 @@ export default app => ({
       return
     }
     const doc = createDocument(this._shown, this._editor.schema, this._editor.options.parseOptions)
-    if (doc.eq(this._editor.state.doc)) return
+    const { tr, doc: shown } = this._editor.state
+    if (doc.eq(shown)) return
+    // Around what stays, the selection and the history do too
+    const start = shown.content.findDiffStart(doc.content)
+    const { a, b } = shown.content.findDiffEnd(doc.content)
+    const both = Math.max(0, start - Math.min(a, b))
+    if ((start > 1 || a < shown.content.size - 1) && tr.replace(start, a + both, doc.slice(start, b + both)).doc.eq(doc)) {
+      this._editor.view.dispatch(tr.setMeta('addToHistory', false).setMeta('preventUpdate', true))
+      renumberFootnotes(this.el)
+      return
+    }
     this._linkRange = null; this._footnoteRange = null
     const state = EditorState.create({ schema: this._editor.schema, doc, plugins: this._editor.state.plugins, selection: Selection.near(doc.resolve(Math.min(this._editor.state.selection.from, doc.content.size))) })
     this._editor.view.updateState(state)
@@ -590,7 +615,8 @@ export default app => ({
     if (!form || !this._editor || this._destroyed) return
     input.dispatchEvent(new CustomEvent(ONE_INPUT, { bubbles: true }))
     const fields = Array.from(new FormData(form)).filter(([, value]) => typeof value === 'string')
-    form.closest('[phx-hook="Brando.Form"]')?.brandoSent?.(input)
+    const typed = form.closest('[phx-hook="Brando.Form"]')?.brandoSent?.(input)
+    if (typed) fields.push(['__entry_typed', JSON.stringify(typed)])
     const answer = new Promise(resolve => {
       this.pushEditorEvent('commit_tiptap', { form: new URLSearchParams(fields).toString(), target: input.name.match(/[^\[\]]+/g) }, reply => {
         resolve()

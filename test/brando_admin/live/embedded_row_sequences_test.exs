@@ -1614,24 +1614,30 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     end
   end
 
-  # LiveView leaves a focused input as it is
-  test "a colleague's change reaches the input one is in, wherever its row is by then", c do
+  # The page shows it there at once, or when its editor leaves (`Presence/theirs.js`)
+  test "a colleague's change is drawn in the input one is in, wherever its row is by then", c do
     {a, b} = editors(c)
 
-    name = fn index ->
-      [root | path] = FormRows.input_path(params(a), ["brochure" | heading(index)])
-      root <> Enum.map_join(path, &"[#{&1}]")
-    end
+    [root | path] = FormRows.input_path(params(a), ["brochure" | heading(1)])
+    name = root <> Enum.map_join(path, &"[#{&1}]")
+    drawn = fn -> a |> render() |> Floki.parse_document!() |> Floki.attribute("[name='#{name}']", "value") end
 
-    second = name.(1)
-    a |> target() |> render_hook("focus", %{"field" => second})
+    a |> target() |> render_hook("focus", %{"field" => name})
     change(b, heading(1), "Two by B")
-    assert_push_event(a, "b:entry_field", %{name: ^second, from: "Two", to: "Two by B"})
+    await(fn -> drawn.() == ["Two by B"] end)
     remove(b, 0)
     await(fn -> headings(a) == ["Two by B", "Three"] end)
-    moved = name.(0)
     change(b, heading(0), "Two, on")
-    assert_push_event(a, "b:entry_field", %{name: ^moved, from: "Two by B", to: "Two, on"})
+    await(fn -> drawn.() == ["Two, on"] end)
+  end
+
+  # The rows of a list that an app draws go by their places, and so do the names of their inputs
+  test "the lock of the input one is in follows its row", c do
+    {a, b} = editors(c, "custom")
+    a |> target() |> render_hook("focus", %{"field" => "brochure[sections][1][heading]"})
+    assert_push_event(b, "b:set_active_field", %{field: "brochure[sections][1][heading]"})
+    move(b, [1, 0, 2])
+    assert_push_event(b, "b:set_active_field", %{field: "brochure[sections][0][heading]"})
   end
 
   test "a row that is marked as deleted goes, wherever the mark comes from", c do

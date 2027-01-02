@@ -283,6 +283,14 @@ meanwhile stays, and yours is kept. A notice above the form says who changed wha
 **Use mine** puts yours in, **Keep theirs** puts it away among the recovery copies,
 and **Compare** shows both, where you can choose field by field. When something else
 has come there by the time you answer, that stays, and you are asked again.
+
+It is the same when two of you write in one text at the same time, unless it is a
+field with collaborative text. As long as you haven't typed in an input, you see there
+what a colleague types. Once you have, your own text stands in it until you leave it.
+When a colleague has changed the text meanwhile, theirs is in the entry, and what you
+type on is kept beside it, with the same notice. You see theirs as you leave the
+input, and a save stores theirs until you choose **Use mine**.
+
 The same goes for a row you took out while you were offline: it stays when a
 colleague has changed something in it, and **Use mine** takes it out.
 In an entry that has no recovery copies, the form shows your text instead, for you

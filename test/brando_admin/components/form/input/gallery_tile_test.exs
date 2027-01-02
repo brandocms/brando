@@ -194,6 +194,8 @@ defmodule BrandoAdmin.Components.Form.Input.GalleryTileTest do
         render_component(&Gallery.gallery_object/1, %{
           id: "project_photos",
           placement: %{key: "id-1", name: "id-1", object: object},
+          name: "project[photos][gallery_objects][0]",
+          above: [],
           index: 0,
           preview_layout: :grid,
           editing: :caption,

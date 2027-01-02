@@ -57,6 +57,46 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
     end
   end
 
+  @doc """
+  Where `op` has the input of a page, and its value there: `{uid, address, value}`. An event
+  can change more with it, such as the flag beside a picture's text, or make the row it is in.
+  """
+  @spec in_op(Ops.op(), map()) :: {Ops.uid(), [Authors.step()], term()} | nil
+  def in_op({:set_field, uid, path, value, _rev}, input), do: in_op({:set_fields, uid, [{path, value}], nil}, input)
+  def in_op({:update, uid, params}, input), do: in_op({:set_fields, uid, [{[], params}], nil}, input)
+
+  def in_op({:set_fields, uid, changes, _rev}, %{path: path, value: typed}) do
+    named =
+      for {above, value} <- changes, {at, _} = leaf <- leaves(Authors.address(above), value), named?(at, path), do: leaf
+
+    typed = TypedInput.displayed(typed)
+
+    with {address, value} <- Enum.find(named, List.first(named), &(TypedInput.displayed(elem(&1, 1)) == typed)),
+         do: {uid, address, value}
+  end
+
+  def in_op(_op, _input), do: nil
+
+  defp leaves(address, {:list, before, rows}), do: leaves(address, rows -- before)
+  defp leaves(address, {tag, map}) when tag in [:merge, :replace], do: leaves(address, map)
+
+  defp leaves(address, [%{} | _] = rows) do
+    {above, [key]} = Enum.split(address, -1)
+    Enum.flat_map(rows, &leaves(above ++ [{key, Ops.row_key(&1, key)}], &1))
+  end
+
+  defp leaves(address, %{} = map) when not is_struct(map),
+    do: Enum.flat_map(map, fn {key, value} -> leaves(address ++ [key], value) end)
+
+  defp leaves(address, value), do: [{address, value}]
+
+  # A name has each row's index, or what it is called, after its list
+  defp named?(address, path) do
+    keys = Enum.map(address, &if(is_tuple(&1), do: elem(&1, 0), else: &1))
+    rows = Enum.count(address, &is_tuple/1)
+    List.last(keys) == List.last(path) and keys -- path == [] and length(keys) + rows == length(path)
+  end
+
   # The page has inputs for the caption of a picture without one (`Block.GalleryPictures`)
   defp with_empty_captions(params) do
     refs =
