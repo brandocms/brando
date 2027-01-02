@@ -145,7 +145,6 @@ defmodule BrandoAdmin.Components.Form.Drafts do
           in_review: in_review(draft),
           new_type: new_type(socket.assigns),
           taken_out: taken_out(draft),
-          own: own(draft),
           theirs: theirs(List.keydelete(draft.unsaved_by, socket.assigns.current_user.id, 0))
         }),
       else:
@@ -501,24 +500,13 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   # What the notice of something taken out is about: the block that was deleted last, or,
   # with the `:offer` of it, what this editor's own draft still has of it
   defp taken_out(%{deleted: deleted} = draft) do
-    own = own(draft)
-    offers = for offer <- draft.offers, offer.id in own, is_nil(offer.dismissed_at), do: offer
-    # The last letters are in the one beside their draft
-    offer = Enum.min_by(offers, &(&1.id == draft.held), fn -> nil end)
+    offer = Enum.find(draft.offers, &(&1.id == draft.held and is_nil(&1.dismissed_at)))
 
     cond do
       block = Enum.find(deleted, &(&1.state == :here)) -> block
       offer -> Map.put(Enum.find(deleted, &in_offer?(&1, offer)) || %{text?: true}, :offer, offer.id)
       true -> nil
     end
-  end
-
-  # This editor's own draft, and what they typed in the same places just as those went,
-  # which is kept apart from it (`keep_late/4`)
-  defp own(%{held: held, offers: offers}) do
-    places = for %{id: ^held, edits: edits} <- offers, edit <- edits, do: edit.address
-    same? = &(&1.apart? and not &1.over? and Enum.all?(&1.edits, fn edit -> edit.address in places end))
-    for offer <- offers, offer.id == held or same?.(offer), do: offer.id
   end
 
   defp in_offer?(%{field: field, uids: uids}, %{edits: edits}) do
@@ -537,7 +525,6 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
     own = for %{id: id, edits: edits} <- draft.offers, is_nil(uid), id == draft.held, edit <- edits, do: put_away(edit)
     put_away = Enum.flat_map(answered, &addresses(&1.field, &1.uids)) ++ own ++ draft.put_away
-    for %{id: id} = offer <- draft.offers, is_nil(uid), id != draft.held, id in own(draft), do: dismiss_one(socket, offer)
     socket |> put_draft(%{draft | deleted: deleted, put_away: put_away}) |> refresh()
   end
 
@@ -772,9 +759,13 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     copies = if socket.assigns[:copy], do: [], else: copies
     copies = if copies == [], do: [], else: Drafts.choices(identity(socket), copies, baseline(socket), version(socket))
 
-    (Enum.map(drafts, &settle_saved(socket, &1, saved?)) ++ Enum.map(copies, &{&1, []}))
+    {letters, drafts} = drafts |> Enum.map(&settle_saved(socket, &1, saved?)) |> last_letters(mine[:id])
+
+    (drafts ++ Enum.map(copies, &{&1, []}))
     |> Enum.reject(fn {original, _same} -> is_map_key(draft.taken, original.id) end)
-    |> Enum.flat_map(fn {original, same} -> DraftOffer.new(socket, original, same) end)
+    |> Enum.flat_map(fn {%{id: id} = original, same} ->
+      DraftOffer.new(socket, original, same, if(id == mine[:id], do: letters, else: []))
+    end)
     |> Enum.map(&asked(socket, &1, mine, draft.put_away))
     |> Enum.sort_by(& &1.updated_at, {:desc, DateTime})
   rescue
@@ -783,14 +774,30 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       []
   end
 
+  # What was typed beside this session's own draft `id` (`store_draft/4`), in the places
+  # that it has work in, just as those went
+  defp last_letters(drafts, id) do
+    places = for {%{id: ^id, edits: edits}, _same} <- drafts, edit <- edits, do: edit.address
+
+    {letters, drafts} =
+      Enum.split_with(drafts, fn {%{payload: payload, edits: edits}, _same} ->
+        places != [] and payload["from"] == id and payload["over"] != true and Enum.all?(edits, &(&1.address in places))
+      end)
+
+    {Enum.map(letters, &elem(&1, 0)), drafts}
+  end
+
   # On the page of a working copy, what is left of that. Another copy's has a page of
   # its own, which the entry's leads to (`restore/3`).
   defp belongs?(%{assigns: %{copy: %{id: id}}}, draft), do: draft.copy_id == id
   defp belongs?(_socket, _draft), do: true
 
   # The session's own draft is written on in this form. What it goes on having is
-  # asked about once here.
-  defp asked(socket, %{id: id, edits: edits, dismissed_at: nil} = offer, %{id: id}, put_away) do
+  # asked about once here, and again with the letters that came after the answer.
+  defp asked(socket, %{id: id, edits: edits, letters: letters, dismissed_at: nil} = offer, %{id: id}, put_away) do
+    since = for draft <- letters, edit <- draft.edits, do: edit.address
+    put_away = Enum.reject(put_away, &(&1 in since))
+
     if Enum.all?(edits, &(put_away(&1) in put_away or &1.address in put_away)),
       do: dismiss_one(socket, offer),
       else: offer
@@ -904,7 +911,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   # this editor's work is asked about by itself, unless they have all of it open.
   defp dismiss_all(%{assigns: %{draft: %{open?: open?} = draft}} = socket, but \\ nil) do
     offered =
-      for offer <- offered(draft), offer.id != but, open? or not (offer.over? or offer.id in own(draft)), do: offer
+      for offer <- offered(draft), offer.id != but, open? or not (offer.over? or offer.id == draft.held), do: offer
 
     offers =
       for offer <- draft.offers do
@@ -920,6 +927,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   end
 
   defp dismiss_one(socket, offer) do
+    Enum.each(offer.letters, &Drafts.dismiss/1)
+
     case offer.original do
       %RecoveryDraft{} = draft -> Drafts.dismiss(draft)
       copy -> Drafts.dismiss(identity(socket), copy.id)
@@ -932,6 +941,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     offer = Enum.find(draft.offers, &(&1.id == id))
 
     if offer && permitted?(socket, offer) && not worked_on?(socket, offer) do
+      Enum.each(offer.letters, &Drafts.discard/1)
+
       case offer.original do
         %RecoveryDraft{} = draft -> Drafts.discard(draft)
         copy -> Drafts.discard(identity(socket), copy.id)
@@ -1282,6 +1293,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       # Not of the working copy the form shows: nothing goes on in it from there
       header = %{header_of(header, of) | copy_id: nil}
       id = Ecto.UUID.generate()
+      # The session's own, which it is the last letters of when that has the same places
+      payload = Map.put(payload, "from", held(socket))
       owner = socket.assigns.current_user.id
       form = to_string(socket.assigns.form_blueprint.name)
 

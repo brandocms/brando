@@ -50,7 +50,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecoveryComponent do
     do:
       Map.take(
         state,
-        ~w(open? offers selected error compatible? preview issues unavailable in_review passed own new_type)a
+        ~w(open? offers selected error compatible? preview issues unavailable in_review passed held new_type)a
       )
 
   defp visible(state, :over), do: Map.take(state, ~w(open? notice taken_out)a)

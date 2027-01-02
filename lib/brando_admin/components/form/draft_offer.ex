@@ -15,6 +15,7 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
   alias Brando.EditSession.Text
   alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.BlockField.Ops
+  alias BrandoAdmin.Components.Form.BlockField.PageInput
   alias BrandoAdmin.Components.Form.BlockField.Settlement
   alias BrandoAdmin.Components.Form.DraftPreview
   alias BrandoAdmin.Components.Form.Drafts
@@ -27,19 +28,22 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
 
   @doc """
   `original` as an offer, in a list: empty when nothing of it is for this editor. `same`
-  has the addresses of what is there already.
+  has the addresses of what is there already, and `letters` the drafts of what was typed
+  after it in the same places. They are shown, and done with, as one.
   """
-  @spec new(Phoenix.LiveView.Socket.t(), struct(), [[String.t()]]) :: [t()]
-  def new(socket, original, same \\ [])
+  @spec new(Phoenix.LiveView.Socket.t(), struct(), [[String.t()]], [struct()]) :: [t()]
+  def new(socket, original, same \\ [], letters \\ [])
 
-  def new(socket, %RecoveryDraft{edits: edits, payload: payload} = draft, same) do
-    case permitted_edits(socket, edits, payload) do
+  def new(socket, %RecoveryDraft{edits: edits, payload: payload} = draft, same, letters) do
+    case permitted_edits(socket, with_letters(edits, letters), payload) do
       {:ok, [_ | _] = allowed} ->
         [
           offer(draft, %{
             kind: :draft,
             edits: allowed,
             same: same,
+            letters: letters,
+            dismissed_at: if(Enum.all?(letters, & &1.dismissed_at), do: draft.dismissed_at),
             payload: %{"edits" => Enum.map(allowed, &download/1)},
             updated_at: allowed |> Enum.map(& &1.updated_at) |> Enum.max(DateTime),
             attempted_at: nil,
@@ -53,7 +57,7 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
     end
   end
 
-  def new(socket, copy, _same) do
+  def new(socket, copy, _same, _letters) do
     case RecoveryAccess.new(socket, copy.payload["main"] || %{}) do
       {:ok, access} ->
         payload = RecoveryAccess.payload(access, copy.payload)
@@ -78,6 +82,17 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
     end
   end
 
+  # The newest of `letters` is first
+  defp with_letters(edits, letters) do
+    later = for draft <- Enum.reverse(letters), edit <- draft.edits, do: edit
+
+    for %{address: address} = edit <- edits do
+      for %{address: ^address} = now <- later, reduce: edit do
+        edit -> %{edit | value: PageInput.join(edit.value, now.value), updated_at: now.updated_at}
+      end
+    end
+  end
+
   defp offer(original, attrs) do
     Map.merge(
       %{
@@ -94,6 +109,7 @@ defmodule BrandoAdmin.Components.Form.DraftOffer do
         # Kept apart from what is in the entry (`Drafts.keep_apart/2`), and compared with that
         apart?: apart?(original) and not Map.get(original, :review_only, false),
         same: [],
+        letters: [],
         # The content was replaced since, and has other rows by the same ids
         review_only?: Map.get(original, :review_only, false),
         # Whether `:some` or `:all` of it has no place any more, as the review finds it

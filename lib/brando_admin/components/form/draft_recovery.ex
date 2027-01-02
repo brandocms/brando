@@ -326,10 +326,9 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
     """
   end
 
-  # The latest that its editor hasn't put away. What is their `own` is what somebody took
-  # out (`taken_out/1`).
-  defp offer(state),
-    do: Enum.find(state.offers, &(is_nil(&1.dismissed_at) and !&1[:over?] and &1.id not in (state[:own] || [])))
+  # The latest that its editor hasn't put away. What this form's own draft has on offer is
+  # what somebody took out (`taken_out/1`).
+  defp offer(state), do: Enum.find(state.offers, &(is_nil(&1.dismissed_at) and !&1[:over?] and &1.id != state[:held]))
 
   attr :state, :map, required: true
   attr :offer, :map, required: true
