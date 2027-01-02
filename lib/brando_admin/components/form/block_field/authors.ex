@@ -21,10 +21,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.Authors do
   in it since the last save, so there the operation joins them.
 
   An operation without an author is one no editor made: a pending translation
-  that was loaded.
+  that was loaded. In a translation an editor's also has the pending version that their form
+  stood on, as `:version` (`Brando.EditSession.stands_on/2`).
   """
 
-  @type operation :: %{author_id: term(), form: atom() | nil, id: term()}
+  @type operation :: %{
+          required(:author_id) => term(),
+          required(:form) => atom() | nil,
+          required(:id) => term(),
+          optional(:version) => integer() | nil
+        }
   @type by :: operation() | {:merged, operation()} | nil
   @type step :: String.t() | {String.t(), {String.t(), String.t()}}
   @type part :: :inserted | :removed | :place | [step()]

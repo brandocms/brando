@@ -3421,26 +3421,6 @@ msgstr "En annen redaktør fjernet blokken den lå i, så den slettede blokken b
 msgid "Another editor removed the block you were changing."
 msgstr "En annen redaktør fjernet blokken du endret."
 
-#: lib/brando_admin/components/form.ex
-#, elixir-autogen, elixir-format
-msgid "Another editor saved this translation, and its blocks now have newer changes from the source. Load them in the translation panel to save. Your unsaved changes to the other fields are replaced; your block changes are kept."
-msgstr "En annen redaktør lagret denne oversettelsen, og blokkene har nå nyere endringer fra kilden. Last dem inn i oversettelsespanelet for å lagre. Ulagrede endringer i de andre feltene erstattes; endringene dine i blokkene beholdes."
-
-#: lib/brando_admin/components/form/translation.ex
-#, elixir-autogen, elixir-format
-msgid "Another editor saved this translation, and its blocks now have newer changes from the source. Load them to save. Your unsaved changes to the other fields are replaced; your block changes are kept."
-msgstr "En annen redaktør lagret denne oversettelsen, og blokkene har nå nyere endringer fra kilden. Last dem inn for å lagre. Ulagrede endringer i de andre feltene erstattes; endringene dine i blokkene beholdes."
-
-#: lib/brando_admin/components/form/translation.ex
-#, elixir-autogen, elixir-format
-msgid "Another editor saved this translation, and newer changes from the source were loaded into the form. They are not saved yet."
-msgstr "En annen redaktør lagret denne oversettelsen, og nyere endringer fra kilden ble lastet inn i skjemaet. De er ikke lagret ennå."
-
-#: lib/brando_admin/components/form/translation_fill.ex
-#, elixir-autogen, elixir-format
-msgid "Another editor saved this translation. Load the newer changes in the translation panel, then translate with AI."
-msgstr "En annen redaktør lagret denne oversettelsen. Last inn de nyere endringene i oversettelsespanelet, og oversett så med KI."
-
 #: lib/brando_admin/live_view/listing/hooks.ex
 #, elixir-autogen, elixir-format
 msgid "Another entry has its address now."
@@ -4308,6 +4288,11 @@ msgstr "Blokker på eldre versjoner"
 #, elixir-autogen, elixir-format
 msgid "Blocks on this page"
 msgstr "Blokker på denne siden"
+
+#: lib/brando_admin/components/form/translation.ex
+#, elixir-autogen, elixir-format
+msgid "Blocks or rows have been added, moved or removed."
+msgstr "Blokker eller rader er lagt til, flyttet eller fjernet."
 
 #: lib/brando_admin/components/form/translation.ex
 #, elixir-autogen, elixir-format
@@ -11617,6 +11602,11 @@ msgstr[1] "De har referanser eller variabler som denne modulen ikke lenger defin
 msgid "It is from before these fields, which keep what the entry has now: %{fields}."
 msgstr "Den er fra før disse feltene kom, og de beholder det oppføringen har nå: %{fields}."
 
+#: lib/brando_admin/components/form/translation.ex
+#, elixir-autogen, elixir-format
+msgid "It is in the form, and is saved with the translation."
+msgstr "Det ligger i skjemaet og lagres sammen med oversettelsen."
+
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
 msgid "It is kept, but not shown on the page."
@@ -12588,11 +12578,6 @@ msgstr "Last eldre aktivitet"
 #, elixir-autogen, elixir-format
 msgid "Load older events"
 msgstr "Last eldre hendelser"
-
-#: lib/brando_admin/components/form/translation.ex
-#, elixir-autogen, elixir-format
-msgid "Load the newer changes"
-msgstr "Last inn de nyere endringene"
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
@@ -23625,15 +23610,10 @@ msgstr "Nettstedets egen nøkkel, som publiseringer logger inn med. Trenger et l
 msgid "The site’s saved target, %{target}, is not allowed here or in config: its next deploy will be refused."
 msgstr "Nettstedets lagrede mål, %{target}, er ikke tillatt her eller i konfigurasjonen: neste publisering blir avvist."
 
-#: lib/brando_admin/components/form/translation.ex
+#: lib/brando_admin/components/form/translation_fill.ex
 #, elixir-autogen, elixir-format
-msgid "The source changed again while you were editing. Its newer changes are loaded below and are not saved yet."
-msgstr "Kilden ble endret igjen mens du redigerte. De nyere endringene er lastet inn nedenfor og er ikke lagret ennå."
-
-#: lib/brando_admin/components/form/translation.ex
-#, elixir-autogen, elixir-format
-msgid "The source changed again. Its changes are loaded when you save the translation."
-msgstr "Kilden er endret igjen. Endringene lastes inn når du lagrer oversettelsen."
+msgid "The source changed just now. Try again."
+msgstr "Kilden ble nettopp endret. Prøv igjen."
 
 #: lib/brando_admin/components/form/translation.ex
 #, elixir-autogen, elixir-format
@@ -23642,13 +23622,8 @@ msgstr "Kilden har endret disse. De nye verdiene ligger allerede i skjemaet, så
 
 #: lib/brando_admin/components/form/translation.ex
 #, elixir-autogen, elixir-format
-msgid "The source changed while AI was translating, so nothing was filled in. Save, then try again."
-msgstr "Kilden ble endret mens KI oversatte, så ingenting ble fylt inn. Lagre, og prøv igjen."
-
-#: lib/brando_admin/components/form/translation_fill.ex
-#, elixir-autogen, elixir-format
-msgid "The source changed. Save the translation, then translate with AI."
-msgstr "Kilden er endret. Lagre oversettelsen, og oversett så med KI."
+msgid "The source changed while AI was translating, so nothing was filled in. Try again."
+msgstr "Kilden ble endret mens KI oversatte, så ingenting ble fylt inn. Prøv igjen."
 
 #: lib/brando_admin/live/sites/markdown_sources_live.ex
 #, elixir-autogen, elixir-format
@@ -23659,6 +23634,16 @@ msgstr "Kilden kunne ikke lagres. Sjekk tilgangen din og last siden på nytt hvi
 #, elixir-autogen, elixir-format
 msgid "The source form decides which fields there are and how they are laid out. Translate their text here."
 msgstr "Kildeskjemaet bestemmer hvilke felter som finnes og hvordan de er plassert. Oversett teksten deres her."
+
+#: lib/brando_admin/components/form/translation.ex
+#, elixir-autogen, elixir-format
+msgid "The source has changed"
+msgstr "Kilden er endret"
+
+#: lib/brando_admin/components/form/translation.ex
+#, elixir-autogen, elixir-format
+msgid "The source has changed: %{places}"
+msgstr "Kilden er endret: %{places}"
 
 #: lib/brando_admin/components/form/translation.ex
 #, elixir-autogen, elixir-format
@@ -24049,11 +24034,6 @@ msgstr "De flyttes til papirkurven med den, og kommer tilbake når den gjenoppre
 #, elixir-autogen, elixir-format
 msgid "They are moved to the trash, and come back if the page is restored."
 msgstr "De flyttes til papirkurven, og kommer tilbake hvis siden gjenopprettes."
-
-#: lib/brando_admin/components/form/translation.ex
-#, elixir-autogen, elixir-format
-msgid "They can be loaded once the revision you have open is closed, or the save in progress is done."
-msgstr "De kan lastes inn når revisjonen du har åpen er lukket, eller lagringen som pågår er ferdig."
 
 #: lib/brando_admin/components/release_changes.ex
 #: lib/brando_admin/live/content/release_changes_live.ex

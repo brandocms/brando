@@ -4,9 +4,11 @@ defmodule Brando.TranslationsTest do
   # enumerating the application environment.
   use Brando.ConnCase, async: false
 
+  import Brando.EditSessionEditors, only: [with_call_timeout: 2]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Content.Block
+  alias Brando.EditSession
   alias Brando.Factory
   alias Brando.Repo
   alias Brando.SyncTest
@@ -14,6 +16,8 @@ defmodule Brando.TranslationsTest do
   alias Brando.TranslationFixtures
   alias Brando.Translations
   alias Brando.Translations.PendingVersion
+  alias Brando.Worker.TranslationSync
+  alias BrandoAdmin.Components.Form.BlockField.Ops
 
   setup do
     user = Factory.insert(:random_user)
@@ -326,15 +330,15 @@ defmodule Brando.TranslationsTest do
     end
 
     test "resolves the work the editor completed and applies the version", c do
-      %{target: target, version: version} = reviewed_change(c)
+      %{target: target, version: version, review_path: path} = reviewed_change(c)
 
       # The editor rewrote block 1 and saved the pending year.
       [first, _] = Enum.map(load(target.id).entry_blocks, & &1.block)
       set_text(first, "First paragraph, revised")
       {:ok, _} = editor_save(target.id, %{year: 2024}, c.user)
 
-      assert {:ok, %{open: 0, stale: false}} =
-               Translations.target_saved(Article, target.id, %{version_id: version.id, acknowledged: []})
+      assert {:ok, %{open: 0}} =
+               Translations.target_saved(Article, target.id, %{version_id: version.id, typed: %{path => version.id}})
 
       assert Repo.get!(PendingVersion, version.id).status == :applied
       assert open_items(target) == []
@@ -365,7 +369,7 @@ defmodule Brando.TranslationsTest do
       assert Translations.decode_payload(pending(target)).subtitle == "Unrelated"
     end
 
-    test "work raised by a newer source save stays open, and the save is reported as stale", c do
+    test "work raised by a newer source save stays open", c do
       %{target: target, version: version, review_path: path} = reviewed_change(c)
 
       # The source changes block 1 again while the editor works on the version.
@@ -377,8 +381,7 @@ defmodule Brando.TranslationsTest do
       set_text(block, "First paragraph, revised")
       {:ok, _} = editor_save(target.id, %{year: 2024}, c.user)
 
-      assert {:ok, %{stale: true}} =
-               Translations.target_saved(Article, target.id, %{version_id: version.id, acknowledged: [path]})
+      Translations.target_saved(Article, target.id, %{version_id: version.id, acknowledged: [path]})
 
       # The review of the first change is done; the second is not.
       assert open_items(target) == [{:review, path}]
@@ -406,7 +409,7 @@ defmodule Brando.TranslationsTest do
 
       Oban.Testing.with_testing_mode(:manual, fn ->
         {:ok, _} = editor_save(target.id, %{subtitle: "Edited"}, c.user)
-        refute_enqueued(worker: Brando.Worker.TranslationSync)
+        refute_enqueued(worker: TranslationSync)
       end)
 
       assert pending(target).id == version.id
@@ -418,6 +421,31 @@ defmodule Brando.TranslationsTest do
 
       assert Translations.decode_payload(pending(target)).subtitle == "Saved elsewhere"
       assert length(open_items(target)) == 2
+    end
+
+    # Whoever has it open gets the version when the session answers again
+    test "a session that doesn't answer is put on the version later, and nothing is computed again", c do
+      {:ok, target} = Translations.create_target(Article, c.source.id, :en, c.user)
+      %{id: member_id, group_id: group_id} = Translations.get_member(Article, target.id)
+      ref = EditSession.ref(Article, target.id)
+      blocks = EditSession.saved_rows(Article, target.id).blocks |> Ops.from_entry_blocks()
+      over = {pending(target).id, blocks}
+      {:ok, %{session: session}} = EditSession.join(ref, :blocks, {blocks, blocks}, held_base: blocks, over: over)
+      assert EditSession.version(session) == pending(target).id
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        {:ok, _} = SyncTest.update_article(c.source.id, %{year: 2024}, c.user)
+        :sys.suspend(session)
+        with_call_timeout(50, fn -> assert :ok = perform_job(TranslationSync, %{"group_id" => group_id}) end)
+        :sys.resume(session)
+        version = pending(target).id
+        # The other languages have heard of it
+        assert_enqueued(worker: TranslationSync, args: %{"tell" => group_id, "member_id" => member_id})
+        assert EditSession.version(session) != version
+
+        assert :ok = perform_job(TranslationSync, %{"tell" => group_id, "member_id" => member_id})
+        assert {EditSession.version(session), pending(target).id} == {version, version}
+      end)
     end
 
     test "a save may change text, but not what the source controls", c do
@@ -610,7 +638,8 @@ defmodule Brando.TranslationsTest do
       en_block = hd(load(en.id).entry_blocks).block
       set_text(en_block, "First paragraph, revised")
       version = Translations.get_pending_version(Article, en.id)
-      Translations.target_saved(Article, en.id, %{version_id: version.id})
+      typed = for %{kind: :review, path: path} <- version.work_items, into: %{}, do: {path, version.id}
+      Translations.target_saved(Article, en.id, %{version_id: version.id, typed: typed})
       assert [_, %{counts: %{translate: 1} = counts}] = Translations.listing_status(Article, [c.source])[c.source.id]
       refute Map.has_key?(counts, :review)
 

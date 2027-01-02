@@ -215,7 +215,7 @@ defmodule Brando.EditSession.EntryTest do
       {:verify, read} = EditSession.text(pid, {:saved, restored, :outside})
       :ok = EditSession.text(pid, {:saved, restored, :outside, %{}, {:verified, read}})
       assert %{} == :sys.get_state(pid).text.fields
-      assert {%{}, %{}, _} = EditSession.text(pid, :collect_for_save)
+      assert {%{}, %{}, _} = EditSession.text(pid, {:collect_for_save, %{}, []})
     end
   end
 end

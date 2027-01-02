@@ -1,6 +1,8 @@
 defmodule Brando.EditSessionTextTest do
   use ExUnit.Case, async: true
 
+  import Brando.EditSessionEditors, only: [snapshot: 1]
+
   alias Brando.Content.Block
   alias Brando.Content.Ref
   alias Brando.Content.TableRow
@@ -73,16 +75,16 @@ defmodule Brando.EditSessionTextTest do
       :ok = Yex.Text.delete(chars, index, 1)
       request = {:update, @key, first.name, Base.encode64(Yex.encode_state_as_update!(doc)), nil}
       :ok = EditSession.text(pid, request)
-      assert {_, %{title: {_, 1}}, _} = EditSession.text(pid, :collect)
+      assert {_, %{title: {_, 1}}, _} = snapshot(pid)
       :ok = EditSession.text(pid, request)
-      assert {_, %{title: {_, 1}}, _} = EditSession.text(pid, :collect)
+      assert {_, %{title: {_, 1}}, _} = snapshot(pid)
       assert {:ok, %{value: "aaa", deletion: [^index, 1]}} = EditSession.text(pid, bind)
 
       :ok = Yex.Text.delete(chars, 1, 1)
       :ok = Yex.Text.insert(chars, 1, "a")
       :ok = EditSession.text(pid, {:update, @key, first.name, Base.encode64(Yex.encode_state_as_update!(doc)), nil})
       assert {:ok, %{value: "aaa"} = rebound} = EditSession.text(pid, bind)
-      assert {_, %{title: {_, 2}}, _} = EditSession.text(pid, :collect)
+      assert {_, %{title: {_, 2}}, _} = snapshot(pid)
       refute rebound[:deletion]
     end
   end
@@ -375,7 +377,7 @@ defmodule Brando.EditSessionTextTest do
 
   test "block text alone does not require a scoped entry read on save" do
     {pid, _, _} = block_session()
-    assert {%{}, %{}, seen} = EditSession.text(pid, :collect_for_save)
+    assert {%{}, %{}, seen} = EditSession.text(pid, {:collect_for_save, %{}, []})
     assert :ok = EditSession.text(pid, {:saved, %{}, {:save, %{}, %{}}, %{}, seen})
     assert :ok = EditSession.text(pid, {:saved, %{}, :outside})
   end
@@ -410,13 +412,13 @@ defmodule Brando.EditSessionTextTest do
     end
 
     type.(@key, first, "First ")
-    {older, b, seen} = EditSession.text(pid, :collect)
+    {older, b, seen} = snapshot(pid)
     {:ok, second} = EditSession.text(pid, title)
     type.(@key, second, "New ")
     uri = {:entry, :uri}
     {:ok, slug} = EditSession.text(pid, {:bind, uri, :plain, "taken"})
     type.(uri, slug, "already-")
-    {newer, a, ^seen} = EditSession.text(pid, :collect)
+    {newer, a, ^seen} = snapshot(pid)
 
     # A commits first and the backend adjusts its URI. B then writes
     # only the earlier title and announces before A returns.
@@ -439,7 +441,7 @@ defmodule Brando.EditSessionTextTest do
   test "a save takes edits made during access checks and asks about newly edited fields" do
     ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate(), :en)
     {:ok, pid, _, _} = EditSession.join_text(ref, [])
-    assert {%{}, %{}, _} = EditSession.text(pid, :collect_for_save)
+    assert {%{}, %{}, _} = EditSession.text(pid, {:collect_for_save, %{}, []})
 
     type = fn key, value ->
       {:ok, field} = EditSession.text(pid, {:bind, key, :plain, ""})
@@ -448,7 +450,7 @@ defmodule Brando.EditSessionTextTest do
     end
 
     type.(@key, "Title")
-    assert {:check, first} = EditSession.text(pid, :collect_for_save)
+    assert {:check, first} = EditSession.text(pid, {:collect_for_save, %{}, []})
     type.({:entry, :uri}, "another")
     assert {:check, both} = EditSession.text(pid, {:collect_for_save, first, [:title]})
     assert Map.has_key?(both, :uri)
@@ -479,7 +481,7 @@ defmodule Brando.EditSessionTextTest do
     writer =
       Task.async(fn ->
         {:ok, ^pid, _, _} = EditSession.join_text(ref, [])
-        {:check, versions} = EditSession.text(pid, :collect_for_save)
+        {:check, versions} = EditSession.text(pid, {:collect_for_save, %{}, []})
         assert {%{title: "New Title"}, _, _} = EditSession.text(pid, {:collect_for_save, versions, [:title]})
       end)
 
@@ -556,7 +558,7 @@ defmodule Brando.EditSessionTextTest do
     {_, pid} = quote_session()
     {:ok, _} = reserve(pid, "current")
     save = {:save, %{}, %{}}
-    {_, _, collected} = EditSession.text(pid, :collect)
+    {_, _, collected} = snapshot(pid)
     current = with_quotes([{"current", "Quote"}])
     assert {:verify, token} = EditSession.text(pid, {:saved, current, save, %{}, collected})
 
@@ -580,7 +582,7 @@ defmodule Brando.EditSessionTextTest do
     {:ok, title} = EditSession.text(pid, {:bind, @key, :plain, "Title"})
     update = edit(%{title | snapshot: Base.decode64!(title.snapshot)}, 0, "New ")
     :ok = EditSession.text(pid, {:update, @key, title.name, update, nil})
-    {_, versions, _} = EditSession.text(pid, :collect)
+    {_, versions, _} = snapshot(pid)
     mode = {:save, versions, %{}}
     assert {:verify, token} = EditSession.text(pid, {:saved, %{with_quotes([]) | title: "New Title"}, mode, %{}, nil})
 
@@ -606,7 +608,7 @@ defmodule Brando.EditSessionTextTest do
     {:ok, %{name: name} = field} = EditSession.text(pid, bind)
     update = edit(%{field | snapshot: Base.decode64!(field.snapshot)}, 0, "New ")
     :ok = EditSession.text(pid, {:update, @key, name, update, nil})
-    {:check, checked} = EditSession.text(pid, :collect_for_save)
+    {:check, checked} = EditSession.text(pid, {:collect_for_save, %{}, []})
     {saved, versions, _} = EditSession.text(pid, {:collect_for_save, checked, [:title]})
 
     before = %Brando.Pages.Page{title: "Outside"}
@@ -638,7 +640,7 @@ defmodule Brando.EditSessionTextTest do
     assert {:ok, %{name: ^name} = field} = EditSession.text(pid, {:bind, key, :plain, "Quote"})
     update = edit(%{field | snapshot: Base.decode64!(field.snapshot)}, 0, "New ")
     assert :ok = EditSession.text(pid, {:update, key, name, update, nil})
-    {_, versions, seen} = EditSession.text(pid, :collect)
+    {_, versions, seen} = snapshot(pid)
     assert %{@quote_text => %{value: "New Quote"}} = EditSession.text(pid, :operations)
     entry = with_quotes([{"current", "New Quote"}])
     mode = {:save, versions, %{}}
