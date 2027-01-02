@@ -19,7 +19,7 @@ defmodule BrandoAdmin.Components.Form.CarriedVarTest do
     ~H"""
     <.form :let={f} for={@changeset} as={:block}>
       <.inputs_for :let={var} field={f[:vars]}>
-        <Render.carried_var var={var} />
+        <input :for={{name, value} <- Render.carried_var(var)} type="hidden" name={name} value={value} />
       </.inputs_for>
     </.form>
     """

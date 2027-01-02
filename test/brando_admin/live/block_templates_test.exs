@@ -33,9 +33,10 @@ defmodule BrandoAdmin.BlockTemplatesTest do
         vars: vars
       )
 
+    vars = for var <- vars, do: Map.new(var, fn {key, value} -> {to_string(key), value} end)
+
     for _ <- 1..count do
       refs = for type <- refs, do: %{"uid" => uid(), "name" => type, "data" => %{"type" => type, "data" => %{}}}
-      vars = for var <- vars, do: Map.new(var, fn {key, value} -> {to_string(key), value} end)
       %{"uid" => uid(), "module_id" => module.id, "refs" => in_order(refs), "vars" => in_order(vars)}
     end
   end
@@ -66,6 +67,35 @@ defmodule BrandoAdmin.BlockTemplatesTest do
     assert Enum.count(parts, fn {module, _} -> module == Block end) == 4
     assert Enum.count(parts, fn {module, _} -> module == RenderVar end) == 2 * (length(@vars) + 1)
     for {module, part} <- parts, do: assert({module, templates(part) -- [["", ""]]} == {module, []})
+  end
+
+  # Variables without a field on the page post what they hold with each letter
+  test "a letter in a block sends none of the inputs it leaves as they are", c do
+    [block] = blocks(c, "Carried", ["header"], ~w(string boolean), 1)
+    vars = for {var, place} <- Enum.zip(block["vars"], ~w(config hidden)), do: Map.put(var, "placement", place)
+    BlockFixtures.insert_root!(c.current_user, c.page, 0, %{block | "vars" => vars})
+    {view, html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
+    form = "#entry_block_form-#{block["uid"]}"
+    path = ~w(entry_block block refs 0 data data text)
+    params = form_params(html, form)
+    assert [%{"id" => _}, %{"id" => _}] = Map.values(params["entry_block"]["block"]["vars"])
+
+    type = fn text ->
+      event = params |> put_in(path, text) |> Map.put("_target", path)
+      view |> element(form) |> render_change(event)
+      settle(view)
+    end
+
+    # The first one marks the block as changed
+    type.("A")
+    :erlang.trace(browser(view), true, [:receive])
+    type.("AB")
+    :erlang.trace(browser(view), false, [:receive])
+
+    sent = view |> patches() |> Enum.map_join(&Jason.encode!/1)
+    assert sent =~ "AB"
+    names = ~r/ name=\\"entry_block\[block\]([^"\\]*)/ |> Regex.scan(sent, capture: :all_but_first) |> List.flatten()
+    assert for(name <- names, name =~ ~r/^\[vars|\[data\]\[_persistent_id/, do: name) == []
   end
 
   defp components(view) do

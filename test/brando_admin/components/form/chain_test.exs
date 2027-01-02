@@ -52,16 +52,16 @@ defmodule BrandoAdmin.Components.Form.ChainTest do
 
   defp html(rendered), do: rendered |> rendered_to_string() |> String.replace(~r/\s+/, " ") |> String.replace("> <", "><")
 
-  for of <- [:one, :many, :posted], {kind, _} <- @blocks, skip_hidden <- [false, true] do
-    test "inputs_for is LiveView's: #{of}, in a #{kind} block, skip_hidden: #{skip_hidden}" do
-      assigns = %{field: field(unquote(of), @blocks[unquote(kind)]), skip_hidden: unquote(skip_hidden)}
+  for of <- [:one, :many, :posted], {kind, _} <- @blocks do
+    test "inputs_for is LiveView's: #{of}, in a #{kind} block" do
+      assigns = %{field: field(unquote(of), @blocks[unquote(kind)])}
 
       ours = ~H"""
-      <Chain.inputs_for :let={f} field={@field} skip_hidden={@skip_hidden}><.shown form={f} /></Chain.inputs_for>
+      <Chain.inputs_for :let={f} field={@field}><.shown form={f} /></Chain.inputs_for>
       """
 
       theirs = ~H"""
-      <.inputs_for :let={f} field={@field} skip_hidden={@skip_hidden}><.shown form={f} /></.inputs_for>
+      <.inputs_for :let={f} field={@field}><.shown form={f} /></.inputs_for>
       """
 
       assert html(ours) == html(theirs)

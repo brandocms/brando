@@ -40,7 +40,6 @@ defmodule BrandoAdmin.Components.Form.Chain do
   end
 
   attr :field, FormField, required: true
-  attr :skip_hidden, :boolean, default: false
   slot :inner_block, required: true
 
   @doc "LiveView's `inputs_for`, without its loop."
@@ -49,13 +48,7 @@ defmodule BrandoAdmin.Components.Form.Chain do
 
     ~H"""
     <.each :let={form} chain={@chain}>
-      <input
-        :for={{name, value} <- hidden_inputs(form)}
-        :if={!@skip_hidden}
-        type="hidden"
-        name={name}
-        value={value}
-      />
+      <.hidden inputs={for {name, value} <- hidden_inputs(form), do: {nil, name, value}} />
       {render_slot(@inner_block, form)}
     </.each>
     """
@@ -73,15 +66,16 @@ defmodule BrandoAdmin.Components.Form.Chain do
 
     ~H"""
     <.each :let={form} chain={@chain}>
-      <input
-        :for={{name, value} <- form.hidden}
-        type="hidden"
-        id={Form.input_id(form, name)}
-        name={Form.input_name(form, name)}
-        value={value}
-      />
+      <.hidden inputs={for {name, value} <- form.hidden, do: {Form.input_id(form, name), Form.input_name(form, name), value}} />
       {render_slot(@inner_block, form)}
     </.each>
+    """
+  end
+
+  # Not in the slot itself, where LiveView sends them again with every edit
+  defp hidden(assigns) do
+    ~H"""
+    <input :for={{id, name, value} <- @inputs} type="hidden" id={id} name={name} value={value} />
     """
   end
 

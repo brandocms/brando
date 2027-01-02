@@ -2681,10 +2681,10 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
     assigns =
       assigns
       |> assign(:rows, rows)
-      |> assign(:hidden_forms, Chain.new(hidden_forms))
+      |> assign(:carried, Enum.flat_map(hidden_forms, &var_inputs/1))
 
     ~H"""
-    <div :if={@rows != [] or @hidden_forms} class="block-vars-wrapper">
+    <div :if={@rows != [] or @carried != []} class="block-vars-wrapper">
       <div :if={@rows != []} class="vars-info" phx-click="show_vars_instructions" phx-target={@target}>
         <div class="icon">
           <.icon name="variable" />
@@ -2712,30 +2712,22 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
           />
         </div>
       </div>
-      <Chain.each :let={entry} chain={@hidden_forms}>
-        <div class="block-vars-carried" hidden>
-          <.carried_var :if={entry.placement == :hidden} var={entry.form} />
-          <.carried_var_value :if={entry.placement != :hidden} var={entry.form} type={entry.type} />
-        </div>
-      </Chain.each>
+      <div :if={@carried != []} class="block-vars-carried" hidden>
+        <input :for={{name, value} <- @carried} type="hidden" name={name} value={value} />
+      </div>
     </div>
     """
   end
 
-  attr :var, :any, required: true
-  attr :type, :any, default: nil
+  # As `{name, value}`, so that an edit sends those of them that have changed
+  defp var_inputs(%{placement: :hidden, form: var}), do: carried_var(var)
 
   # A persisted var whose editing surface is not on screen: identity plus the
   # value it stores, and nothing else.
-  defp carried_var_value(assigns) do
-    assigns = assign(assigns, :fields, value_fields(assigns.type))
+  defp var_inputs(%{form: var, type: type}),
+    do: identity_inputs(var) ++ for(field <- value_fields(type), do: {var[field].name, var[field].value})
 
-    ~H"""
-    <input type="hidden" name={@var[:id].name} value={@var[:id].value} />
-    <input type="hidden" name={@var[:_persistent_id].name} value={@var.index} />
-    <input :for={field <- @fields} type="hidden" name={@var[field].name} value={@var[field].value} />
-    """
-  end
+  defp identity_inputs(var), do: [{var[:id].name, var[:id].value}, {var[:_persistent_id].name, var.index}]
 
   @doc """
   Params-only round trip for a var with no editable UI (`:hidden` placement).
@@ -2761,61 +2753,30 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
   are server authority: `creator_id` is forced in `var_changeset/4`, and the
   owner FK is set by whichever schema's `cast_assoc(:vars, …)` builds the var.
   """
-  attr :var, :any, required: true
-
-  # Resolved at compile time, not per render. A function call in the template
-  # cannot be change-tracked — LiveView has no way to know the list is constant,
-  # so it re-evaluates and re-sends the whole comprehension on every diff.
-  # Read off the leaf `Brando.Content.VarAttrs`, not off `Brando.Content.Block`:
-  # this is a compile-time call, and `Block` is a Blueprint schema inside
-  # Blueprint's compile-connected component — see issue #2737.
-  @carried_var_fields VarAttrs.carried()
-
-  def carried_var(assigns) do
+  def carried_var(var) do
     # Blank, not just nil: once a validate round trip has happened the id comes
-    # back as the "" that this component's own hidden input submitted, and
-    # treating that as persisted would drop the carried fields after the
-    # first keystroke.
-    assigns =
-      assigns
-      |> assign(:unsaved?, assigns.var[:id].value in [nil, ""])
-      |> assign(:carried_fields, @carried_var_fields)
-
-    ~H"""
-    <input type="hidden" name={@var[:id].name} value={@var[:id].value} />
-    <input type="hidden" name={@var[:_persistent_id].name} value={@var.index} />
-    <%= if @unsaved? do %>
-      <.carried_var_field :for={field <- @carried_fields} field={@var[field]} />
-      <.inputs_for :let={option} field={@var[:options]}>
-        <.carried_var_field field={option[:label]} />
-        <input type="hidden" name={option[:value].name} value={option[:value].value} />
-      </.inputs_for>
-    <% end %>
-    """
+    # back as the "" that its own hidden input submitted, and treating that as
+    # persisted would drop the carried fields after the first keystroke.
+    if var[:id].value in [nil, ""],
+      do: identity_inputs(var) ++ Enum.flat_map(VarAttrs.carried(), &carried_field(var[&1])) ++ carried_options(var),
+      else: identity_inputs(var)
   end
 
-  attr :field, :any, required: true
+  defp carried_options(var) do
+    Enum.flat_map(Chain.forms(var[:options]), fn option ->
+      Chain.hidden_inputs(option) ++ carried_field(option[:label]) ++ [{option[:value].name, option[:value].value}]
+    end)
+  end
 
   # An array field needs one `name[]` input per element — a single input would
   # arrive as a string and fail the cast.
-  defp carried_var_field(%{field: %{value: value}} = assigns) when is_list(value) do
-    ~H"""
-    <input :for={v <- @field.value} type="hidden" name={"#{@field.name}[]"} value={v} />
-    """
-  end
+  defp carried_field(%{name: name, value: value}) when is_list(value), do: for(v <- value, do: {"#{name}[]", v})
 
   # A language map (the label): one input per language, so it casts back whole.
-  defp carried_var_field(%{field: %{value: value}} = assigns) when is_map(value) and not is_struct(value) do
-    ~H"""
-    <input :for={{language, text} <- @field.value} type="hidden" name={"#{@field.name}[#{language}]"} value={text} />
-    """
-  end
+  defp carried_field(%{name: name, value: value}) when is_map(value) and not is_struct(value),
+    do: for({language, text} <- value, do: {"#{name}[#{language}]", text})
 
-  defp carried_var_field(assigns) do
-    ~H"""
-    <input type="hidden" name={@field.name} value={@field.value} />
-    """
-  end
+  defp carried_field(%{name: name, value: value}), do: [{name, value}]
 
   defp persisted_var?(%{form: form}), do: form[:id].value not in [nil, ""]
 
