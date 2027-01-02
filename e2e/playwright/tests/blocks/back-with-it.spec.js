@@ -152,7 +152,8 @@ test.describe('A page that is back from a server that stopped', () => {
     })
   }
 
-  test('code that is typed while the page waits stays where a colleague has changed it too', async ({ page: ann, secondUserPage: bo }) => {
+  // Ann hasn't seen what Bo wrote
+  test('code that is typed while the page waits is kept beside what a colleague has made of it', async ({ page: ann, secondUserPage: bo }) => {
     const entry = await openFragment(ann, bo)
     const { code } = fields
     await goTo(ann, code)
@@ -162,8 +163,11 @@ test.describe('A page that is back from a server that stopped', () => {
     await bo.evaluate(() => document.activeElement.blur())
     await workStored(bo)
     await whileItWaitsFor('b:recovery', ann, entry, () => ann.keyboard.type(' [waiting]'))
-    await workStored(ann)
-    for (const page of [ann, bo]) await expect.poll(() => textOf(code.of(page))).toBe('The harbour [in the gap] [waiting]')
+    await expect(ann.getByTestId('typed-over')).toBeVisible()
+    const shows = async text => { for (const page of [ann, bo]) await expect.poll(() => textOf(code.of(page))).toBe(text) }
+    await shows('The harbour [Bo]')
+    await ann.getByTestId('typed-over').getByRole('button', { name: 'Use mine', exact: true }).click()
+    await shows('The harbour [in the gap] [waiting]')
   })
 
   test('code that is typed while the page waits for the answer stays', async ({ page }) => {
