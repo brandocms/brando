@@ -83,12 +83,19 @@ export default function watchLine(liveSocket, holds) {
   const cameIn = () => {
     refusals = 0
     isOver(null)
-    // LiveView gives up what is beside the page, as the upload manager, after three refusals
-    for (const view of Object.values(liveSocket.roots)) {
-      if (!view.isDestroyed() || !view.el.isConnected || !view.el.hasAttribute('data-phx-sticky')) continue
+    joinSticky()
+  }
+  // LiveView gives up what is beside the page, as the upload manager, after three refusals,
+  // which can come after the page is in
+  let missing = null
+  const joinSticky = (ms = NEW_PAGE_MS) => {
+    clearTimeout(missing)
+    const sticky = Object.values(liveSocket.roots).filter(({ el }) => el.isConnected && el.hasAttribute('data-phx-sticky'))
+    for (const view of sticky.filter(view => view.isDestroyed())) {
       delete liveSocket.roots[view.id]
       liveSocket.newRootView(view.el).join()
     }
+    if (sticky.some(view => !view.isConnected())) missing = setTimeout(joinSticky, ms, ms * 2)
   }
 
   // The browser knows of a network that goes, and of one that comes: no need to wait for

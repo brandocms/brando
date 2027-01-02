@@ -66,3 +66,14 @@ test('one that was chosen, or failed, while the connection was lost is said to b
     assert.deepEqual([hook.pending(), told], [false, [['error', 'It is not certain']]])
   }
 })
+
+test('a file that is chosen while the manager is gone holds the page, and goes up when it is back', () => {
+  const { hook, xhrs } = setup()
+  hook.destroyed()
+  window.BrandoUploads.enqueue([file('a.jpg')], {})
+  assert.deepEqual([window.BrandoUploads.pending, xhrs.length], [true, 0])
+  hook.mounted()
+  assert.equal(xhrs.length, 1)
+  xhrs[0].ends(200)
+  assert.equal(window.BrandoUploads.pending, false)
+})

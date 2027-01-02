@@ -265,14 +265,31 @@ test('a page that has been loaded again and again waits longer, by the count tha
   assert.equal(loads.length, 2)
 })
 
-test('what LiveView has given up beside the page joins again with it', t => {
-  const { liveSocket, isIn, joined } = setup(t)
-  const root = (destroyed, sticky, isConnected = true) => ({ isDestroyed: () => destroyed, el: { isConnected, hasAttribute: () => sticky } })
-  const uploads = root(true, true)
-  Object.assign(liveSocket.roots, { uploads: { id: 'uploads', ...uploads }, nav: root(false, true), before: root(true, false), gone: root(true, true, false) })
+test('what LiveView has given up beside the page joins again, also when that comes after the page is in', async t => {
+  const { liveSocket, isIn, joined, wait } = setup(t)
+  const root = (id, { destroyed = true, sticky = true, isConnected = true, connected = false } = {}) => {
+    const view = { id, destroyed, connected, isDestroyed: () => view.destroyed, isConnected: () => view.connected, el: { id, isConnected, hasAttribute: () => sticky } }
+    return view
+  }
+  const views = [
+    root('uploads'), root('nav', { destroyed: false }), root('palette', { destroyed: false, connected: true }),
+    root('before', { sticky: false }), root('gone', { isConnected: false }),
+  ]
+  for (const view of views) liveSocket.roots[view.id] = view
+  liveSocket.newRootView = el => ({ join: () => {
+    joined.push(el.id)
+    liveSocket.roots[el.id] = root(el.id, { destroyed: false, connected: true })
+  } })
   liveSocket.main.el.hasAttribute = () => false
   isIn()
-  assert.deepEqual(joined, [uploads.el])
+  assert.deepEqual(joined, ['uploads'])
+
+  // Its third refusal comes now
+  views[1].destroyed = true
+  await wait(5000)
+  assert.deepEqual(joined, ['uploads', 'nav'])
+  await wait(3600 * 1000)
+  assert.deepEqual(joined, ['uploads', 'nav'])
 })
 
 // There is no public way to this in LiveView

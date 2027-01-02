@@ -50,8 +50,8 @@ if (!window.BrandoUploads) {
       if (this._hook === hook) this._hook = null
     },
 
-    // Whether a file is on its way, which goes with the page
-    get pending() { return !!this._hook?.pending() },
+    // Whether a file is on its way, or waits for the manager: it goes with the page
+    get pending() { return this._buffer.length > 0 || !!this._hook?.pending() },
 
     // External transports (Mux/Bunny/Cloudflare provider hooks) — track in the drawer for
     // visibility. Returns a ref, or null when the manager isn't mounted
