@@ -1590,7 +1590,7 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       end)
 
       send(b.pid, :a_message)
-      await(fn -> has_element?(b, "[data-testid=closed-notice]") end)
+      assert closed_page(b) =~ "closed-notice"
       settle(a)
       assert headings(a) == ["One by B", "Two", "Three"]
     end

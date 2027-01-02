@@ -56,19 +56,20 @@ defmodule BrandoAdmin.BlockCopyGroupsTest do
       click(c.view, c.uid, "copy_block")
       ignore_authority_news(c.view)
       Repo.delete_all(from(g in Grant, where: g.group_id == ^c.group.id))
-      click(c.view, c.uid, c.event)
-      assert has_element?(c.view, "[data-testid=closed-notice]")
+      press(c.view, c.uid, c.event)
+      assert closed_page(c.view) =~ "closed-notice"
       assert Repo.aggregate(Gallery, :count) == 1
     end
   end
 
-  defp click(view, uid, "paste_block") do
-    view |> element("#base-block-#{uid} > .block-plus-wrapper .block-paste") |> render_click()
+  defp click(view, uid, event) do
+    press(view, uid, event)
     settle(view)
   end
 
-  defp click(view, uid, event) do
-    view |> element("#block-#{uid}-dropdown button[phx-click=#{event}]") |> render_click()
-    settle(view)
-  end
+  defp press(view, uid, "paste_block"),
+    do: view |> element("#base-block-#{uid} > .block-plus-wrapper .block-paste") |> render_click()
+
+  defp press(view, uid, event),
+    do: view |> element("#block-#{uid}-dropdown button[phx-click=#{event}]") |> render_click()
 end

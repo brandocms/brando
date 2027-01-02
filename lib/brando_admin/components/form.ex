@@ -174,7 +174,7 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:tab_access, Tabs.current())
      |> assign(:tab_editing?, Tabs.editing?())
      |> assign(:tab_release, nil)
-     # Its editor may not change the entry any more (`BrandoAdmin.Authorization.closed?/0`)
+     # Its editor may not change the entry any more (`BrandoAdmin.Authorization`)
      |> assign(:closed?, false)
      # Who deleted the entry, when it is
      |> assign(:deleted, nil)
@@ -392,8 +392,8 @@ defmodule BrandoAdmin.Components.Form do
 
   def update(%{event: "entry_deleted", deleted: deleted}, socket), do: {:ok, assign(socket, :deleted, deleted)}
 
-  def update(%{event: "closed"}, socket),
-    do: {:ok, socket |> tell_block_fields_access(false) |> assign(closed?: true, tab_editing?: false)}
+  # The last time it is drawn
+  def update(%{event: "closed"}, socket), do: {:ok, assign(socket, closed?: true, tab_editing?: false)}
 
   # This tab's mode changed. A tab that came to edit takes what the other tab's page
   # had typed and not sent (`handover`). The rest is in the session already.
@@ -4479,6 +4479,7 @@ defmodule BrandoAdmin.Components.Form do
         data-draft-leave-message={leave_message()}
         data-save-closes={@layout == :entry}
         data-notes={notes?(@layout, @entry_id) && "#{@id}-notes"}
+        data-closed={@closed?}
       >
         <%!-- Typing that isn't stored is sent again from this empty element, see `draftRecovery.js` --%>
         <span id={"#{@id}-draft-capture"} data-draft-capture phx-target={@myself} hidden></span>
@@ -4527,6 +4528,7 @@ defmodule BrandoAdmin.Components.Form do
           />
 
           <TabNotice.render
+            :if={!@closed?}
             id={"#{@id}-tab-notice"}
             access={@tab_access}
             close_to={tab_close_path(@schema)}
@@ -4748,8 +4750,8 @@ defmodule BrandoAdmin.Components.Form do
             </div>
           </div>
 
-          <TabNotice.closed :if={@closed?} id={"#{@id}-closed"} type={@schema} />
-          <TabNotice.deleted :if={@deleted && !@closed?} id={"#{@id}-deleted"} type={@schema} deleted={@deleted} />
+          <TabNotice.closed :if={@closed?} id={"#{@id}-closed"} />
+          <TabNotice.deleted :if={@deleted && !@closed?} id={"#{@id}-deleted"} deleted={@deleted} />
 
           <.live_component
             :if={@layout == :entry}

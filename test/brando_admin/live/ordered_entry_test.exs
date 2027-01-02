@@ -1538,7 +1538,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
         end)
 
         send(b.view.pid, :a_message)
-        await(fn -> has_element?(b.view, "[data-testid=closed-notice]") end)
+        assert closed_page(b.view) =~ "closed-notice"
       else
         reviewer |> Changeset.change(role: :user) |> Repo.update!()
         render_hook(b.target, "save_form", submit)

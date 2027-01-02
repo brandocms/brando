@@ -425,32 +425,32 @@ defmodule BrandoAdmin.StaleAuthorityTest do
       title
     end
 
-    test "revoking ends the view, on a LiveView event's screen and on the page form", c do
+    test "revoking ends the view on a LiveView event's screen, and closes the page form", c do
       {:ok, list, _} = live(c.editor_conn, "/admin/pages")
       {:ok, form, _} = live(c.editor_conn, "/admin/pages/update/#{c.page.id}")
 
       :ok = Access.revoke(c.editor, c.site)
 
       assert_redirect(list, "/admin/access-denied")
-      assert_redirect(form, "/admin/access-denied")
+      assert closed_page(form) =~ "closed-notice"
       assert title(c) == "Before"
     end
 
-    test "suspending the site ends the view", c do
+    test "suspending the site closes the form", c do
       {:ok, form, _} = live(c.editor_conn, "/admin/pages/update/#{c.page.id}")
       {:ok, _} = Setup.suspend_site(c.site, actor: c.current_user)
-      assert_redirect(form, "/admin/access-denied")
+      assert closed_page(form) =~ "closed-notice"
     end
 
-    test "archiving the site ends the view", c do
+    test "archiving the site closes the form", c do
       {:ok, form, _} = live(c.editor_conn, "/admin/pages/update/#{c.page.id}")
       {:ok, _} = Setup.suspend_site(c.site, actor: c.current_user)
-      assert_redirect(form, "/admin/access-denied")
+      assert closed_page(form) =~ "closed-notice"
 
       {:ok, _} = Setup.activate_site(Registry.get_site(c.site.id), actor: c.current_user)
       {:ok, form, _} = live(c.editor_conn, "/admin/pages/update/#{c.page.id}")
       {:ok, _} = Setup.archive_site(Registry.get_site(c.site.id), actor: c.current_user)
-      assert_redirect(form, "/admin/access-denied")
+      assert closed_page(form) =~ "closed-notice"
     end
 
     test "a revocation no broadcast told of is found on the next event", c do
@@ -582,7 +582,8 @@ defmodule BrandoAdmin.StaleAuthorityTest do
       assert assigns_of(nav).minimized == "true"
     end
 
-    test "a broadcast still ends a sticky view on a lowered role, and leaves on an inactive account", c do
+    # The page it is in decides for itself whether it goes to "Access denied"
+    test "a broadcast still ends a sticky view on a lowered role, and has it take no more on an inactive account", c do
       nav = sticky(c)
       ref = watch(nav)
       demote(c.current_user)
@@ -591,7 +592,8 @@ defmodule BrandoAdmin.StaleAuthorityTest do
       nav = sticky(c)
       Repo.update_all(from(u in User, where: u.id == ^c.current_user.id), set: [active: false])
       Brando.Authorization.Realtime.broadcast_changed()
-      assert_redirect(nav, "/admin/access-denied")
+      render_click(nav, "toggle_nav", %{"minimized" => "true"})
+      refute assigns_of(nav)[:minimized] == "true"
     end
 
     test "a suspension no broadcast told of ends a sticky view on its next event", c do

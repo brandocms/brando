@@ -74,16 +74,15 @@ defmodule BrandoAdmin.Components.Form.TabNotice do
   end
 
   attr :id, :string, required: true
-  attr :type, :atom, required: true, doc: "the entry's schema"
 
-  @doc "Says that the form is closed: its editor may not change the entry any more (`BrandoAdmin.Authorization.closed?/0`)."
+  @doc "Says that the form is closed: its editor may not change the entry any more (`BrandoAdmin.Authorization`)."
   def closed(assigns) do
     ~H"""
     <div id={@id} class="tab-notice tab-notice--banner tab-notice--stays" role="alert" data-testid="closed-notice">
       <p class="tab-notice-text">
         <Brando.HTML.Icon.icon name="lock" class="tab-notice-icon" />
         <span>
-          <strong>{gettext("You can no longer change this %{type}.", type: type(@type))}</strong>
+          <strong>{gettext("You can no longer change this entry.")}</strong>
           {gettext("Copy what you need.")}
         </span>
       </p>
@@ -92,7 +91,6 @@ defmodule BrandoAdmin.Components.Form.TabNotice do
   end
 
   attr :id, :string, required: true
-  attr :type, :atom, required: true, doc: "the entry's schema"
   attr :deleted, :map, required: true, doc: "`:name`, by whom when that is known, and `:for_good?`"
 
   @doc "Says that the entry is deleted, and where a save of it goes."
@@ -100,24 +98,20 @@ defmodule BrandoAdmin.Components.Form.TabNotice do
     ~H"""
     <div id={@id} class="tab-notice tab-notice--banner tab-notice--stays" role="status" data-testid="deleted-notice">
       <p class="tab-notice-text">
-        <Brando.HTML.Icon.icon name="trash-2" class="tab-notice-icon" />
+        <Brando.HTML.Icon.icon name="trash" class="tab-notice-icon" />
         <span>
-          <strong :if={@deleted.name}>
-            {gettext("%{name} has deleted this %{type}.", name: @deleted.name, type: type(@type))}
-          </strong>
-          <strong :if={!@deleted.name}>{gettext("This %{type} is deleted.", type: type(@type))}</strong>
+          <strong :if={@deleted.name}>{gettext("%{name} has deleted this entry.", name: @deleted.name)}</strong>
+          <strong :if={!@deleted.name}>{gettext("This entry is deleted.")}</strong>
           <%= if @deleted.for_good? do %>
             {gettext("It can’t be saved any more. Copy what you need.")}
           <% else %>
-            {gettext("You can go on writing and save: it is among the deleted ones, and can be restored from there.")}
+            {gettext("You can go on writing and save. The entry is in the trash, and can be restored from there.")}
           <% end %>
         </span>
       </p>
     </div>
     """
   end
-
-  defp type(schema), do: schema |> Brando.Blueprint.get_singular() |> String.downcase()
 
   defp opened(%{other: %{opened_at: at}}) when is_integer(at), do: at |> DateTime.from_unix!() |> Dates.clock()
   defp opened(_access), do: ""

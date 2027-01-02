@@ -26,14 +26,16 @@ defmodule BrandoAdmin.Authorization do
       view's next check.
 
   An entry's form is the exception in both modes. What is on its screen can be text that is
-  nowhere else, and its editor's to copy, so a form whose account may not change the entry
-  any more stays, closed (`closed?/0`).
+  nowhere else, and its editor's to copy. When its account may not change the entry any more
+  it says so and is closed, and then its process ends: the page stays as it is, and nothing
+  comes in or goes out. So a view in the page's frame (navigation, chrome) never moves the
+  page either. It takes nothing more.
 
   An event the check lets through then goes to `BrandoAdmin.Authorization.Events`,
   which refuses a `:user` account's writes.
   """
   import Phoenix.Component, only: [assign: 3]
-  import Phoenix.LiveView, only: [attach_hook: 4, connected?: 1, redirect: 2, put_flash: 3, send_update: 2]
+  import Phoenix.LiveView, only: [attach_hook: 4, connected?: 1, redirect: 2, put_flash: 3, push_event: 3, send_update: 2]
   alias Brando.Authorization.{Administration, Boundary, Engine, Scope}
   alias Brando.Tenant.{Access, Cache}
   alias BrandoAdmin.Authorization.Events
@@ -143,7 +145,6 @@ defmodule BrandoAdmin.Authorization do
 
   defp attach_legacy_hooks(socket, params) do
     if connected?(socket), do: Phoenix.PubSub.subscribe(Brando.pubsub(), "brando:authorization")
-    socket = attach_closed(socket, params)
 
     socket =
       if params == :not_mounted_at_router,
@@ -156,39 +157,33 @@ defmodule BrandoAdmin.Authorization do
     |> attach_hook(:legacy_authority_info, :handle_info, &legacy_info_hook/2)
   end
 
-  @doc """
-  Whether this process is a form whose account may not change its entry any more. It does
-  nothing again: no event, no message and no word of the others reach it, and what its
-  page shows is what it showed then. Loaded again, it is what the account may see.
-  """
-  def closed?, do: Process.get(@closed) == true
-
-  # Or what becomes of another view, in `otherwise`
-  defp close_form(socket, otherwise), do: if(entry_form?(socket), do: close_form(socket), else: otherwise.())
-
-  defp close_form(%{assigns: %{schema: schema, current_user: user}} = socket) do
-    Process.put(@closed, true)
-    # It is among the entry's editors no more, and is in none of its fields
-    if path = socket.assigns[:previous_presence_path], do: Brando.presence().untrack_url(path, user.id)
-    send_update(BrandoAdmin.Components.Form, id: "#{schema.__naming__().singular}_form", event: "closed")
-    {:halt, socket}
+  # What becomes of an open view that its account may not be in any more
+  defp deny(socket) do
+    cond do
+      socket.host_uri == :not_mounted_at_router -> {:halt, socket}
+      connected?(socket) and form_view?(socket.view) -> close_form(socket)
+      true -> {:halt, redirect(socket, to: "/admin/access-denied")}
+    end
   end
 
-  defp entry_form?(%{view: view, assigns: assigns} = socket) do
-    connected?(socket) and is_map_key(assigns, :schema) and
-      function_exported?(view, :__authorization_resource__, 0) and
-      match?({:form, _}, view.__authorization_resource__())
+  # It is drawn a last time, and has no process after that (`end_process/1`). What comes before
+  # it has ended is denied as well.
+  defp close_form(%{view: view} = socket) do
+    {:form, schema} = view.__authorization_resource__()
+
+    if !Process.put(@closed, true) do
+      send_update(BrandoAdmin.Components.Form, id: "#{schema.__naming__().singular}_form", event: "closed")
+      send(self(), @closed)
+    end
+
+    {:halt, socket |> assign(:closed?, true) |> push_event("b:closed", %{})}
   end
 
-  # Ahead of every other hook
-  defp attach_closed(socket, params) do
-    hold = &if(closed?(), do: {:halt, &1}, else: {:cont, &1})
-    socket = attach_hook(socket, :closed_form, :handle_event, fn _event, _params, socket -> hold.(socket) end)
-    socket = attach_hook(socket, :closed_form, :handle_info, fn _message, socket -> hold.(socket) end)
-
-    if params == :not_mounted_at_router,
-      do: socket,
-      else: attach_hook(socket, :closed_form, :handle_params, fn _params, _uri, socket -> hold.(socket) end)
+  # The page is told that it is closed, and stays as it is. When a process only ends, the
+  # page joins again (`Phoenix.Socket`, "Custom channels").
+  defp end_process(socket) do
+    send(socket.transport_pid, {:socket_close, self(), {:shutdown, :closed}})
+    exit({:shutdown, :closed})
   end
 
   defp legacy_params_hook(params, _url, socket) do
@@ -205,6 +200,8 @@ defmodule BrandoAdmin.Authorization do
         else: {:cont, socket}
     end
   end
+
+  defp legacy_info_hook(@closed, socket), do: end_process(socket)
 
   # Always halted: most views have no `handle_info` clause for it. A view
   # that still stands checks what it shows again, as with groups.
@@ -230,27 +227,33 @@ defmodule BrandoAdmin.Authorization do
     site_id = if site && Brando.Tenant.mode() == :multi, do: site.id
 
     case Access.legacy_standing(user.id, site_id) do
-      nil ->
-        {:halt, redirect(socket, to: "/admin/access-denied")}
-
-      {role, true} ->
-        if lowered?(user.role, role), do: lowered(socket, role), else: {:cont, legacy_hold_role(socket, role)}
-
-      {role, false} ->
-        if lowered?(user.role, role), do: lowered(socket, role), else: site_lost(socket, role, trigger)
+      nil -> deny(socket)
+      {role, true} -> if lowered?(user.role, role), do: lowered(socket), else: {:cont, legacy_hold_role(socket, role)}
+      {role, false} -> if lowered?(user.role, role), do: lowered(socket), else: site_lost(socket, role, trigger)
     end
   end
 
-  # A `:user` account changes nothing
-  defp lowered(socket, :user), do: close_form(socket, fn -> remount(socket) end)
-  defp lowered(socket, _role), do: remount(socket)
+  # What the lower role allows, the view mounts again for: a `:user` in the form of its own
+  # profile, an editor in a page
+  defp lowered(%{view: view} = socket) do
+    if connected?(socket) and form_view?(view) and not may_change?(view, socket.assigns),
+      do: close_form(socket),
+      else: remount(socket)
+  end
+
+  defp may_change?(view, %{current_user: user} = assigns) do
+    {:form, schema} = view.__authorization_resource__()
+    own? = schema == Brando.Users.User and to_string(assigns[:entry_id]) == to_string(user.id)
+    subject = if own?, do: user, else: struct(schema)
+    view not in @legacy_superuser_views and Boundary.authorize(user, :update, subject) == :ok
+  end
 
   defp site_lost(socket, role, trigger) do
     %{current_user: user, current_site: site, legacy_site_rule: site_rule} = socket.assigns
 
     cond do
       site_rule == :ignore or (site_rule == :rejoin and trigger == :broadcast) -> {:cont, legacy_hold_role(socket, role)}
-      site_rule == :leave -> {:halt, redirect(socket, to: "/admin/access-denied")}
+      site_rule == :leave -> deny(socket)
       rejoins_on_same_site?(user, site) -> {:halt, socket}
       true -> remount(socket)
     end
@@ -293,7 +296,6 @@ defmodule BrandoAdmin.Authorization do
 
   defp attach_authorization_hooks(socket, params) do
     if connected?(socket), do: Phoenix.PubSub.subscribe(Brando.pubsub(), "brando:authorization")
-    socket = attach_closed(socket, params)
 
     socket =
       if params == :not_mounted_at_router,
@@ -332,7 +334,7 @@ defmodule BrandoAdmin.Authorization do
 
   # Of a view that is open
   defp recheck(socket) do
-    with {:halt, _} = denied <- check(socket), do: close_form(socket, fn -> denied end)
+    with {:halt, _} <- check(socket), do: deny(socket)
   end
 
   defp event_hook(event, _params, socket) do
@@ -349,6 +351,8 @@ defmodule BrandoAdmin.Authorization do
         denied
     end
   end
+
+  defp info_hook(@closed, socket), do: end_process(socket)
 
   defp info_hook({:authorization_changed, _}, socket) do
     Boundary.next_read_generation()
@@ -383,12 +387,10 @@ defmodule BrandoAdmin.Authorization do
   defp recheck_form_reads(socket) do
     schema = socket.assigns[:schema]
 
-    if schema && form_view?(socket.view) do
+    if schema && (form_view?(socket.view) or socket.view == BrandoAdmin.FrontendEdit.EditorLive) do
       send_update(BrandoAdmin.Components.Form, id: "#{schema.__naming__().singular}_form", event: "recheck_reads")
     end
   end
-
-  defp form_view?(BrandoAdmin.FrontendEdit.EditorLive), do: true
 
   defp form_view?(view),
     do: function_exported?(view, :__authorization_resource__, 0) and match?({:form, _}, view.__authorization_resource__())

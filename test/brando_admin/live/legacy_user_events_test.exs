@@ -522,7 +522,7 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
       demote(c.editor)
 
       render_hook(view, "block_focused", %{"uid" => "another", "field" => "f", "label" => "L"})
-      assert has_element?(view, "[data-testid=closed-notice]")
+      assert closed_page(view) =~ "closed-notice"
       refute_receive {:block_focus, %{uid: "another"}}, 100
     end
 

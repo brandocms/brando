@@ -543,37 +543,28 @@ defmodule BrandoAdmin.Authorization.Events do
   a write, so typing into a form reads no role.
   """
   def component_refused?(module, event) do
-    Authorization.closed?() or
-      case Authorization.legacy_actor() do
-        nil -> false
-        actor -> component_class(module, event) == :write and Boundary.read_only_account?(actor)
-      end
+    case Authorization.legacy_actor() do
+      nil -> false
+      actor -> component_class(module, event) == :write and Boundary.read_only_account?(actor)
+    end
   end
 
   @doc """
-  Tells the account, and changes nothing else. A form that is closed says so itself
-  (`BrandoAdmin.Authorization.closed?/0`). A component whose refused event
+  Tells the account, and changes nothing else. A component whose refused event
   also closes something in the browser defines `__event_refused__/2`, returning
   the socket for such an event, and nil for the others.
   """
   def refuse(socket, module \\ nil, event \\ nil) do
     closed = module && function_exported?(module, :__event_refused__, 2) && module.__event_refused__(event, socket)
 
-    cond do
-      closed -> closed
-      Authorization.closed?() -> socket
-      true -> tell_refused(socket, Authorization.legacy_actor())
-    end
+    closed ||
+      with %{id: _} = user <- Authorization.legacy_actor() do
+        BrandoAdmin.Toast.send_to(user, gettext("You do not have permission for this action."), %{
+          level: :error,
+          type: :notification
+        })
+
+        socket
+      end
   end
-
-  defp tell_refused(socket, %{id: _} = user) do
-    BrandoAdmin.Toast.send_to(user, gettext("You do not have permission for this action."), %{
-      level: :error,
-      type: :notification
-    })
-
-    socket
-  end
-
-  defp tell_refused(_socket, _nobody), do: nil
 end
