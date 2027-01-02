@@ -564,7 +564,7 @@ defmodule Brando.EditSession do
   `purpose: :save` keeps the ops that arrive from now on until this caller
   rebases (or leaves), so the rebase can replay them onto the saved rows.
   `purpose: :settle` does the same and gives the rows the state is built on,
-  as `:base`.
+  as `:base`, and what they have where somebody has changed them, as `:saved`.
   """
   @spec fetch(pid(), term(), keyword()) :: {:ok, map()} | {:error, term()}
   def fetch(session, field, opts \\ []) do
@@ -630,8 +630,8 @@ defmodule Brando.EditSession do
   # that are `settled`, by id (`Settlement.unsaved/4`). `:outside` says that the rows were
   # written outside the session.
   defp settle(session, field, ground, settled, opts) do
-    with {:ok, %{state: state, base: base}} <- fetch(session, field, purpose: :settle) do
-      left = Settlement.unsaved(state, settled, base, ground)
+    with {:ok, %{state: state, base: base, saved: saved}} <- fetch(session, field, purpose: :settle) do
+      left = Settlement.unsaved(state, settled, base, ground, saved)
       rebase(session, field, ground.base, :settle, on_ground(ground, [left: left] ++ opts))
     end
   end
@@ -645,13 +645,16 @@ defmodule Brando.EditSession do
   nothing to go on with.
   """
   @spec on_version(pid(), struct(), [atom()] | :all) :: :ok | {:error, term()}
-  def on_version(session, %schema{id: id}, fields \\ :all) do
+  def on_version(session, %schema{id: id} = entry, fields \\ :all) do
     # A session without a version gets none, and one that doesn't answer can't be told from it
     case version(session) do
       :busy ->
         {:error, :busy}
 
       version ->
+        # Nothing was replaced. What somebody has typed back gives way all the same.
+        sync_outside_text(session, entry, {:working_copy, %{}})
+
         session
         |> rebase_fields(schema, id, :version, %{}, fields, version)
         |> Enum.find(:ok, &(match?({:error, _reason}, &1) and &1 != {:error, :unknown_field}))
@@ -997,7 +1000,9 @@ defmodule Brando.EditSession do
         data = marked(session.data, field, pid, purpose)
         session = %{session | data: data}
         info = info(session, field, pid)
-        info = if purpose == :settle, do: Map.put(info, :base, Data.base(data, field)), else: info
+        # In a working copy what the entry has is a change too (`Text.chosen?/1`)
+        saved = if copy?(elem(session.key, 2)), do: %{}, else: Map.get(session.recovery.saved, field, %{})
+        info = if purpose == :settle, do: Map.merge(info, %{base: Data.base(data, field), saved: saved}), else: info
         {:reply, {:ok, info}, session}
     end
   end

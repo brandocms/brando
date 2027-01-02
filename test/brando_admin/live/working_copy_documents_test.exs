@@ -158,6 +158,10 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
      [{:ann, :revision, 1}, {:bob, :close}, {:ann, :offline, :noticed}, {:ann, :online}]},
     {:article, "a copy is over in every tab when a revision is activated from it",
      [{:ann, :revision, 1}, {:ann2, :beside}, {:ann2, :claim}, {:ann2, :activate, 2}, {:ann2, :type, 1, :heard}]},
+    {:article, "what somebody has typed and taken back is the revision's that is activated",
+     [{:ann, :type_back, 1}, {:ann, :type_back, "title"}, {:bob, :activate, 2}]},
+    {:article, "it is a copy's that is saved",
+     [{:ann, :revision, 2}, {:bob, :type_back, 1}, {:bob, :type_back, "title"}, {:ann, :save}]},
     {:article, "a copy a revision was activated from doesn't open again",
      [{:ann, :revision, 1}, {:ann, :activate, 2}, {:ann, :restore}, {:ann, :type, 1, :heard}]},
     {:article, "a block two copies have brought back is each copy's own, also when one is saved",
@@ -446,7 +450,10 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     {"it is also when the session begins again meanwhile",
      [{:ann, :type_on, {"title", :renames}, :crash}, {:ann, :type_on, {2, :changes}, :crash}, {:bob, :save}]},
     {"a title that a saved copy takes back is the source's, where nobody has translated it",
-     [{:ann, :save}, {:source, :renames}, {:ann, :type, "title", :heard}, {:ann, :revision, 3}, {:ann, :save}]}
+     [{:ann, :save}, {:source, :renames}, {:ann, :type, "title", :heard}, {:ann, :revision, 3}, {:ann, :save}]},
+    {"what somebody has typed and taken back is the source's when that changes it",
+     [{:ann, :type_back, 1}, {:ann, :type_back, "title"}, {:ann, :type_back, "quote1"}] ++
+       [{:source, :changes}, {:source, :renames}, {:source, :quotes}]}
   ]
 
   for {name, steps} <- @translated do
@@ -1149,8 +1156,9 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
   defp act(_w, _who, %{online?: false}, _action, _how), do: nil
 
-  # Somebody types something, and what was there again. That is theirs until a save: it can
-  # stay where something else comes.
+  # Somebody types something, and what was there again. Where that is what is stored it is
+  # nobody's. What a pending version has there is theirs until a save: it can stay where
+  # something else comes.
   defp act(w, who, tab, :type_back, part) do
     with :entry <- w.shows[who],
          {place, form, path} when not is_map_key(w.ops, place) <- input(w, who, part),
@@ -1158,7 +1166,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
       was = w |> shown(who) |> value(place)
       tab = Enum.reduce(["nothing", was], tab, &EditorTab.type(&2, form, path, &1))
       w = let_go(w, fn _text, typed -> {typed.by, typed.of, typed.part} == {owner(who), :entry, place} end)
-      w = %{w | focus: Map.delete(w.focus, who), unsure: [{place, was} | w.unsure]}
+      unsure = if value(w.saved, place) == was, do: w.unsure, else: [{place, was} | w.unsure]
+      w = %{w | focus: Map.delete(w.focus, who), unsure: unsure}
       put_tab(w, who, EditorTab.blur(tab))
     else
       _ -> nil

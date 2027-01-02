@@ -37,6 +37,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ground
   alias BrandoAdmin.Components.Form.BlockField.Ops
+  alias BrandoAdmin.Components.Form.BlockField.Recovery
   alias Ecto.Changeset
 
   require Logger
@@ -102,16 +103,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   else, or gets another pending version: everything that has an author, but for the
   operations that are `settled`, by id. Of an entry that has no versions, what has no
   author is left too: a translation that was made independent has that from its source.
+  A field that is back at what was `saved` (`Recovery.saved_parts/2`) is nobody's change.
   """
-  @spec unsaved(Ops.t(), Enumerable.t(), Ops.t(), Ground.t()) :: left()
-  def unsaved(%Ops{authors: authors}, _settled, _base, _ground) when authors == %{}, do: []
+  @spec unsaved(Ops.t(), Enumerable.t(), Ops.t(), Ground.t(), Recovery.saved()) :: left()
+  def unsaved(state, settled, base, ground, saved \\ %{})
+  def unsaved(%Ops{authors: authors}, _settled, _base, _ground, _saved) when authors == %{}, do: []
 
-  def unsaved(%Ops{} = state, settled, %Ops{} = base, %Ground{} = ground) do
+  def unsaved(%Ops{} = state, settled, %Ops{} = base, %Ground{} = ground, saved) do
     settled = MapSet.new(settled)
     versions? = ground.version != :unset
 
-    left(state, {base, []}, ground, %{}, fn _uid, _part, [operation | _] = operations ->
-      operation.id in settled or (versions? and nobodys?(operations))
+    left(state, {base, []}, ground, %{}, fn uid, part, [operation | _] = operations ->
+      operation.id in settled or (versions? and nobodys?(operations)) or Recovery.as_saved?(state, uid, part, saved[uid])
     end)
   end
 
