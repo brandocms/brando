@@ -289,8 +289,9 @@ export default function pendingInputs({
 
     const inputs = ownInputs(blockEl)
     carry.inputs.forEach(({ name, place, held, value, server, typed, focus }) => {
-      const input = inputs.find(el => place ? samePlace(place, where(el)) : el.name === name)
-      if (!input) return
+      const [input, another] = inputs.filter(el => place ? samePlace(place, where(el)) : el.name === name)
+      // Of two nobody knows which it was: the page sends it by itself (`unstored.js`)
+      if (!input || another) return
       const older = unheard(input) || server === undefined || input.value === server || typed.includes(input.value)
       if (held && input.value !== value && older && holds(input)) {
         write(input, value)

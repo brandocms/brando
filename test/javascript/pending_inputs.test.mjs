@@ -622,6 +622,34 @@ test('what was typed in a row goes to that row, wherever it is in the block that
   assert.deepEqual(after.cells.map(({ focused }) => focused), [true, undefined, undefined])
 })
 
+test('what was typed in one of two variables with the same key is put in neither, and goes by itself', () => {
+  const buffer = unstored(() => null)
+  const inputs = pendingInputs({ now: () => 1000, activeElement: () => null, holds: buffer.holds, where: buffer.where, samePlace })
+  // In a block that has moved they have no ids
+  const variables = ids => {
+    const form = { elements: [], getAttribute: name => ({ 'phx-change': 'validate_block', id: 'child_block_form-b1' })[name] }
+    form.elements.namedItem = name => form.elements.find(el => el.name === name) ?? null
+    return [0, 1].map(i => {
+      const row = `child_block[vars][${i}]`
+      const value = Object.assign(textInput(`${row}[value]`, 'Saved'), { form, hasAttribute: () => false })
+      form.elements.push({ name: `${row}[key]`, value: 'name', form }, value)
+      if (ids) form.elements.push({ name: `${row}[id]`, value: ids[i], form })
+      return value
+    })
+  }
+  const before = variables(['7', '8'])
+  before[1].value = 'Hers'
+  inputs.typed(before[1])
+  buffer.typed(before[1], 's:1')
+  inputs.went(blockElement(before), 'b1')
+  before[1].isConnected = false
+
+  const after = variables()
+  inputs.came(blockElement(after), 'b1')
+  assert.deepEqual(after.map(({ value, sent }) => [value, sent.length]), [['Saved', 0], ['Saved', 0]])
+  assert.deepEqual(buffer.left().inputs.map(({ value }) => value), ['Hers'])
+})
+
 test('the focus goes back to a carried number field, which has no caret to set', () => {
   const { clock, inputs } = setup()
   const opacity = textInput('child_block[data][opacity]', '1', 'number')
