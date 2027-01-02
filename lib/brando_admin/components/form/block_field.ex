@@ -2059,7 +2059,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp session_ops_for(%{assigns: %{edit_session: %Replica{session: session}}} = socket, :save) do
     case EditSession.fetch(session, socket.assigns.block_field, purpose: :save) do
       {:ok, %{state: %Ops{} = state, rev: rev, version: version}} ->
-        {state, assign(socket, save_rev: rev, save_version: version)}
+        {state, assign(socket, save_rev: rev, save_version: version, rows_before: socket.assigns.entry_blocks)}
 
       _ ->
         {socket.assigns.block_ops, assign(socket, save_rev: nil, save_version: nil)}
@@ -2081,7 +2081,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     case EditSession.rebase(session, socket.assigns.block_field, saved_ground(socket), mode, left: left) do
       {:ok, info} ->
         {replica, displayed} = Replica.reset(replica, info)
-        {:ok, socket |> assign(:edit_session, replica) |> assign(:save_rev, nil), displayed}
+        {:ok, assign(socket, edit_session: replica, save_rev: nil, left_out: info[:left_out] || []), displayed}
 
       {:error, _} ->
         :no_session
@@ -2384,7 +2384,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       entry_blocks: entry_blocks
     )
 
-    assign(socket, :entry_blocks, entry_blocks)
+    assign(socket, entry_blocks: entry_blocks, rows_before: entry_blocks)
   end
 
   # A recovery copy may predate blocks someone has saved since, so the blocks stay
@@ -3837,8 +3837,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # rows already. Re-seeding one re-sends its whole form (~8 KB, one frame
   # per root) even when nothing in it changed — 1.1 MB for a save at 115
   # roots. See `holds_persisted?/2` for what "provably" means.
-  defp reload_all_blocks(socket, scope, left) do
-    socket = assign(socket, :restored_blocks, %{})
+  defp reload_all_blocks(before, scope, left) do
+    socket = assign(before, :restored_blocks, %{})
     user_id = socket.assigns.current_user.id
     block_module = socket.assigns.block_module
     entry_blocks = socket.assigns.entry_blocks || []
@@ -3862,8 +3862,30 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       end
 
     # Each that is drawn has a seed now
-    socket |> assign(:drawn_forms, %{}) |> settle_gone(nil, true) |> hold_back(shown)
+    socket |> assign(:drawn_forms, %{}) |> tell_meanwhile(before, scope, left) |> hold_back(shown)
   end
+
+  # A colleague's deletion, or what another wrote, between what this save read and its end is
+  # in what the session answered: its message is too old by then. What the save itself left
+  # out is no news.
+  defp tell_meanwhile(%{assigns: %{edit_session: %Replica{}}} = socket, before, :changed, left) when is_list(left) do
+    %{block_ops: %{bins: bins} = now, left_out: left_out, current_user: %{id: me}} = socket.assigns
+    %{block_ops: was, entry_blocks: rows} = before.assigns
+    before = assign(before, :entry_blocks, before.assigns[:rows_before] || rows)
+
+    for [uid | _] = uids <- Ops.gone_blocks(was, now),
+        uid not in left_out,
+        bin <- [bins[uid]],
+        bin[:by] != me,
+        reduce: settle_gone(socket, nil, true) do
+      socket ->
+        # Of what was deleted, what is saved by now is nobody's work
+        authors = if bin, do: was.authors |> Map.drop(uids) |> Map.merge(bin.authors), else: was.authors
+        tell_out(socket, uid, assign(before, :block_ops, %{was | authors: authors}), bin[:by])
+    end
+  end
+
+  defp tell_meanwhile(socket, _before, _scope, _left), do: settle_gone(socket, nil, true)
 
   # An update moves the session onto the saved rows. A first save moves the
   # creation's session onto them, and the field goes on in the entry's with

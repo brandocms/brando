@@ -594,7 +594,8 @@ defmodule Brando.EditSession do
   then, which goes on.
 
   `left` is what an own save read and did not store
-  (`BlockField.Settlement.after_save/3`): it stays pending.
+  (`BlockField.Settlement.after_save/3`): it stays pending. The answer says which blocks the
+  rows are without that were there (`:left_out`).
   """
   @spec rebase(
           pid(),
@@ -1036,12 +1037,15 @@ defmodule Brando.EditSession do
     end
   end
 
-  def handle_call({:rebase, pid, field, base, mode, opts}, _from, session) do
+  def handle_call({:rebase, pid, field, base, mode, opts}, _from, %{data: data} = session) do
     mode = Map.get(%{own_save: {:client, pid}, settle: {:client, {:settle, pid}}}, mode, mode)
 
     case do_rebase(session, field, base, mode, {pid, written(mode, opts)}, opts[:left] || [], opts[:over]) do
-      {:error, _reason} = error -> {:reply, error, session}
-      session -> {:reply, {:ok, info(session, field, pid)}, session}
+      {:error, _reason} = error ->
+        {:reply, error, session}
+
+      session ->
+        {:reply, {:ok, session |> info(field, pid) |> Map.put(:left_out, left_out(data, session.data, field))}, session}
     end
   end
 
@@ -1380,6 +1384,12 @@ defmodule Brando.EditSession do
       reason: reason,
       by: nil
     }
+  end
+
+  # The blocks there were `before`, and aren't any more
+  defp left_out(before, data, field) do
+    [was, now] = for data <- [before, data], do: Data.state(data, field)
+    if was, do: for({uid, _status} <- was.statuses, not Ops.known?(now, uid), do: uid), else: []
   end
 
   # A save, or a settling, that reads the state: what comes after that is kept for it

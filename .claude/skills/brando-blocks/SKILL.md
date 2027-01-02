@@ -905,7 +905,7 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   A block that goes, by a colleague's delete or because the entry was written without it, goes
   for everybody. What its editors had in it is kept in the draft of each, also of one who has
   left (`BlockField.GoneWork`): never drop work silently. Each page sees for itself what it has
-  lost (`tell_gone/3` and `tell_deleted/3` in `BlockField`) and tells its
+  lost (`tell_gone/3`, `tell_deleted/3` and `tell_meanwhile/4` in `BlockField`) and tells its
   editor, if they have written in it or were in it. It keeps its editor's work too, and brings it
   to a session that takes over (`EditSession.gone/3`). "Put it back" (`deleted_here`) is the
   delete undone while the block's saved row is there. After that it is an insert made from what

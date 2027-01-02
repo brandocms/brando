@@ -804,6 +804,25 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
       for view <- [c.a, c.b], do: await(fn -> shown_text(view, uid) == "<p>Bob in two</p>" end)
     end
 
+    # What it hears of with its own save
+    for deleted? <- [true, false] do
+      test "is told of when that is while their own save finishes, deleted in the editor: #{deleted?}", c do
+        both_see(c, "two")
+        render_hook(c.b, "block_focused", %{"uid" => "two", "field" => "f", "label" => "L"})
+        settle(c.b)
+
+        after_save(c.b, fn _entry, _user ->
+          if unquote(deleted?), do: blocks(c.a, event: "delete_block", uid: "two"), else: unlink(c, "two")
+          await(fn -> not there?(c.a, "two") end)
+        end)
+
+        save(c.b)
+        refute there?(c.b, "two")
+        assert has_element?(c.b, "#{@notice} button", "Put it back")
+        assert has_element?(c.b, @notice, "#{c.ann.name} deleted the block") == unquote(deleted?)
+      end
+    end
+
     # The site's own context leaves it out, as it is saved
     test "is kept for who wrote in it, and is no news to who saved it", c do
       both_see(c, "two")
