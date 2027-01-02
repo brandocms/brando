@@ -5751,6 +5751,8 @@ defmodule BrandoAdmin.Components.Form do
         write_without_blocks(socket, params, cast)
 
       :busy ->
+        if FrontendEditor.frontend?(socket), do: FrontendEditor.save_failed(socket, :try_again)
+
         {:noreply,
          socket |> assign(:processing, false) |> assign(:all_blocks_received?, false) |> refused_save_error(:try_again)}
     end
@@ -6816,6 +6818,7 @@ defmodule BrandoAdmin.Components.Form do
 
     changeset = guard_review(socket.assigns[:review_guard], changeset, current_user, :save)
     socket = assign(socket, :review_guard, nil)
+    if FrontendEditor.frontend?(socket), do: FrontendEditor.saving(socket)
 
     SharedText.with_row_ids(socket, changeset, save, fn socket, prepared, save ->
       socket
@@ -7155,6 +7158,7 @@ defmodule BrandoAdmin.Components.Form do
 
   defp stored_without_blocks(result, socket, save) do
     %{schema: schema, form_blueprint: form_blueprint} = save
+    if FrontendEditor.frontend?(socket), do: FrontendEditor.stored(socket, result)
 
     case result do
       {:ok, entry} ->

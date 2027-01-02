@@ -1,0 +1,1 @@
+- **Edit on the published page**: a field of an entry without blocks shows that it is saved, or that it couldn't be. The editor took its own save for somebody else's, and refused the next one.
