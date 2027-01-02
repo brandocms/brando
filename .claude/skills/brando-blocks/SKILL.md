@@ -474,7 +474,7 @@ translation, a restore, a proposal) gives the row the name it had, before its id
 counts within its gallery alone, as a copy keeps those of the original. A ref keeps its gallery,
 unless something in it changes, by `gallery_id`, which is all it has in the save's changeset. Its
 form has what the gallery holds too (`show_galleries/2`), so make every form of a stored block with
-`as_shown/2`. An edit its old component sends after the move (an upload delivered to
+`as_shown/3`. An edit its old component sends after the move (an upload delivered to
 it) is shown by a refresh. Another editor's move is shown with the parent it was shown under
 letting go first (`release_moved_away/1`), since a child shown in two places in one render
 arrives in the new one as LiveView skip markers (empty boxes). Text typed into the old element
