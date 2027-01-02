@@ -526,8 +526,9 @@ for (const [name, was] of [['title', 'First'], ['label][en', 'First label'], ['p
   })
 }
 
-// It is held until the editor is left, and a colleague's is shown in it by then
+// It is held until the editor is left, and a colleague's is shown in it after that
 test('code in a card that a colleague has changed meanwhile is offered as it was typed', async ({ page: ann, secondUserPage: bo }) => {
+  const frames = await replies(bo)
   const url = await createClient(ann)
   await bo.goto(url)
   await syncLV(bo)
@@ -535,11 +536,15 @@ test('code in a card that a colleague has changed meanwhile is offered as it was
   await code(bo).locator('.cm-content').click()
   await bo.keyboard.type('Code by Bo')
   await code(ann).locator('.cm-content').click()
+  const told = frames.received(message => message.includes('Code by Ann'))
   await ann.keyboard.type('Code by Ann')
   await field(rows(ann).first(), 'title').focus()
-  await expect(code(bo).locator('.cm-content')).toHaveText('Code by Ann')
+  await told
+  await syncLV(bo)
+  await expect(code(bo).locator('.cm-content')).toHaveText('Code by Bo')
 
   await field(rows(bo).first(), 'title').focus()
+  await expect(code(bo).locator('.cm-content')).toHaveText('Code by Ann')
   await notice(bo).getByRole('button', { name: 'Use mine' }).click()
   for (const page of [ann, bo]) await expect(code(page).locator('.cm-content')).toHaveText('Code by Bo')
 })

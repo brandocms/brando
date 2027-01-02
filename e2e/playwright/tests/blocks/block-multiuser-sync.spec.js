@@ -141,7 +141,7 @@ test.describe('Multi-user block sync', () => {
   }
 
   // LiveView draws in a copy of what waits for an answer, and the page gets it after that
-  for (const [waits, typedIn, stored] of [['the block', 'Role', 'one by Bo'], ['the field itself', 'Name', 'one by Ann']]) {
+  for (const [waits, typedIn, apart] of [['the block', 'Role', 0], ['the field itself', 'Name', 1]]) {
     test(`what came while ${waits} waited for an answer shows when its editor leaves`, async ({ page: ann, secondUserPage: bo }) => {
       const socket = await replies(ann)
       const cell = (page, name) => page.locator('.table-rows .table-row').getByRole('textbox', { name })
@@ -177,7 +177,9 @@ test.describe('Multi-user block sync', () => {
       socket.release()
       await syncLV(ann)
       await ann.getByLabel('URI', { exact: true }).click()
-      for (const page of [ann, bo]) await expect(cell(page, 'Name')).toHaveValue(stored)
+      for (const page of [ann, bo]) await expect(cell(page, 'Name')).toHaveValue('one by Bo')
+      // What she typed over his is kept apart
+      await expect(ann.getByTestId('typed-over')).toHaveCount(apart)
     })
   }
 
