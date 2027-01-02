@@ -187,14 +187,18 @@ defmodule Brando.Test.EditorTab do
   Types `value` in the input at `path` (as the form's params have it) of the form with
   the ID `form`. LiveView sends the form, as it is drawn with the one value changed.
   With `behind: true` the page hasn't drawn what came since `hear/1` (`late/2`). With
-  `shared: true` it is the text that its editor came to (`come_to/3`).
+  `shared: true` it is the text that its editor came to (`come_to/3`). With `waits: true`
+  the page waits for a pause in it, and has sent nothing (`pause/1`).
   """
   def type(tab, form, path, value, opts \\ []) do
     input = [form: form, name: name(path)]
     tab = if opts[:shared], do: tab, else: %{tab | text: nil}
     tab = if tab.port && tab.online? && !opts[:behind], do: draw(tab), else: tab
     document = if tab.online? && !opts[:behind], do: parsed(tab), else: tab.html
-    typed(tab, input, path, value, document, opts[:behind])
+
+    if opts[:waits],
+      do: script(tab, :type, [value: value] ++ input),
+      else: typed(tab, input, path, value, document, opts[:behind])
   end
 
   @doc """
@@ -202,16 +206,25 @@ defmodule Brando.Test.EditorTab do
   its text, and its element, while the page is drawn around it. Returns what is in it with
   the tab, or nil when it is gone.
   """
-  @spec type_on(t(), String.t()) :: {String.t(), t()} | nil
-  def type_on(tab, more) do
+  @spec type_on(t(), String.t(), keyword()) :: {String.t(), t()} | nil
+  def type_on(tab, more, opts \\ []) do
     {%{"input" => input}, tab} = tab |> draw() |> command(:focused, [])
 
     with %{"form" => form, "name" => name, "value" => value} <- input do
       value =
         if String.ends_with?(value, "</p>"), do: String.replace_suffix(value, "</p>", more <> "</p>"), else: value <> more
 
-      {value, type(tab, form, String.split(name, ["[", "]"], trim: true), value, shared: tab.text != nil)}
+      {value, type(tab, form, path(name), value, [shared: tab.text != nil] ++ opts)}
     end
+  end
+
+  @doc "They type no more for a while, and the input goes as it is, by the name it has by now. Returns as `type_on/2`."
+  @spec pause(t()) :: {String.t(), t()} | nil
+  def pause(tab) do
+    {%{"input" => input}, tab} = tab |> draw() |> command(:focused, [])
+
+    with %{"form" => form, "name" => name, "value" => value} <- input,
+         do: {value, send_input(tab, [form: form, name: name], path(name), value, parsed(tab), false)}
   end
 
   defp typed(%{online?: false} = tab, input, _path, value, _document, _behind?),
@@ -279,7 +292,7 @@ defmodule Brando.Test.EditorTab do
     {%{"input" => input}, tab} = tab |> draw() |> command(:change, [])
 
     with %{"form" => form, "name" => name, "value" => value} <- input do
-      send_input(tab, [form: form, name: name], String.split(name, ["[", "]"], trim: true), value, parsed(tab), false)
+      send_input(tab, [form: form, name: name], path(name), value, parsed(tab), false)
     end
 
     script(tab, :blur)
@@ -315,6 +328,7 @@ defmodule Brando.Test.EditorTab do
   def value(tab, form, path), do: tab |> command(:show, form: form, name: name(path)) |> elem(0) |> Map.fetch!("value")
 
   defp name([root | path]), do: root <> Enum.map_join(path, &"[#{&1}]")
+  defp path(name), do: String.split(name, ["[", "]"], trim: true)
 
   @doc "Pushes an event to the component with `selector`, the form's own without one."
   def push(tab, event, params, selector \\ nil) do
