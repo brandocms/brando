@@ -155,9 +155,10 @@ test.describe('A page that is back from a server that stopped', () => {
       await dropConnection(ann)
       await expect(bo.locator('.field-locked')).toHaveCount(0)
       await write(bo, field, ' [Bo]')
-      await workStored(bo)
-      // In a field one sees one's own until one leaves it
+      // In a field one sees one's own until one leaves it. Whoever comes just after that finds it
+      // locked, and it is stored later than that.
       await bo.evaluate(() => document.activeElement.blur())
+      await workStored(bo)
       await start(ann)
       await both(`${saved} [Ann] [Bo]`)
       await ann.keyboard.press(caretTo.end)
