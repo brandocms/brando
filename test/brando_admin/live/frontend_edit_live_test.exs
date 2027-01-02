@@ -1,10 +1,14 @@
 defmodule BrandoAdmin.FrontendEditLiveTest do
   use Brando.LiveCase, async: true
 
+  import Brando.EditSessionEditors, only: [await: 1, type: 3]
   import Brando.FrontendEditFixtures
+  import Brando.Test.EditSessionFlushes, only: [flush_all: 0, stored_edits: 1]
+  import Phoenix.LiveView, only: [send_update: 3]
 
   alias Brando.FrontendEdit
   alias Brando.Pages.Page
+  alias BrandoAdmin.Components.Form.BlockField
 
   @form "page_form"
 
@@ -21,6 +25,8 @@ defmodule BrandoAdmin.FrontendEditLiveTest do
     assert_push_event(view, "b:submit", %{})
     view |> form("##{@form}_form") |> render_submit()
   end
+
+  defp assigns(view), do: :sys.get_state(view.pid).socket.assigns
 
   test "opens the block alone, under the entry it belongs to", %{conn: conn, intro: intro, container: container} do
     {view, html} = editor(conn, intro.uid)
@@ -121,6 +127,89 @@ defmodule BrandoAdmin.FrontendEditLiveTest do
     view |> element("[data-testid=frontend-edit-stale] button") |> render_click()
     assert_push_event(view, "b:frontend-edit", %{type: "reload", uid: uid})
     assert uid == intro.uid
+  end
+
+  # A save can be the session's own, which says so a moment later. A deletion is none.
+  test "says at once that the page is deleted, and goes on saying so", c do
+    put_test_env(:saved_elsewhere_ms, 60_000)
+    {view, _html} = editor(c.conn, c.intro.uid)
+    send(view.pid, {:mutation, Page, c.page, :deleted})
+    await_selector(view, "[data-testid=frontend-edit-stale]")
+    send(view.pid, {:entry_saved, %{}})
+    assert has_element?(view, "[data-testid=frontend-edit-stale]", "deleted this page")
+  end
+
+  # The two are in one edit session, so the sidebar has what the other one saves
+  test "a colleague's save in the admin is no reason to stop", %{conn: conn, intro: intro, page: page} do
+    colleague = Brando.Test.Users.insert_user(role: :superuser)
+    {admin, _} = live_form(log_in_user(build_conn(), colleague), "/admin/pages/update/#{page.id}", @form)
+    {view, _html} = editor(conn, intro.uid)
+    await_selector(view, "#base-#{intro.uid}")
+
+    title = admin |> render() |> form_params("##{@form}_form") |> put_in(~w(page title), "Renamed in the admin")
+    admin |> element("##{@form}_form") |> render_change(Map.put(title, "_target", ~w(page title)))
+    push_save(admin, @form, %{"stay" => true})
+    assert_push_event(admin, "b:submit", %{token: token}, 5_000)
+    push_save(admin, @form, %{"token" => token})
+    await(fn -> assigns(view).last_mutation != nil and is_nil(assigns(view).elsewhere) end)
+    refute has_element?(view, "[data-testid=frontend-edit-stale]")
+
+    type(view, intro.uid, "<p>From the website</p>")
+    save(view)
+    assert_push_event(view, "b:frontend-edit", %{type: "saved"})
+    assert %{title: "Renamed in the admin", rendered_blocks: html} = Repo.get!(Page, page.id)
+    assert html =~ "From the website"
+  end
+
+  test "says at once who deleted its block, and that what was written is kept", c do
+    colleague = Brando.Test.Users.insert_user(role: :superuser, name: "Ada")
+    {admin, _} = live_form(log_in_user(build_conn(), colleague), "/admin/pages/update/#{c.page.id}", @form)
+    {view, _html} = editor(c.conn, c.child.uid)
+    await_selector(view, "#child_block_form-#{c.child.uid}")
+    await_selector(admin, "#child_block_form-#{c.child.uid}")
+    delete = &send_update(&1.pid, BlockField, id: "page_form-blocks-blocks", event: "delete_block", uid: &2)
+    gone = "[data-testid=frontend-edit-gone]"
+
+    # Another block is no business of this one
+    delete.(admin, c.intro.uid)
+    await(fn -> not has_element?(admin, "#base-#{c.intro.uid}") end)
+    settle(view)
+    refute has_element?(view, gone)
+
+    # It went with the one around it
+    delete.(admin, c.container.uid)
+    await(fn -> has_element?(view, gone, "Ada deleted this block.") end)
+    refute has_element?(view, gone, "Your text is kept.")
+    refute render(view) =~ "Changes show on the page as you type"
+    restore = &(&1 |> with_target(cid_of(&1, "#block-field-blocks")) |> render_hook("restore_block", %{}))
+    restore.(admin)
+    await(fn -> not has_element?(view, gone) end)
+
+    await_selector(view, "#child_block_form-#{c.child.uid}")
+    type_in(view, c.child.uid, "<p>From the website</p>")
+    await(fn -> render(admin) =~ "From the website" end)
+    delete.(admin, c.container.uid)
+    await(fn -> has_element?(view, gone, "Your text is kept.") end)
+
+    # Also when that is saved, and then it is among what its author can come back to
+    push_save(admin, @form, %{"stay" => true})
+    assert_push_event(admin, "b:submit", %{token: token}, 5_000)
+    push_save(admin, @form, %{"token" => token})
+    settle(admin)
+    flush_all()
+    settle(view)
+    assert has_element?(view, gone, "Your text is kept.")
+
+    assert [%{"fields" => [%{"value" => "<p>From the website</p>"}]}] =
+             for({["blocks", _, uid], value} <- stored_edits(c.current_user), uid == c.child.uid, do: value)
+  end
+
+  # In a block of a container
+  defp type_in(view, uid, text) do
+    form = "#child_block_form-#{uid}"
+    path = ~w(child_block refs 0 data data text)
+    params = view |> render() |> form_params(form) |> put_in(path, text) |> Map.put("_target", path)
+    view |> element(form) |> render_change(params)
   end
 
   # The alert shows the name as text (`message`); only `html` is markup, and

@@ -14,7 +14,10 @@ defmodule BrandoAdmin.LobbyChannel do
          {:ok, scope} <- resolve_scope(params["scope_token"], socket.assigns.user_id) do
       Realtime.subscribe()
       send(self(), :after_join)
-      {:ok, %{}, socket |> assign(:url, URI.parse(url).path) |> assign(:scope, scope)}
+      # What others have changed is told in the words of the one who reads it (`Toast.words/1`)
+      {language, told?} = Realtime.reader(socket.assigns.user_id)
+      Gettext.put_locale(to_string(language))
+      {:ok, %{}, assign(socket, url: URI.parse(url).path, scope: scope, told?: told?)}
     else
       _ -> {:error, %{reason: "forbidden"}}
     end
@@ -56,9 +59,15 @@ defmodule BrandoAdmin.LobbyChannel do
 
   def handle_out("presence_diff", _payload, socket), do: {:noreply, socket}
 
+  def handle_out("toast", _payload, %{assigns: %{told?: false}} = socket), do: {:noreply, socket}
+
+  # The one who made the change has seen it done
+  def handle_out("toast", %{authorization: %{actor_id: id}}, %{assigns: %{user_id: id}} = socket), do: {:noreply, socket}
+
   def handle_out("toast", payload, socket) do
     if Realtime.notification_allowed?(socket.assigns.scope, payload),
-      do: push(socket, "toast", Map.delete(payload, :authorization))
+      do:
+        push(socket, "toast", payload |> Map.delete(:authorization) |> Map.update!(:payload, &BrandoAdmin.Toast.words/1))
 
     {:noreply, socket}
   end

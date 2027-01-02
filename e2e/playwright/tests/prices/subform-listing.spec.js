@@ -23,7 +23,7 @@ test('listing summaries preserve edits through collapse, validation and save', a
   await row.getByRole('button', { name: 'Edit', exact: true }).click()
   await row.getByRole('textbox', { name: 'Price' }).fill('kr 750,-')
   await row.getByRole('button', { name: 'Done', exact: true }).click()
-  await page.getByRole('button', { name: 'Add entry', exact: true }).click()
+  await page.getByRole('button', { name: 'Add row', exact: true }).click()
   const newRow = page.locator('.summary-entry').last()
   await newRow.getByRole('textbox', { name: 'Title' }).fill('Follow-up')
   await newRow.getByRole('textbox', { name: 'Price' }).fill('kr 250,-')

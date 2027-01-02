@@ -1010,6 +1010,10 @@ h3 {
   line-height: 1;
   text-transform: uppercase;
   user-select: none;
+
+  &[data-initial]::before {
+    content: attr(data-initial);
+  }
 }
 
 .badges {

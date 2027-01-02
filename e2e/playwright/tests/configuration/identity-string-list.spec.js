@@ -28,7 +28,7 @@ test("a row inserted into a saved service's alternate names keeps every value th
   await page.goto('/admin/config/identity')
   await syncLV(page)
   await openServices(page)
-  await page.getByRole('button', { name: 'Add entry', exact: true }).click()
+  await page.getByRole('button', { name: 'Add row', exact: true }).click()
 
   const created = page.locator('.summary-entry').last()
   await created.getByRole('textbox', { name: 'Name', exact: true }).fill('Consulting')
@@ -80,7 +80,7 @@ const savedService = async (page, name, values) => {
   await page.goto('/admin/config/identity')
   await syncLV(page)
   await openServices(page)
-  await page.getByRole('button', { name: 'Add entry', exact: true }).click()
+  await page.getByRole('button', { name: 'Add row', exact: true }).click()
   const created = page.locator('.summary-entry').last()
   await created.getByRole('textbox', { name: 'Name', exact: true }).fill(name)
   const createdNames = created.locator('.string-list[id$="_alternate_names"]')

@@ -82,7 +82,7 @@ test('the progress panel and popup show filenames and messages as text', async (
   await expect(item.locator('.filename')).toHaveText(MARKUP)
   await expect(item.locator('.description')).toHaveText(`Status ${MARKUP}`)
   await expect(item.locator('.percent')).toHaveText('10%')
-  await expect(page.locator('.progress-popup .message')).toHaveText(`[1] → Popup ${MARKUP}`)
+  await expect(page.locator('.progress-popup .message')).toHaveText(`Popup ${MARKUP}`)
   await expect(page.locator('.progress-item img, .progress-popup img')).toHaveCount(0)
   expect(await ran(page)).toBeNull()
 })
@@ -100,11 +100,23 @@ test("the frontend editor's 'Not saved' alert shows the other user's name as tex
   await expect(headline).toHaveValue('Welcome to the page', { timeout: 15000 })
   const url = (await editor.locator('.frontend-editor-open').getAttribute('href')).split('?')[0]
 
-  // The other user saves the entry, so this editor's save is refused
+  // The other user puts an older revision back, so this editor's save is refused
   await secondUserPage.goto(url)
   await syncLV(secondUserPage)
-  await secondUserPage.getByLabel('Title', { exact: true }).fill('Renamed in the admin')
-  await secondUserPage.keyboard.press('Control+s')
+  const saved = secondUserPage.locator('.draft-save-state').first()
+  for (const title of ['Renamed in the admin', 'Renamed again']) {
+    await secondUserPage.getByLabel('Title', { exact: true }).fill(title)
+    await expect(saved).not.toHaveAttribute('data-state', 'clean')
+    await secondUserPage.keyboard.press('Control+s')
+    await expect(saved).toHaveAttribute('data-state', 'clean', { timeout: 15000 })
+  }
+  await secondUserPage.getByRole('button', { name: 'History', exact: true }).click()
+  const drawer = secondUserPage.locator('[id$="-revisions-drawer"]')
+  await drawer.getByRole('tab', { name: /Revisions/ }).click()
+  const older = drawer.locator('[id^="revision-line-"]:not(.active)').last()
+  await older.getByTestId('circle-dropdown-button').click()
+  await older.getByRole('button', { name: 'Activate revision' }).click()
+  await secondUserPage.locator('dialog.admin-dialog').getByRole('button', { name: 'Activate revision' }).click()
   await expect(editor.getByTestId('frontend-edit-stale')).toBeVisible({ timeout: 15000 })
 
   await headline.fill('Over their save')

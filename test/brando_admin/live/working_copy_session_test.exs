@@ -21,7 +21,6 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
   alias Brando.Test.Users
   alias Brando.Villain.Blocks
   alias BrandoAdmin.Components.Form.SharedText
-  alias BrandoAdmin.LiveView.Form.Tabs
 
   setup :two_editors
 
@@ -67,6 +66,70 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     save(c.a)
     assert Enum.map(stored(c.article), &elem(&1, 2)) == ["<p>one</p>", "<p>In the copy</p>", "<p>In the copy too</p>"]
     assert Repo.reload!(c.article).title == "In the copy"
+  end
+
+  test "a copy says where its save goes, and its editor isn't in the entry", c do
+    save_button = ".form-tool-save-button"
+    await(fn -> Enum.sort(faces(c.b)) == Enum.sort([c.ann.id, c.bob.id]) end)
+    assert has_element?(c.a, save_button, "Save and close")
+    number = revision!(c.article, c.ann)
+    a = open_revision(c.a, number)
+
+    notice = "[data-testid=working-copy-notice]"
+    assert has_element?(a, notice, "Revision #{number} is open as a working copy.")
+    assert has_element?(a, notice, "When you save, it goes into the entry.")
+    assert has_element?(a, save_button, "Save to the entry")
+    await(fn -> faces(c.b) == [c.bob.id] end)
+    assert faces(a) == [c.ann.id]
+
+    Brando.endpoint().subscribe("user:#{c.ann.id}")
+    save(a)
+    message = "Revision #{number} is now in the entry."
+    assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: ^message}}
+  end
+
+  # Whoever else opens a copy's address gets a copy of their own there
+  test "who is in a field or a block of a copy is told nobody until it is the entry", c do
+    a = open_revision(c.a, revision!(c.article, c.ann))
+    other = open(c.bob_conn, c.article, address(a))
+    await(fn -> Enum.map([a, other, c.b], &faces/1) == [[c.ann.id], [c.bob.id], [c.bob.id]] end)
+
+    for view <- [other, c.b, a] do
+      render_hook(view, "block_focused", %{"uid" => "one", "field" => "f", "label" => "L"})
+      focus_title(view)
+    end
+
+    for view <- [a, other, c.b] do
+      refute_push_event(view, "b:set_active_field", %{}, 50)
+      refute_push_event(view, "b:set_active_block", %{}, 50)
+    end
+
+    save(a)
+    await(fn -> Enum.sort(faces(a)) == Enum.sort([c.ann.id, c.bob.id]) end)
+    ann = c.ann.id
+    assert_push_event(c.b, "b:set_active_field", %{field: "article[title]", user_id: ^ann})
+    focus_title(c.b)
+    assert_push_event(a, "b:set_active_field", %{field: "article[title]"})
+  end
+
+  defp focus_title(view) do
+    form = with_target(view, cid_of(view, "#article_form-el"))
+    render_hook(form, "focus", %{"field" => "article[title]"})
+  end
+
+  test "a copy of a published entry says that its save is published", c do
+    c.article |> Ecto.Changeset.change(status: :published) |> Repo.update!()
+    a = c |> tab_conn("tab-p") |> open(c.article) |> open_revision(revision!(c.article, c.ann))
+    assert has_element?(a, "[data-testid=working-copy-notice]", "When you save, it goes into the published entry.")
+  end
+
+  defp faces(view) do
+    for id <-
+          view
+          |> render()
+          |> Floki.parse_document!()
+          |> Floki.attribute(".page-presences [data-presence-user-id]", "data-presence-user-id"),
+        do: String.to_integer(id)
   end
 
   for mode <- [:legacy, :groups] do
@@ -354,7 +417,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     drafts(c.ann)
     html = render(c.a)
     %{private_session: name, copy: copy} = form_assigns(c.a)
-    topics = [EditSession.ref(Article, name).topic, Tabs.topic(Article, c.article.id, copy.id)]
+    topics = [EditSession.ref(Article, name).topic, Brando.Tenant.Topic.entry("tabs", Article, name)]
 
     :sys.replace_state(c.a.pid, fn state ->
       for topic <- topics, do: Phoenix.PubSub.unsubscribe(Brando.pubsub(), topic)

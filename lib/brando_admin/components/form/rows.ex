@@ -971,11 +971,17 @@ defmodule BrandoAdmin.Components.Form.Rows do
         do: {{list, row}, %{at: index, label: label(Grants.spec(lists, list), &state.shown[Rows.leaf(list, row, &1)])}}
   end
 
-  @doc "What tells a row from the others in its list: its first text. `value` gives a column's."
+  @doc """
+  What tells a row from the others in its list: the first text its editor sees in it, or
+  has, where the form declares no inputs. `value` gives a column's.
+  """
   def label(spec, value) do
-    Enum.find_value(spec.columns, fn column ->
+    columns = if spec.inputs == %{}, do: spec.columns, else: Enum.filter(spec.columns, &is_map_key(spec.inputs, &1))
+
+    Enum.find_value(columns, fn column ->
       with :string <- spec.schema.__schema__(:type, column),
-           false <- Sensitive.field?(spec.schema, column) or match?(%{type: :rich_text}, spec.inputs[column]),
+           false <- match?(%{type: :rich_text}, spec.inputs[column]),
+           false <- Sensitive.field?(spec.schema, column),
            text when is_binary(text) <- value.(column),
            text when text != "" <- String.trim(text) do
         String.slice(text, 0, 80)

@@ -59,7 +59,7 @@ defmodule BrandoAdmin.IdentityServicesLiveTest do
     view = open(conn)
     assert has_element?(view, "#{@field} .subform-list-frame .subform-empty")
 
-    view |> element("#{@field} .subform-list-foot button", "Add entry") |> render_click()
+    view |> element("#{@field} .subform-list-foot button", "Add row") |> render_click()
 
     # A new service opens for editing, under a row that says what to do
     assert has_element?(view, "#identity_services_0-entry .subform-summary", "New service")
@@ -76,7 +76,7 @@ defmodule BrandoAdmin.IdentityServicesLiveTest do
     assert has_element?(view, "#identity_services_0-entry .subform-summary strong", "Brand strategy")
     assert has_element?(view, "#identity_services_0-entry .subform-summary .badge", "Consulting")
     assert has_element?(view, "#identity_services_0-entry .subform-summary small", "https://acme.test/brand")
-    assert has_element?(view, "#{@field} .subform-table-count", "1 entry")
+    assert has_element?(view, "#{@field} .subform-table-count", "1 row")
 
     save(view)
     assert [%Service{name: "Brand strategy", service_type: "Consulting", url: "https://acme.test/brand"}] = services()

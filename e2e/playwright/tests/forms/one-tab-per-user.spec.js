@@ -94,7 +94,7 @@ test('a tab that comes back with offline edits after another took over makes a r
   // The editing tab offers the copy; nothing was applied or saved
   await expect(page.getByTestId('draft-notice')).toBeVisible({ timeout: 15000 })
   await expect(title(page)).toHaveValue('Offline tab')
-  await page.getByRole('button', { name: 'Review recovery copy' }).click()
+  await page.getByRole('button', { name: 'Have a look' }).click()
   await expect(page.getByTestId('draft-panel')).toContainText('Typed while offline')
 
   await first.close()

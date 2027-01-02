@@ -131,7 +131,7 @@ for (const event of [
       await page.getByRole('button', { name }).click()
     } else {
       await page.getByRole('button', { name: 'Historikk', exact: true }).click()
-      await drawer.getByRole('tab', { name: /Versjoner/ }).click()
+      await drawer.getByRole('tab', { name: /Revisjoner/ }).click()
       await drawer.getByRole('button', { name: 'Lagre gjeldende editortilstand' }).click()
     }
     await release()
