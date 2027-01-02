@@ -3,9 +3,7 @@ defmodule BrandoAdmin.RichTextFormInUseTest do
   # article's `notes` form draws its subtitle as rich text, its
   # `rich_quotes` form a quote's text, and the default form draws both as
   # plain text. Through the real form: validate, save and a stored
-  # revision. The article has block fields, so every form of it saves
-  # through the save with blocks; the save without blocks casts its params
-  # the same way (`cast_entry_params/4`).
+  # revision.
   use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors, only: [await: 1]

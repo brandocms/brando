@@ -76,6 +76,8 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> assign(:container_not_found, false)
     |> assign(:fragment_not_found, false)
     |> assign(:module_not_found, false)
+    # A HEEx module's, when its template reads it
+    |> assign(:forloop, nil)
     |> assign(:children_forms, %{})
     |> assign(:source, nil)
     |> assign(:live_preview_active?, false)
@@ -1506,6 +1508,7 @@ defmodule BrandoAdmin.Components.Form.Block do
 
   defp maybe_parse_module(%{assigns: %{module_code: module_code, module_type: :heex} = assigns} = socket) do
     block_initialized = assigns.block_initialized
+    socket = if assigns.reads_position?, do: assign(socket, :forloop, LiquidPreview.forloop(assigns)), else: socket
 
     if block_initialized do
       socket
