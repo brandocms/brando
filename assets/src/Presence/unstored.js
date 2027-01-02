@@ -252,9 +252,11 @@ export default function unstored(main, number = counter()) {
   // unless the server has drawn something else there since, which isn't theirs
   const showed = (input, held) => {
     const now = print(drawn(input))
-    const known = held && [held.was, ...held.pushed.map(([, value]) => value)].some(value => same(value, now))
-    return held && (known || now === undefined) ? held.was : now
+    return held && (knows(held, now) || now === undefined) ? held.was : now
   }
+
+  // It is that, or what has been sent of it since
+  const knows = (held, value) => [held.was, ...held.pushed.map(([, value]) => value)].some(its => same(its, value))
 
   // `held` in a push of its own
   const carry = held => {
@@ -317,6 +319,12 @@ export default function unstored(main, number = counter()) {
       const { form, field, rows, name, stamp, follows } = held
       const pushed = held.pushed.slice(-1).map(([stamp, value]) => [stamp, print(value, SHORTER)])
       return { key: placeOf(input).key, form, field, rows, name, stamp, follows, was: print(held.was, SHORTER), pushed }
+    },
+
+    // Whether `value` is from before what is held of `input`, or what the server has of that
+    had(input, value) {
+      const held = entries.get(placeOf(input)?.key)
+      return !!held && knows(held, print(value))
     },
 
     // Whether the server has all that was typed in `input`, one of the entry's or a block's

@@ -292,9 +292,12 @@ export default function draftRecovery(hook) {
     },
     // The server has kept what is in `input` apart from the entry, with nothing typed since
     apart: input => enabled() && buffer.settled(input) && noted(input),
-    // The server has `value` in the input that its editor is in
+    // The server has `value` in the input that its editor is in. What it has from before
+    // the last they typed is no one's: a block isn't drawn with that once it has it.
     show(input, value) {
-      if (!enabled() || !isText(input) || typedSince(input) || !buffer.settled(input)) return false
+      if (!enabled() || !isText(input)) return false
+      if (buffer.had(input, value)) return true
+      if (typedSince(input) || !buffer.settled(input)) return false
       if (back) note(input, value)
       else showIn(input, value)
       return true

@@ -63,6 +63,15 @@ defmodule BrandoAdmin.TypedAtOnceTest do
     for %{view: view} <- List.wrap(views), do: await(fn -> hd(shown(view, [place])[place]) == text end)
   end
 
+  # Another input in the same form
+  defp beside(tab, place) do
+    case input(tab.html, place, 0) do
+      {"article_form_form" = form, _path} -> {form, ~w(article slug)}
+      {form, _path} when place == :block -> {form, ~w(entry_block block refs 0 data data text)}
+      {form, _path} -> {form, ~w(entry_block block description)}
+    end
+  end
+
   defp script_shows(tab, place) do
     {form, path} = input(tab.html, place, 0)
     EditorTab.value(tab, form, path)
@@ -112,6 +121,24 @@ defmodule BrandoAdmin.TypedAtOnceTest do
       assert [_kept] = kept(c, :bob) |> Enum.filter(&(&1 =~ "Bob 1"))
       assert script_shows(b, place) == in_place(place, "Bob 1")
       assert b |> EditorTab.blur() |> script_shows(place) == in_place(place, "Ann 1")
+    end
+  end
+
+  # LiveView can send his text once more as he leaves it
+  for place <- @places do
+    @tag place: place
+    test "what was refused in a #{place} stays out when something beside it changes, and he leaves it",
+         %{place: place} = c do
+      {a, b} = on_its_way(editors(c), place, {"Ann 1", "Bob 1"})
+      await(fn -> asked?(b) end)
+      {form, path} = beside(a, place)
+      a = a |> EditorTab.type(form, path, "beside") |> heard()
+      b = heard(b)
+      assert EditorTab.value(b, form, path) == "beside"
+      assert script_shows(b, place) == in_place(place, "Bob 1")
+      b = b |> EditorTab.blur() |> heard()
+      assert script_shows(b, place) == in_place(place, "Ann 1")
+      shows?([a, b], place, "Ann 1")
     end
   end
 

@@ -10,7 +10,7 @@
 // is gone with a reload, and stays when LiveView navigates.
 import draftRecovery from '../../assets/src/hooks/Form/draftRecovery.js'
 import { draw as drawInput, write } from '../../assets/src/Presence/drawn.js'
-import { note } from '../../assets/src/Presence/theirs.js'
+import { drawing } from '../../assets/src/Presence/theirs.js'
 import { blockItems } from '../../assets/src/Presence/unstored.js'
 
 const origin = 'https://example.com'
@@ -22,8 +22,11 @@ let forms = new Map()
 let recovery = null
 // The input its editor is in, whose text LiveView leaves alone
 let focused = null
+// Whether it has been typed in since they came to it: a browser says so as they leave it
+let changed = false
 const focus = input => {
   delete focused?.brandoText
+  changed = false
   focused = document.activeElement = input
 }
 // The last change of a shared text, `{input, push}`. Its input is the text's (`brandoText`).
@@ -62,16 +65,21 @@ function drawForm(form, { attrs, inputs }) {
     })
     // A rich text's input is hidden, and drawn by its editor
     const editor = { contains: el => el === element, querySelector: () => element, dispatchEvent() {} }
-    if (element !== focused) drawInput(element, value)
-    else if (!element.brandoText && !recovery.show(element, value)) note(element, value)
-    return Object.assign(element, {
+    Object.assign(element, {
       hasAttribute: name => name === 'phx-change' && input.own,
       closest(selector) {
         if (selector === '[phx-hook="Brando.TipTap"]') return input.rich ? editor : null
         if (selector === '[data-row-key]') return rowOf(input.rows)
+        if (selector === '[data-block-uid]') return input.field ? {} : null
         return selector === '[data-block-field]' && input.field ? { dataset: { blockField: input.field } } : null
       },
     })
+    // As LiveView does: the input with the focus keeps its text
+    const to = { value, defaultValue: value, dataset: {} }
+    if (!element.brandoText) drawing(element, to, recovery?.show)
+    element.dataset = to.dataset
+    if (element !== focused) drawInput(element, value)
+    return element
   })
   for (const input of form.elements) if (!drawn.includes(input)) input.isConnected = false
   form.elements = drawn
@@ -142,6 +150,7 @@ const commands = {
     focus(target)
     if (target.type === 'hidden') write(target, value)
     else target.value = value
+    changed = target.type !== 'hidden'
     main().brandoInputRevision++
     recovery.typed(target, stamp())
   },
@@ -158,6 +167,13 @@ const commands = {
     return { form: { __entry_operation: stamp(), ...Object.fromEntries(data), ...typed } }
   },
   show: input => ({ value: inputOf(input).value }),
+  // LiveView sends an input once more as its editor leaves it, when another has changed
+  // since, unless the page stops that
+  change() {
+    const sends = changed && focused?.isConnected && !recovery.apart(focused)
+    changed = false
+    return { input: sends ? { form: focused.form.attrs.id, name: focused.name, value: focused.value } : null }
+  },
   blur() {
     const target = focused
     focus(null)

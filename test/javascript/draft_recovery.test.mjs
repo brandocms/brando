@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import draftRecovery from '../../assets/src/hooks/Form/draftRecovery.js'
 import publishInput from '../../assets/src/hooks/PublishInput/index.js'
+import { drawing } from '../../assets/src/Presence/theirs.js'
 
 // The page's side of storing what is typed (`hooks/Form/draftRecovery.js`): it
 // numbers what goes to the server, holds the typing until the server says a
@@ -533,6 +534,28 @@ test('what an editor typed before the connection was lost doesn\'t keep a collea
 })
 
 // The entry and a revision of it opened as a working copy have the same form and path
+// A colleague changes something else in the block. It isn't drawn with what its editor has
+// typed once the server has that.
+test('a block that is drawn with less than its editor has typed has nothing of a colleague\'s', t => {
+  const e = editor(t)
+  const title = Object.assign(input(form('block', 'u1'), 'child_block[title]', true), {
+    isConnected: true, matches: () => true, contains: el => el === title, dispatchEvent() {}, value: 'saved', defaultValue: 'saved',
+  })
+  document.activeElement = title
+  const draw = value => drawing(title, { value, defaultValue: value, dataset: {} }, e.recovery.show)
+
+  e.type(title, 'saved, and')
+  draw('saved')
+  e.push(title)
+  e.type(title, 'saved, and on')
+  draw('saved, and')
+  e.tell({ stored: Number(e.push(title).get('__entry_push')) })
+  assert.equal(e.recovery.apart(title), false)
+
+  draw('by Bo')
+  assert.equal(e.recovery.apart(title), true)
+})
+
 test('a working copy and the entry each hold what was typed in them', t => {
   const page = 'copied_form'
   const main = form('main')

@@ -4,15 +4,13 @@
 // leaves it. One they haven't typed in since they came to it shows what the server has all
 // the same: there is nothing to protect in it but the cursor. Any other goes on showing what
 // they typed until they leave it, and then what is stored, which can be a colleague's that
-// came after it. A block's inputs have the latter in `pendingInputs.js`.
+// came after it.
 //
 // Dependency free, so `test/javascript/theirs.test.mjs` runs it in Node.
 
 const theirs = new Map()
 
 export const inUse = input => (input.closest('[phx-hook="Brando.TipTap"]') || input).contains(document.activeElement)
-
-const inBlock = input => input.closest('[data-block-uid]')
 
 // The input its editor is in, once they have typed in it. They have left it with the window too,
 // and when the connection is lost: it has the focus still when they are back.
@@ -26,7 +24,7 @@ const mark = input => { input.dataset.ownText = '' }
 export function own(input) {
   if (!input.name) return
   if (inUse(input)) typedIn = input
-  if (!inBlock(input)) mark(input)
+  mark(input)
 }
 
 export const typedSince = input => typedIn === input
@@ -34,7 +32,8 @@ export const typedSince = input => typedIn === input
 // LiveView draws `to` in `from`. What waits for an answer it draws in a copy, and with the
 // answer the page from that. What still has the mark there is as it was copied, with what had
 // been typed by then, and the input keeps what it has. All else has what the server says.
-// `show` puts that in the input its editor is in, unless there is something of theirs in it.
+// `show` puts that in the input its editor is in, unless there is something of theirs in it,
+// and says no where it is to be noted.
 export function drawing(from, to, show = from.closest('[phx-hook="Brando.Form"]')?.brandoShow) {
   if (!from.isConnected || from.type === 'file') return
   if ('ownText' in to.dataset) {
@@ -43,9 +42,9 @@ export function drawing(from, to, show = from.closest('[phx-hook="Brando.Form"]'
     return
   }
   forget(from)
-  if (from.value === to.value || !inUse(from) || show?.(from, to.value) || inBlock(from)) return
-  note(from, to.value)
+  if (from.value === to.value || !inUse(from)) return
   mark(to)
+  if (!show?.(from, to.value)) note(from, to.value)
 }
 
 export const note = (input, value) => theirs.set(input, { value, over: input.value })

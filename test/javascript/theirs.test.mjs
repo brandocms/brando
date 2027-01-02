@@ -190,17 +190,14 @@ test('what was typed over a colleague\'s text stays', () => {
   assert.equal(title.value, 'by Ann after all')
 })
 
-test('an input nobody is in, a block\'s, and one that is gone are left alone', () => {
-  const [still, block, gone] = [input('still'), input('block'), input('gone')]
-  block.closest = selector => selector === '[data-block-uid]' ? {} : null
+test('an input nobody is in and one that is gone are left alone', () => {
+  const [still, gone] = [input('still'), input('gone')]
   const { focus, give } = page()
   drawing(still, server('by Bo'))
-  for (const el of [block, gone]) {
-    focus(el)
-    drawing(el, server('by Bo'))
-  }
+  focus(gone)
+  drawing(gone, server('by Bo'))
   gone.isConnected = false
   focus()
   give()
-  assert.deepEqual([still.value, block.value, gone.value], ['still', 'block', 'gone'])
+  assert.deepEqual([still.value, gone.value], ['still', 'gone'])
 })

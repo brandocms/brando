@@ -231,15 +231,18 @@ defmodule Brando.Test.EditorTab do
     if behind?, do: %{tab | answer: Task.async(send)}, else: tap(tab, fn _ -> send.() end)
   end
 
-  defp typed(tab, [form: form, name: _name] = input, path, value, document, behind?) do
+  defp typed(tab, input, path, value, document, behind?) do
+    tab = if tab.port, do: script(tab, :type, [value: value] ++ input), else: tab
+    send_input(tab, input, path, value, document, behind?)
+  end
+
+  defp send_input(tab, [form: form, name: _name] = input, path, value, document, behind?) do
     params = document |> form_params("##{form}") |> put_in(path, value)
     # Of an entry's rows, the one that is typed in (`assets/src/hooks/Form/oneInput.js`)
     params = if form == tab.form <> "_form", do: FormRows.one_input(params, path), else: params
     params = Map.put(params, "_target", path)
 
-    {added, tab} =
-      if tab.port, do: tab |> script(:type, [value: value] ++ input) |> command(:push, input), else: {%{}, tab}
-
+    {added, tab} = if tab.port, do: command(tab, :push, input), else: {%{}, tab}
     params = Map.merge(params, added["form"] || %{})
     if behind?, do: push_drawn(tab, form, params), else: tab.view |> element("##{form}") |> render_change(params)
     tab
@@ -270,7 +273,19 @@ defmodule Brando.Test.EditorTab do
 
   @doc "Its editor clicks somewhere, and is out of the input they typed in."
   @spec blur(t()) :: t()
-  def blur(tab), do: if(tab.port, do: script(%{tab | text: nil}, :blur), else: tab)
+  def blur(%{port: nil} = tab), do: tab
+
+  def blur(%{text: nil, online?: true} = tab) do
+    {%{"input" => input}, tab} = tab |> draw() |> command(:change, [])
+
+    with %{"form" => form, "name" => name, "value" => value} <- input do
+      send_input(tab, [form: form, name: name], String.split(name, ["[", "]"], trim: true), value, parsed(tab), false)
+    end
+
+    script(tab, :blur)
+  end
+
+  def blur(tab), do: script(%{tab | text: nil}, :blur)
 
   @doc """
   Its editor comes to the text at `path` in the block with the form `form`, which they share

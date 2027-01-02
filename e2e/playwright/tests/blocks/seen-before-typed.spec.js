@@ -123,6 +123,41 @@ for (const [name, { modules, text, shows = (text, value) => expect(text).toHaveV
   })
 }
 
+// The block is drawn with the picture, and LiveView sends the text once more as its editor
+// leaves it
+test("a text that was kept apart stays out when a picture is picked beside it", async ({ page, secondUserPage: peer }) => {
+  test.setTimeout(90000)
+  const url = await create(page, ['Image and File Vars'])
+  const hears = hearing(peer)
+  for (const on of [page, peer]) {
+    await on.goto(url)
+    await syncLV(on)
+  }
+  const block = on => on.locator('.entry-block').nth(1)
+  const [mine, theirs] = [page, peer].map(on => block(on).getByLabel('Notes', { exact: true }))
+  await theirs.fill('By them')
+  await expect(mine).toHaveValue('By them')
+  await mine.fill('By them and me')
+  await hears(peer, 'By them and me')
+  await syncLV(peer)
+  await theirs.press(caretTo.end)
+  await peer.keyboard.type(' too')
+  await expect(notice(peer)).toContainText('changed this text while you were writing in it')
+
+  const picture = on => block(on).locator('.media-field[data-kind="block_var"][id$="-image-media"]')
+  await picture(page).locator('input[type="file"]').setInputFiles('./fixtures/image.jpg')
+  await expect(picture(peer).locator('img')).toBeVisible({ timeout: 30000 })
+  await syncLV(peer)
+  await expect(theirs).toHaveValue('By them too')
+  await title(peer).focus()
+  await expect(theirs).toHaveValue('By them and me')
+  const saved = entrySaved(peer)
+  await peer.keyboard.press('ControlOrMeta+s')
+  await saved
+  await expect(theirs).toHaveValue('By them and me')
+  await expect(mine).toHaveValue('By them and me')
+})
+
 // A field of the entry that a colleague is in can't be clicked in, but the keyboard gets there
 const openClient = async (...pages) => {
   const inline_rows = ['First', 'Second'].map((title, sequence) => ({ title, slug: title.toLowerCase(), sequence, status: 'published' }))
