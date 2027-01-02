@@ -385,6 +385,38 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
       assert %{"a" => %{"fields" => [%{"at" => ["table_rows"], "value" => [%{"id" => 2}]}]}} = left
     end
 
+    # A list is told by the saved rows it is without, whoever took them out
+    test "keep one that a colleague had taken out, and has typed in since the session was lost", c do
+      [alice, bob] = c.saved
+      held = state(c.rows, [{c.list.([alice, bob], [bob]), by(:bob, 1)}])
+
+      typed =
+        {:set_field, "a",
+         ["block", {:at, "table_rows", {"sync_uid", "r1"}, []}, {:at, "vars", {"key", "name"}, []}, "value"], "Al", nil}
+
+      for {now, expected} <- [{[], []}, {[{typed, by(:bob, 2)}], [1, 2]}] do
+        {after_it, left} = late(held, state(c.rows, now), c.rows, pending: [c.list.([bob], [])], began: [])
+        assert names(after_it) == expected
+        assert Map.keys(left) == if(now == [], do: [], else: ["a"])
+      end
+    end
+
+    test "are without one whose text was saved as its editor had seen it, and have one that has another", c do
+      [alice, bob] = c.saved
+      names = fn rows, key -> Enum.map(rows, &Ops.identity_only(&1, key)) end
+      row = {:at, "table_rows", {"sync_uid", "r1"}, names.(c.saved, "table_rows")}
+      cell = [row, {:at, "vars", {"key", "name"}, names.(alice["vars"], "vars")}, "value"]
+      held = state(c.rows, [{{:set_field, "a", ["block" | cell], "Al", nil}, by(:bob, 1)}])
+      [%{vars: [name | cells]} = row | rows] = hd(c.rows).block.table_rows
+
+      for {saved, expected} <- [{"Al", [2]}, {"Alan", [1, 2]}] do
+        rows = [entry_block("a", 1, table_rows: [%{row | vars: [%{name | value: saved} | cells]} | rows])]
+        {after_it, left} = late(held, state(rows, []), rows, pending: [c.list.([alice, bob], [bob])], loaded: c.rows)
+        assert Enum.map(Recovery.shown(after_it, rows, ["a"])["a"]["table_rows"], & &1["id"]) == expected
+        assert Map.keys(left) == if(saved == "Al", do: [], else: ["a"])
+      end
+    end
+
     test "are without the ones their editor has taken out of a new block that a save has stored", c do
       cells = [%Var{id: 30, key: "name", type: :string, value: "Carol"}]
       rows = c.rows ++ [entry_block("n", 2, table_rows: [%TableRow{id: 3, sync_uid: "new", vars: cells}])]

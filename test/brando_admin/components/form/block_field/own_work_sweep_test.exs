@@ -18,7 +18,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   #
   # Who changed what last is kept here apart from `Ops`: by comparing the whole
   # field before and after each change. The changes are drawn by a fixed seed;
-  # `SWEEP=50` draws more.
+  # `SWEEP=1..50` draws more, and `SWEEP=17..17` one of them.
   use Brando.ConnCase, async: true
 
   alias Brando.Content.Block
@@ -32,6 +32,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   alias Brando.Galleries.GalleryObject
   alias Brando.Pages.Page
   alias Brando.ProposalFixtures, as: Fixtures
+  alias Brando.Test.EditorSequences
   alias Brando.Villain.Blocks
   alias Brando.Villain.Blocks.GalleryObjectOverride
   alias BrandoAdmin.Components.Form.BlockField
@@ -48,7 +49,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
             table same_cells same_rows entries region footnote fragment multi container)a
 
   # Galleries and slots for media hold the most that two can do together
-  @runs String.to_integer(System.get_env("SWEEP", "8"))
+  @runs 8
   @more_runs [gallery: 5, media: 3]
   @changes 9
 
@@ -92,14 +93,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   end
 
   for kind <- @kinds do
-    @tag kind: kind
+    @tag kind: kind, runs: EditorSequences.runs(1..(@runs * Keyword.get(@more_runs, kind, 1)))
     test "#{kind}: each account's draft has its own work, all of it and nothing else", c do
       problems =
-        for run <- 1..(@runs * Keyword.get(@more_runs, c.kind, 1)) do
+        for run <- c.runs do
           :rand.seed(:exsss, {:erlang.phash2(c.kind), run, 4})
           # A run is the same whatever came before it
           Process.put(:uids, {c.kind, run * 1000})
-          problems(c, run(c, accounts(run)), run)
+          for problem <- List.flatten([problems(c, run(c, accounts(run)), run)]), do: {run, problem}
         end
 
       assert List.flatten(problems) == []
@@ -1691,9 +1692,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   defp over_unseen(c, {mine, theirs, how}, there) do
     hers = for ops <- [mine.had, mine.ops], do: leaves(%{c | rows: c.first_rows}, ops)
     [seen, hers, was, now] = leaves = hers ++ for(ops <- there, do: leaves(c, ops))
+    # Of two with one key she can have changed the other
+    one_value = not_told_apart(%{c | rows: c.first_rows}, c.rows, was)
 
     for {{_uid, _address} = part, n} <- theirs.last,
         n >= 8,
+        part not in one_value,
         was[part] not in [seen[part], now[part]],
         not merged?(part, [mine.saved | leaves]) and not alike?(was[part]),
         # With the session gone nothing says of a value that is stored as ever that
@@ -1976,13 +1980,21 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
       again = leaves(%{c | rows: stored}, made_again(stored, left, state.ops))
       [again, was] = for leaves <- [again, state.was], do: Map.drop(leaves, not_told_apart(c, stored, leaves))
-      left = if what == :all, do: Enum.map(left, &"left when all is stored: #{inspect(&1, limit: 20)}"), else: []
+      left = if what == :all, do: Enum.reject(left, &one_of_two?/1), else: []
+      left = Enum.map(left, &"left when all is stored: #{inspect(&1, limit: 20)}")
 
       left ++
         differ("what is left when #{what} is stored", again, was) ++
         if(what == :all, do: more(c, state, stored), else: [])
     end
   end
+
+  # Two with one key are one value in a block that has moved. It is stored, and by the name one
+  # of them had nobody can tell: its editor gets it as what was in a row that is gone.
+  defp one_of_two?({{:rows_out, _uid, rows}, _authors}),
+    do: Enum.all?(rows, &match?({"vars", {"twin_id", _id}}, List.last(&1)))
+
+  defp one_of_two?(_work), do: false
 
   # A draft that is offered after all of it was saved gives nothing more, but for
   # what was in rows that were taken out
