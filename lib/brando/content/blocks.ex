@@ -2285,23 +2285,25 @@ defmodule Brando.Content.Blocks do
   (moved, say), a new block (written as it was built), and one whose version
   the save sets itself (a revision's working copy restores the revision's).
 
-  Run it in the save's transaction, after authorization. A save that writes
-  no block runs no query; one that does reads the written blocks' stamps,
-  refs and vars in a query each. The changeset comes back unchanged when no
-  written block is stale.
+  Run it in the save's transaction, after authorization and with the entry
+  locked. It locks every saved block that the save changes, moves or deletes,
+  which takes a query when there is one. The refs and vars of the written blocks
+  are read in a query each. The changeset comes back unchanged when no written
+  block is stale.
   """
   @spec sync_written_blocks(changeset) :: changeset
   def sync_written_blocks(%Changeset{data: %schema{}} = changeset) do
     fields = written_block_fields(schema, changeset)
 
-    written =
+    roots =
       for field <- fields,
           entry_block <- Changeset.get_change(changeset, field),
-          block <- written_blocks(Changeset.get_change(entry_block, :block)),
-          do: block
+          do: Changeset.get_change(entry_block, :block)
 
-    with [_ | _] <- written,
-         saved = saved_rows(written),
+    versions = roots |> Enum.flat_map(&saved_ids/1) |> lock_blocks()
+
+    with [_ | _] = written <- Enum.flat_map(roots, &written_blocks/1),
+         saved = saved_rows(written, versions),
          [_ | _] <- Enum.filter(written, &stale?(&1, saved)) do
       sync = &sync_stale(&1, saved)
       Enum.reduce(fields, changeset, &update_entry_blocks(&2, &1, sync))
@@ -2338,18 +2340,39 @@ defmodule Brando.Content.Blocks do
 
   defp written?(_block), do: false
 
+  # The ids of the saved blocks that the save changes, moves or deletes, with those in them
+  defp saved_ids(%Changeset{action: action, data: block}) when action in [:replace, :delete], do: saved_ids(block)
+
+  defp saved_ids(%Changeset{data: %{id: id}, changes: changes}) when changes != %{},
+    do: [id | changes |> Map.get(:children, []) |> Enum.flat_map(&saved_ids/1)]
+
+  defp saved_ids(%Block{id: id, children: children}),
+    do: [id | if(is_list(children), do: Enum.flat_map(children, &saved_ids/1), else: [])]
+
+  defp saved_ids(_unchanged), do: []
+
+  # Locked for the same reason as in `sync_blocks_to/2`, and in the same order. Gives the
+  # module version each of them is at.
+  defp lock_blocks(ids) do
+    case Enum.reject(ids, &is_nil/1) do
+      [] ->
+        %{}
+
+      ids ->
+        locked = from(b in Block, where: b.id in ^ids, order_by: b.id, lock: "FOR NO KEY UPDATE")
+        Map.new(Repo.all(from(b in locked, select: {b.id, b.module_version})))
+    end
+  end
+
   # The written blocks as they are saved now, by id
-  defp saved_rows(blocks) do
+  defp saved_rows(blocks, versions) do
     ids = Enum.map(blocks, & &1.data.id)
-    # Locked for the same reason as in `sync_blocks_to/2`
-    locked = from(b in Block, where: b.id in ^ids, order_by: b.id, lock: "FOR NO KEY UPDATE")
-    stamps = Repo.all(from(b in locked, select: {b.id, b.module_version}))
     refs = Repo.all(from(r in Ref, where: r.block_id in ^ids, order_by: [asc: :sequence, asc: :id]))
     vars = Repo.all(from(v in Var, where: v.block_id in ^ids, order_by: [asc: :sequence, asc: :id]))
     refs = Enum.group_by(refs, & &1.block_id)
     vars = Enum.group_by(vars, & &1.block_id)
 
-    Map.new(stamps, fn {id, version} ->
+    Map.new(versions, fn {id, version} ->
       {id, %{module_version: version, refs: Map.get(refs, id, []), vars: Map.get(vars, id, [])}}
     end)
   end

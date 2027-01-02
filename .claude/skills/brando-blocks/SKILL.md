@@ -725,7 +725,10 @@ blocks are queued for re-render.
   claiming it is current.
 - **An entry save writes onto the saved rows of the blocks whose form copy is stale.**
   `Blocks.sync_written_blocks/1` runs in `Brando.Query.Mutations`'
-  `create_with_changeset`/`update_with_changeset`, after authorization. A
+  `create_with_changeset`/`update_with_changeset`, after authorization and with
+  the entry locked. It locks the saved blocks that the save changes, moves or
+  deletes, in the order of their ids: whoever locks several rows takes the entry
+  first, then its blocks by id, or two saves end each other. A
   saved block whose refs or vars the save writes is stale when its saved
   `module_version`, refs or vars differ from the changeset's data (timestamps
   aside); the stamp against the module's version is not the test (equal
@@ -740,8 +743,9 @@ blocks are queued for re-render.
   `update_with_changeset` queues the entry's render after commit when the
   sync changed the changeset. A current block is written as the form sends
   it. Left alone: new blocks, blocks only moved, and blocks whose
-  `module_version` the save sets (a revision's working copy). Three queries
-  per save that writes blocks, none without.
+  `module_version` the save sets (a revision's working copy). One query to lock
+  when a saved block is changed, moved or deleted, and two more when refs or
+  vars are written.
 
 ### Classifying a pending module change
 

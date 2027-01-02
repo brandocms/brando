@@ -222,8 +222,9 @@ defmodule Brando.Query.Mutations do
          changeset <- set_action(changeset, :update),
          :ok <- Boundary.change(user, Keyword.get(opts, :action, :update), changeset),
          :ok <- ContentBlocks.guard_added_modules(changeset),
-         {changeset, resynced?} = sync_written_blocks(changeset),
+         # The entry before its blocks, as whatever else writes both
          lock_row(module, changeset.data.id),
+         {changeset, resynced?} = sync_written_blocks(changeset),
          {:ok, entry} <- Query.update(changeset),
          stored = stored_entry(module, entry.id, preloads),
          {entry, changeset} = with_saved_publishing(entry, changeset, stored),

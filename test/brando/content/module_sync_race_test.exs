@@ -1,6 +1,6 @@
 defmodule Brando.Content.ModuleSyncRaceTest do
-  # Two saves that bring a new variable of a module to a block of it, each on its own
-  # connection: whichever comes first, the block gets one.
+  # Two saves of one entry, or of an entry and a module its blocks are of, each on its own
+  # connection: neither stops the other, and a new variable of the module is added once.
   # Not async: commits outside the sandbox
   use ExUnit.Case, async: false
 
@@ -8,6 +8,7 @@ defmodule Brando.Content.ModuleSyncRaceTest do
   import Brando.Test.Contention, only: [commit: 1, hold: 1, pause: 2, resume: 1, waiter: 1]
   import Ecto.Query, only: [from: 2]
 
+  alias Brando.Content.Block
   alias Brando.Content.BlockPreloads
   alias Brando.Content.Blocks
   alias Brando.Content.Var
@@ -18,6 +19,7 @@ defmodule Brando.Content.ModuleSyncRaceTest do
   alias Ecto.Adapters.SQL.Sandbox
 
   @title %{"type" => "string", "key" => "title", "label" => "Title", "value" => "Stored"}
+  @reads_vars ~s|FROM "content_vars" AS c0 WHERE (c0."block_id" = ANY|
   @added %{"type" => "string", "key" => "added", "label" => "Added", "value" => "Added"}
 
   setup do
@@ -39,7 +41,7 @@ defmodule Brando.Content.ModuleSyncRaceTest do
 
   for {moment, query} <- [
         {"has written it", ~s|INSERT INTO "content_vars"|},
-        {"has read the block", ~s|FROM "content_vars" AS c0 WHERE (c0."block_id" = ANY|}
+        {"has read the block", @reads_vars}
       ] do
     test "a save of the module as one of an entry that has fetched the variable #{moment}", c do
       entry = pause(fn -> save_entry(c) end, unquote(query))
@@ -50,16 +52,37 @@ defmodule Brando.Content.ModuleSyncRaceTest do
     end
   end
 
+  # The one takes the block before it writes the entry, the other only writes it
+  test "a save of an entry with a variable changed as one that only switches the block off", c do
+    typed = pause(fn -> save_entry(c) end, @reads_vars)
+    switched = waiter(fn -> save_entry(c, %{"active" => false}) end)
+    assert {:ok, _page} = resume(typed)
+    assert {:ok, _page} = Task.await(switched, 30_000)
+    assert keys(c) == ~w(title added)
+    refute Repo.get!(Block, c.block_id).active
+  end
+
+  # A save writes the blocks in their new order, and a module's goes by their IDs
+  test "a save of an entry that only moves blocks as one of their module", c do
+    c = container!(c)
+    [first, second] = c.block_ids
+    children = for {id, place} <- Enum.with_index([second, first]), do: %{"id" => id, "sequence" => place}
+    moved = pause(fn -> save_entry(c, %{"children" => children}) end, ~s|UPDATE "content_blocks" SET "sequence"|)
+    synced = waiter(fn -> Blocks.sync_blocks(c.block_ids, c.module.id) end)
+    assert {:ok, _page} = resume(moved)
+    assert Enum.sort(Task.await(synced, 30_000)) == c.block_ids
+    assert Repo.all(from(b in Block, where: b.id in ^c.block_ids, order_by: b.sequence, select: b.id)) == [second, first]
+  end
+
   # As "Fetch missing vars" adds it to the form
-  defp save_entry(c) do
-    block = %{"id" => to_string(c.block_id), "vars" => [%{"id" => to_string(c.title_id)}, @added]}
-    [entry_block] = c.page.entry_blocks
+  defp save_entry(c), do: save_entry(c, %{"vars" => [%{"id" => to_string(c.title_id)}, @added]})
+
+  defp save_entry(%{page: %{entry_blocks: [entry_block]}} = c, params) do
+    params = %{"block" => Map.put(params, "id", entry_block.block_id)}
 
     c.page
     |> Page.changeset(%{}, c.user)
-    |> Ecto.Changeset.put_assoc(:entry_blocks, [
-      Page.Blocks.changeset(entry_block, %{"block" => block}, c.user.id, true)
-    ])
+    |> Ecto.Changeset.put_assoc(:entry_blocks, [Page.Blocks.changeset(entry_block, params, c.user.id, true)])
     |> Brando.Pages.update_page(c.user)
   end
 
@@ -79,8 +102,23 @@ defmodule Brando.Content.ModuleSyncRaceTest do
     Repo.insert!(%Page.Blocks{entry_id: page.id, block_id: block.id, sequence: 0})
     Repo.delete!(Enum.find(block.vars, &(&1.key == "added")))
 
-    page = Page |> Repo.get!(page.id) |> Repo.preload(BlockPreloads.for_schema(Page))
+    page = load(page)
     [%{block: %{vars: [title]}}] = page.entry_blocks
     %{user: user, module: module, page: page, block_id: block.id, title_id: title.id}
   end
+
+  # The page with two blocks of the module in a container instead
+  defp container!(c) do
+    block = %{"type" => "module", "module_id" => c.module.id, "source" => to_string(Page.Blocks), "vars" => [@title]}
+    children = for place <- 0..1, do: Map.merge(block, %{"uid" => Brando.Utils.generate_uid(), "sequence" => place})
+    params = %{"uid" => Brando.Utils.generate_uid(), "type" => "container", "source" => to_string(Page.Blocks)}
+
+    container =
+      %Block{} |> Block.recursive_block_changeset(Map.put(params, "children", children), c.user) |> Repo.insert!()
+
+    Repo.update_all(from(j in Page.Blocks, where: j.entry_id == ^c.page.id), set: [block_id: container.id])
+    Map.merge(c, %{page: load(c.page), block_ids: container.children |> Enum.map(& &1.id) |> Enum.sort()})
+  end
+
+  defp load(page), do: Page |> Repo.get!(page.id) |> Repo.preload(BlockPreloads.for_schema(Page))
 end
