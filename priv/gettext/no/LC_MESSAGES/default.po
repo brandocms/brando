@@ -1121,10 +1121,20 @@ msgstr "%{name} slettet denne siden."
 msgid "%{name} edited this module on %{when}, after it was last applied. The release changes it too. It isn’t applied until you choose which version to keep."
 msgstr "%{name} endret denne modulen %{when}, etter at den sist ble tatt i bruk. Releasen endrer den også. Den tas ikke i bruk før du velger hvilken versjon som skal beholdes."
 
+#: lib/brando_admin/components/form/tab_notice.ex
+#, elixir-autogen, elixir-format
+msgid "%{name} has deleted this %{type}."
+msgstr "%{name} har slettet dette innholdet."
+
 #: lib/brando_admin/live/frontend_edit/editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{name} has this page open in the admin"
 msgstr "%{name} har denne siden åpen i administrasjonen"
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "%{name} has unsaved changes"
+msgstr "%{name} har ulagrede endringer"
 
 #: lib/brando/notes/mention_email.ex
 #, elixir-autogen, elixir-format
@@ -1393,6 +1403,36 @@ msgstr "%{used} brukt i forslaget · %{free} ikke brukt"
 #, elixir-autogen, elixir-format
 msgid "%{version} is deployed"
 msgstr "%{version} er publisert"
+
+#: lib/brando_admin/components/form/refused.ex
+#, elixir-autogen, elixir-format
+msgid "%{what} in “%{block}”"
+msgstr "%{what} i «%{block}»"
+
+#: lib/brando_admin/components/form/refused.ex
+#, elixir-autogen, elixir-format
+msgid "%{what} in “%{block}” (%{place})"
+msgstr "%{what} i «%{block}» (%{place})"
+
+#: lib/brando_admin/components/form/refused.ex
+#, elixir-autogen, elixir-format
+msgid "%{what} is empty."
+msgstr "%{what} mangler."
+
+#: lib/brando_admin/components/form/refused.ex
+#, elixir-autogen, elixir-format
+msgid "%{what} is empty: %{name} emptied it."
+msgstr "%{what} mangler: %{name} tømte feltet."
+
+#: lib/brando_admin/components/form/refused.ex
+#, elixir-autogen, elixir-format
+msgid "%{what}: %{wrong} (last changed by %{name})"
+msgstr "%{what}: %{wrong} (sist endret av %{name})"
+
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "%{what}: choose one."
+msgstr "%{what}: velg én."
 
 #: lib/brando_admin/components/form/input/form_fields.ex
 #, elixir-autogen, elixir-format
@@ -4143,6 +4183,7 @@ msgstr "Beste treff"
 #: lib/brando_admin/components/form/block_field.ex
 #: lib/brando_admin/components/form/drafts.ex
 #: lib/brando_admin/components/form/notes_drawer.ex
+#: lib/brando_admin/components/form/refused.ex
 #: lib/brando_admin/components/form/typed_over.ex
 #: lib/brando_admin/components/form/var_layout.ex
 #: lib/brando_admin/components/impact_visual.ex
@@ -4798,11 +4839,6 @@ msgstr "Kan ikke leses"
 #, elixir-autogen, elixir-format
 msgid "Cannot be verified"
 msgstr "Kan ikke bekreftes"
-
-#: lib/brando_admin/components/form.ex
-#, elixir-autogen, elixir-format
-msgid "Cannot open Live Preview with errors in form. Please correct marked fields and try again<br><br>Fields marked invalid:"
-msgstr "Kan ikke åpne Live Preview med feil i skjemaet. Vennligst rett markerte felter og prøv igjen<br><br>Ugyldige felter:"
 
 #: lib/brando_admin/components/form.ex
 #, elixir-autogen, elixir-format
@@ -6486,6 +6522,11 @@ msgstr "Kopier signeringshemmeligheten nå"
 #, elixir-autogen, elixir-format
 msgid "Copy to clipboard"
 msgstr "Kopier til utklippstavle"
+
+#: lib/brando_admin/components/form/tab_notice.ex
+#, elixir-autogen, elixir-format
+msgid "Copy what you need."
+msgstr "Kopier det du trenger."
 
 #: lib/brando_admin/live/sites/asset_live.ex
 #, elixir-autogen, elixir-format
@@ -9302,11 +9343,6 @@ msgstr "Feil ved kopiering"
 msgid "Error while creating image sizes"
 msgstr "Feil ved oppretting av bildestørrelse"
 
-#: lib/brando_admin/components/form.ex
-#, elixir-autogen, elixir-format
-msgid "Error while saving form. Please correct marked fields and resubmit<br><br>Fields marked invalid:"
-msgstr "Feil ved lagring av skjema. Rett merkede felt og send inn på nytt<br><br>Felt som er ugyldige:"
-
 #: lib/brando_admin/live/sites/seo_live.ex
 #, elixir-autogen, elixir-format
 msgid "Errors"
@@ -11583,6 +11619,16 @@ msgstr "Den kan ikke lagres slik den er: %{errors}"
 msgid "It cannot be updated: %{error}"
 msgstr "Den kan ikke oppdateres: %{error}"
 
+#: lib/brando_admin/components/form/tab_notice.ex
+#, elixir-autogen, elixir-format
+msgid "It can’t be saved any more. Copy what you need."
+msgstr "Det kan ikke lagres lenger. Kopier det du trenger."
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "It can’t go back by itself. Copy what you need."
+msgstr "Det kan ikke legges tilbake av seg selv. Kopier det du trenger."
+
 #: lib/brando_admin/live_view/listing/hooks.ex
 #, elixir-autogen, elixir-format
 msgid "It could not be changed."
@@ -11693,6 +11739,11 @@ msgid "It is used in one place: %{places}."
 msgid_plural "It is used in %{count} places: %{places}."
 msgstr[0] "Brukt ett sted: %{places}."
 msgstr[1] "Brukt på %{count} steder: %{places}."
+
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "It isn’t saved yet"
+msgstr "Det er ikke lagret ennå"
 
 #: lib/brando_admin/live/sites/mcp_live.ex
 #, elixir-autogen, elixir-format
@@ -16281,6 +16332,11 @@ msgstr "Andre vertsnøkler ble godtatt etter testen. Test tilkoblingen på nytt.
 #, elixir-autogen, elixir-format
 msgid "Other languages"
 msgstr "Andre språk"
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Others have unsaved changes"
+msgstr "Andre har ulagrede endringer"
 
 #: lib/brando_admin/components/form/input/rich_text_labels.ex
 #, elixir-autogen, elixir-format
@@ -21422,6 +21478,11 @@ msgstr "Noen andre endret %{fields} mens du var borte"
 
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen, elixir-format
+msgid "Somebody else has unsaved changes"
+msgstr "Noen andre har ulagrede endringer"
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
 msgid "Somebody else took out what you were writing in"
 msgstr "Noen andre fjernet det du skrev i"
 
@@ -21435,6 +21496,11 @@ msgstr "Noen"
 #, elixir-autogen, elixir-format
 msgid "Someone is mentioned in a note."
 msgstr "Noen nevnes i et notat."
+
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "Something in the entry can’t be saved as it is, and the form can’t tell what."
+msgstr "Noe i oppføringen kan ikke lagres slik det er, og skjemaet kan ikke si hva."
 
 #: lib/brando_admin/live/sites/seo_live.ex
 #, elixir-autogen, elixir-format
@@ -23359,6 +23425,11 @@ msgstr "Reglene kunne ikke lagres."
 
 #: lib/brando_admin/components/form.ex
 #, elixir-autogen, elixir-format
+msgid "The preview can’t be shown yet"
+msgstr "Forhåndsvisningen kan ikke vises ennå"
+
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
 msgid "The preview was missing some changes, so it was refreshed."
 msgstr "Forhåndsvisningen manglet noen endringer, så den ble oppdatert."
 
@@ -24172,6 +24243,11 @@ msgstr "Tredjedel – 4 enheter"
 
 msgid "This %{singular}"
 msgstr "Denne %{singular}"
+
+#: lib/brando_admin/components/form/tab_notice.ex
+#, elixir-autogen, elixir-format
+msgid "This %{type} is deleted."
+msgstr "Dette innholdet er slettet."
 
 #: lib/brando_admin/live/mcp/consent_live.ex
 #, elixir-autogen, elixir-format
@@ -25702,6 +25778,11 @@ msgstr "Ulagrede endringer fra %{name}"
 msgid "Unsaved changes by another user"
 msgstr "Ulagrede endringer fra en annen bruker"
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Unsaved changes in the other tab"
+msgstr "Ulagrede endringer i den andre fanen"
+
 #: lib/brando_admin/components/form/input/rich_text_labels.ex
 #, elixir-autogen, elixir-format
 msgid "Unsupported content was converted to text. Footnotes from another entry need to be added here."
@@ -26823,6 +26904,11 @@ msgstr "Det som er lagret, og det du hadde skrevet."
 msgid "What is this group for?"
 msgstr "Hva skal denne gruppen brukes til?"
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "What some of this was in is gone"
+msgstr "Noe av dette sto i noe som er borte"
+
 #: lib/brando_admin/live/sites/seo_live.ex
 #, elixir-autogen, elixir-format
 msgid "What the AI reads"
@@ -26852,6 +26938,11 @@ msgstr "Hva nettstedet lagrer, målt én gang om dagen, og forespørslene denne 
 #, elixir-autogen, elixir-format
 msgid "What the target holds changed since this page showed it. Look at the current list before you confirm."
 msgstr "Innholdet på målet er endret etter at denne siden viste det. Se på den gjeldende listen før du bekrefter."
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "What this was in is gone"
+msgstr "Det dette sto i, er borte"
 
 #: lib/brando_admin/live/forms/inbox_live.ex
 #, elixir-autogen, elixir-format
@@ -27257,10 +27348,20 @@ msgstr "Du er logget inn som %{email}. Når du logger ut, avsluttes økten i den
 msgid "You can disconnect it at any time, under Security → Connected apps."
 msgstr "Du kan koble det fra når som helst, under Sikkerhet → Tilkoblede apper."
 
+#: lib/brando_admin/components/form/tab_notice.ex
+#, elixir-autogen, elixir-format
+msgid "You can go on writing and save: it is among the deleted ones, and can be restored from there."
+msgstr "Du kan skrive videre og lagre: det ligger blant de slettede, og kan gjenopprettes derfra."
+
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format
 msgid "You can grant permissions you hold in this scope. Unavailable permissions are locked."
 msgstr "Du kan gi tillatelser du selv har i dette området. Utilgjengelige tillatelser er låst."
+
+#: lib/brando_admin/components/form/tab_notice.ex
+#, elixir-autogen, elixir-format
+msgid "You can no longer change this %{type}."
+msgstr "Du kan ikke lenger endre dette innholdet."
 
 #: lib/brando_admin/components/form/input/entries.ex
 #, elixir-autogen, elixir-format
@@ -28169,6 +28270,11 @@ msgstr "i papirkurven her"
 #, elixir-autogen, elixir-format
 msgid "insert"
 msgstr "sett inn"
+
+#: lib/brando_admin/components/form/refused.ex
+#, elixir-autogen, elixir-format
+msgid "is empty"
+msgstr "mangler"
 
 msgid "is invalid"
 msgstr "er ugyldig"

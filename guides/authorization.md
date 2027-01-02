@@ -299,7 +299,10 @@ With groups every event, patch and message checks the view's requirement again. 
 legacy mode every event, patch and `authorization_changed` broadcast reads the
 account and its site: a lowered role ends the view's process, so it rejoins at the
 stored role and its forms recover what was typed, and a site no longer enterable
-sends the view to the access-denied page. Compiling a HEEx
+sends the view to the access-denied page. An entry's form stays on the screen in both
+modes when its editor may not change the entry any more: what they have written can be
+text that is nowhere else. It is closed, says so, and its text can be copied; the process
+behind it takes no event and no message any more. Compiling a HEEx
 template while planning a module import takes a Superuser read at that moment, in
 both modes. In a custom view, decide with `Boundary.authorize/3`, or the helpers
 built on it such as `Brando.Users.superuser?/1`, rather than an assign set at mount.

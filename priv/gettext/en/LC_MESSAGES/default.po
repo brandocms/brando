@@ -1121,9 +1121,19 @@ msgstr ""
 msgid "%{name} edited this module on %{when}, after it was last applied. The release changes it too. It isn’t applied until you choose which version to keep."
 msgstr ""
 
+#: lib/brando_admin/components/form/tab_notice.ex
+#, elixir-autogen, elixir-format
+msgid "%{name} has deleted this %{type}."
+msgstr ""
+
 #: lib/brando_admin/live/frontend_edit/editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{name} has this page open in the admin"
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "%{name} has unsaved changes"
 msgstr ""
 
 #: lib/brando/notes/mention_email.ex
@@ -1392,6 +1402,36 @@ msgstr ""
 #: lib/brando/workers/ssg_deploy.ex
 #, elixir-autogen, elixir-format
 msgid "%{version} is deployed"
+msgstr ""
+
+#: lib/brando_admin/components/form/refused.ex
+#, elixir-autogen, elixir-format
+msgid "%{what} in “%{block}”"
+msgstr ""
+
+#: lib/brando_admin/components/form/refused.ex
+#, elixir-autogen, elixir-format
+msgid "%{what} in “%{block}” (%{place})"
+msgstr ""
+
+#: lib/brando_admin/components/form/refused.ex
+#, elixir-autogen, elixir-format
+msgid "%{what} is empty."
+msgstr ""
+
+#: lib/brando_admin/components/form/refused.ex
+#, elixir-autogen, elixir-format
+msgid "%{what} is empty: %{name} emptied it."
+msgstr ""
+
+#: lib/brando_admin/components/form/refused.ex
+#, elixir-autogen, elixir-format
+msgid "%{what}: %{wrong} (last changed by %{name})"
+msgstr ""
+
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "%{what}: choose one."
 msgstr ""
 
 #: lib/brando_admin/components/form/input/form_fields.ex
@@ -4143,6 +4183,7 @@ msgstr ""
 #: lib/brando_admin/components/form/block_field.ex
 #: lib/brando_admin/components/form/drafts.ex
 #: lib/brando_admin/components/form/notes_drawer.ex
+#: lib/brando_admin/components/form/refused.ex
 #: lib/brando_admin/components/form/typed_over.ex
 #: lib/brando_admin/components/form/var_layout.ex
 #: lib/brando_admin/components/impact_visual.ex
@@ -4797,11 +4838,6 @@ msgstr ""
 #: lib/brando_admin/live/sites/block_audit_live.ex
 #, elixir-autogen, elixir-format
 msgid "Cannot be verified"
-msgstr ""
-
-#: lib/brando_admin/components/form.ex
-#, elixir-autogen, elixir-format
-msgid "Cannot open Live Preview with errors in form. Please correct marked fields and try again<br><br>Fields marked invalid:"
 msgstr ""
 
 #: lib/brando_admin/components/form.ex
@@ -6485,6 +6521,11 @@ msgstr ""
 #: lib/brando_admin/components/form/block/render.ex
 #, elixir-autogen, elixir-format
 msgid "Copy to clipboard"
+msgstr ""
+
+#: lib/brando_admin/components/form/tab_notice.ex
+#, elixir-autogen, elixir-format
+msgid "Copy what you need."
 msgstr ""
 
 #: lib/brando_admin/live/sites/asset_live.ex
@@ -9302,11 +9343,6 @@ msgstr ""
 msgid "Error while creating image sizes"
 msgstr ""
 
-#: lib/brando_admin/components/form.ex
-#, elixir-autogen, elixir-format
-msgid "Error while saving form. Please correct marked fields and resubmit<br><br>Fields marked invalid:"
-msgstr ""
-
 #: lib/brando_admin/live/sites/seo_live.ex
 #, elixir-autogen, elixir-format
 msgid "Errors"
@@ -11583,6 +11619,16 @@ msgstr ""
 msgid "It cannot be updated: %{error}"
 msgstr ""
 
+#: lib/brando_admin/components/form/tab_notice.ex
+#, elixir-autogen, elixir-format
+msgid "It can’t be saved any more. Copy what you need."
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "It can’t go back by itself. Copy what you need."
+msgstr ""
+
 #: lib/brando_admin/live_view/listing/hooks.ex
 #, elixir-autogen, elixir-format
 msgid "It could not be changed."
@@ -11693,6 +11739,11 @@ msgid "It is used in one place: %{places}."
 msgid_plural "It is used in %{count} places: %{places}."
 msgstr[0] ""
 msgstr[1] ""
+
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "It isn’t saved yet"
+msgstr ""
 
 #: lib/brando_admin/live/sites/mcp_live.ex
 #, elixir-autogen, elixir-format
@@ -16280,6 +16331,11 @@ msgstr ""
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
 msgid "Other languages"
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Others have unsaved changes"
 msgstr ""
 
 #: lib/brando_admin/components/form/input/rich_text_labels.ex
@@ -21422,6 +21478,11 @@ msgstr ""
 
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen, elixir-format
+msgid "Somebody else has unsaved changes"
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
 msgid "Somebody else took out what you were writing in"
 msgstr ""
 
@@ -21434,6 +21495,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/notifications_live.ex
 #, elixir-autogen, elixir-format
 msgid "Someone is mentioned in a note."
+msgstr ""
+
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "Something in the entry can’t be saved as it is, and the form can’t tell what."
 msgstr ""
 
 #: lib/brando_admin/live/sites/seo_live.ex
@@ -23357,6 +23423,11 @@ msgstr ""
 
 #: lib/brando_admin/components/form.ex
 #, elixir-autogen, elixir-format
+msgid "The preview can’t be shown yet"
+msgstr ""
+
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
 msgid "The preview was missing some changes, so it was refreshed."
 msgstr ""
 
@@ -24169,6 +24240,11 @@ msgid "Third — 4 units"
 msgstr ""
 
 msgid "This %{singular}"
+msgstr ""
+
+#: lib/brando_admin/components/form/tab_notice.ex
+#, elixir-autogen, elixir-format
+msgid "This %{type} is deleted."
 msgstr ""
 
 #: lib/brando_admin/live/mcp/consent_live.ex
@@ -25700,6 +25776,11 @@ msgstr ""
 msgid "Unsaved changes by another user"
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Unsaved changes in the other tab"
+msgstr ""
+
 #: lib/brando_admin/components/form/input/rich_text_labels.ex
 #, elixir-autogen, elixir-format
 msgid "Unsupported content was converted to text. Footnotes from another entry need to be added here."
@@ -26821,6 +26902,11 @@ msgstr ""
 msgid "What is this group for?"
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "What some of this was in is gone"
+msgstr ""
+
 #: lib/brando_admin/live/sites/seo_live.ex
 #, elixir-autogen, elixir-format
 msgid "What the AI reads"
@@ -26849,6 +26935,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "What the target holds changed since this page showed it. Look at the current list before you confirm."
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "What this was in is gone"
 msgstr ""
 
 #: lib/brando_admin/live/forms/inbox_live.ex
@@ -27255,9 +27346,19 @@ msgstr ""
 msgid "You can disconnect it at any time, under Security → Connected apps."
 msgstr ""
 
+#: lib/brando_admin/components/form/tab_notice.ex
+#, elixir-autogen, elixir-format
+msgid "You can go on writing and save: it is among the deleted ones, and can be restored from there."
+msgstr ""
+
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format
 msgid "You can grant permissions you hold in this scope. Unavailable permissions are locked."
+msgstr ""
+
+#: lib/brando_admin/components/form/tab_notice.ex
+#, elixir-autogen, elixir-format
+msgid "You can no longer change this %{type}."
 msgstr ""
 
 #: lib/brando_admin/components/form/input/entries.ex
@@ -28167,6 +28268,11 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "insert"
 msgstr "insert"
+
+#: lib/brando_admin/components/form/refused.ex
+#, elixir-autogen, elixir-format
+msgid "is empty"
+msgstr ""
 
 msgid "is invalid"
 msgstr ""
