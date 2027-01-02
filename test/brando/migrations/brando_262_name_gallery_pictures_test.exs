@@ -172,8 +172,6 @@ defmodule Brando.Migrations.Brando262RepeatedKeysTest do
       assert named(cells) == [{"name__2", "first cell"}, {"name", "last cell"}]
     end
 
-    %{entry_blocks: [_liquid, heex]} = load(c.page)
-    Repo.delete!(heex)
     {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
 
     for value <- ["first cell", "last cell"],

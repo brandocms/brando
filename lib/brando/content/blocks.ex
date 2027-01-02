@@ -2247,9 +2247,9 @@ defmodule Brando.Content.Blocks do
     do: Brando.Content.SharedLibrary.get_for_current_tenant(:module, module_id, :shared)
 
   # The blocks are read once they are locked: another save can be giving one of them the
-  # variable this one would add.
+  # variable this one would add. Rows that refer to a block don't wait for this lock.
   defp sync_blocks_to(block_ids, module) do
-    locked = from(b in Block, where: b.id in ^block_ids, order_by: b.id, lock: "FOR UPDATE")
+    locked = from(b in Block, where: b.id in ^block_ids, order_by: b.id, lock: "FOR NO KEY UPDATE")
     blocks = from(b in locked, preload: [:vars, refs: ^Ref.preloads()])
     {:ok, synced} = Repo.transaction(fn -> blocks |> Repo.all() |> sync_loaded_blocks(module) end)
     synced
@@ -2342,7 +2342,7 @@ defmodule Brando.Content.Blocks do
   defp saved_rows(blocks) do
     ids = Enum.map(blocks, & &1.data.id)
     # Locked for the same reason as in `sync_blocks_to/2`
-    locked = from(b in Block, where: b.id in ^ids, order_by: b.id, lock: "FOR UPDATE")
+    locked = from(b in Block, where: b.id in ^ids, order_by: b.id, lock: "FOR NO KEY UPDATE")
     stamps = Repo.all(from(b in locked, select: {b.id, b.module_version}))
     refs = Repo.all(from(r in Ref, where: r.block_id in ^ids, order_by: [asc: :sequence, asc: :id]))
     vars = Repo.all(from(v in Var, where: v.block_id in ^ids, order_by: [asc: :sequence, asc: :id]))
