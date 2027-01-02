@@ -126,6 +126,26 @@ defmodule BrandoAdmin.TypedAtOnceTest do
 
   # LiveView can send his text once more as he leaves it
   for place <- @places do
+    # He has seen what is there, and the session has made nothing of his all the same: it was
+    # changed twice since his page was compared with it
+    @tag place: place
+    test "what was on its way in a #{place} when a colleague's came and went goes in", %{place: place} = c do
+      {a, b} = editors(c)
+      {form, path} = input(a.html, place, 0)
+      was = script_shows(a, place)
+
+      {a, b} =
+        EditorTab.late(b, fn ->
+          b = type(b, place, "Bob 1", behind: true)
+          a = a |> type(place, "Ann 1") |> heard() |> EditorTab.type(form, path, was) |> heard()
+          {a, b}
+        end)
+
+      {a, b} = {heard(a), heard(b)}
+      shows?([a, b], place, "Bob 1")
+      refute asked?(b)
+    end
+
     @tag place: place
     test "what was refused in a #{place} stays out when something beside it changes, and he leaves it",
          %{place: place} = c do

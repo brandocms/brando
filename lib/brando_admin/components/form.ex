@@ -7913,8 +7913,8 @@ defmodule BrandoAdmin.Components.Form do
   # `take` makes the edit that an event brings of what was typed in `unstored`, unless a
   # colleague has another text there that its editor hasn't seen. The session can have that
   # before this form does, and makes nothing of the edit then (`compared/2`). What was typed
-  # goes the way of what comes late, and its editor is offered theirs. Where no draft can be
-  # stored nothing would keep it, and the last one stays.
+  # goes the way of what comes late: it is compared again, and its editor offered theirs.
+  # Where no draft can be stored nothing would keep it, and the last one stays.
   defp take_typed(socket, unstored, take) do
     if unstored && SharedText.header(socket),
       do: take_seen(socket, unstored, take),
@@ -7923,9 +7923,10 @@ defmodule BrandoAdmin.Components.Form do
 
   defp take_seen(socket, %{"inputs" => inputs} = unstored, take) do
     typed = %{holds: Enum.flat_map(inputs, &TypedInput.read(&1, socket.assigns.singular, nil))}
-    socket = if unseen?(socket, typed), do: socket, else: take.(%{compared: in_row(socket, typed)})
+    compared = in_row(socket, typed)
+    socket = if unseen?(socket, typed), do: socket, else: take.(%{compared: compared})
 
-    if unseen?(socket, typed),
+    if unseen?(socket, typed) or (in_row(socket, typed) != compared and lost?(socket, typed)),
       do: {:ok, elem(handle_event("unstored", unstored, socket), 1)},
       else: {:taken, socket}
   end
@@ -7935,6 +7936,14 @@ defmodule BrandoAdmin.Components.Form do
     Enum.any?(typed, fn input ->
       placed = placed(socket, input)
       placed.named? and match?({:by, author, _value} when author != nil, changed_since(socket, placed, %{}))
+    end)
+  end
+
+  # Another has made a change, and what there is now its editor can have seen before
+  defp lost?(socket, %{holds: typed}) do
+    Enum.any?(typed, fn input ->
+      placed = placed(socket, input)
+      placed.named? and not typed_in?(socket, placed)
     end)
   end
 
