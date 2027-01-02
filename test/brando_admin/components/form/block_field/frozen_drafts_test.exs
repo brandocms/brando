@@ -245,7 +245,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.FrozenDraftsTest do
 
   test "work is written as it was" do
     now = Map.new(examples(), fn {name, ops} -> {name, ops |> state() |> written()} end)
-    if System.get_env("FREEZE"), do: File.write!(@path, Jason.encode!(now, pretty: true) <> "\n")
+    # A line for what each of them has in an example
+    if System.get_env("FREEZE"), do: Brando.Test.RecoveryDrafts.freeze!(@path, now, 2)
     for {name, work} <- read(), do: assert({name, now[name]} == {name, work})
     assert Map.keys(now) == Map.keys(read())
   end

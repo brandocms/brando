@@ -23,12 +23,11 @@ defmodule Brando.Drafts.FrozenDraftsTest do
 
   defp read(name), do: @dir |> Path.join(name <> ".json") |> File.read!() |> Jason.decode!()
 
-  # Whether `now` is the example `name`, as the database has it
-  defp assert_written(name, now) do
+  # Whether `now` is the example `name`, as the database has it. One that is written again
+  # has a line for each thing that is `depth` levels in.
+  defp assert_written(name, now, depth) do
     now = now |> Jason.encode!() |> Jason.decode!()
-
-    if System.get_env("FREEZE"),
-      do: @dir |> Path.join(name <> ".json") |> File.write!(Jason.encode!(now, pretty: true) <> "\n")
+    if System.get_env("FREEZE"), do: @dir |> Path.join(name <> ".json") |> RecoveryDrafts.freeze!(now, depth)
 
     assert now == read(name)
   end
@@ -76,7 +75,7 @@ defmodule Brando.Drafts.FrozenDraftsTest do
       end
 
     payload = %{"names" => Recovery.names(text), "actions" => Recovery.actions(text)[{1, "default"}]}
-    assert_written("entry", %{"edits" => written, "payload" => payload})
+    assert_written("entry", %{"edits" => written, "payload" => payload}, 3)
   end
 
   test "work in an entry's fields, rows and pictures is given back" do
@@ -172,7 +171,7 @@ defmodule Brando.Drafts.FrozenDraftsTest do
       store(first, [settled("title", 1)])
       store(next, [title("Went on", 2)], continues: first.id)
 
-      assert_written("drafts", dump(c, article))
+      assert_written("drafts", dump(c, article), 1)
     end
 
     defp dump(c, article) do
