@@ -8,6 +8,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.PictureBlock do
   alias BrandoAdmin.Components.Content
   alias BrandoAdmin.Components.Form.AltTextSuggestion
   alias BrandoAdmin.Components.Form.Block
+  alias BrandoAdmin.Components.Form.Chain
   alias BrandoAdmin.Components.Form.Input
   alias BrandoAdmin.LiveView.Form.ProcessingWatch
   alias Ecto.Changeset
@@ -214,7 +215,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.PictureBlock do
   def render(assigns) do
     ~H"""
     <div>
-      <.inputs_for :let={block_data} field={@block[:data]}>
+      <Chain.inputs_for :let={block_data} field={@block[:data]}>
         <div
           id={"block-#{@uid}-wrapper"}
           class="picture-block"
@@ -398,7 +399,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.PictureBlock do
             </:config>
           </Block.block>
         </div>
-      </.inputs_for>
+      </Chain.inputs_for>
     </div>
     """
   end

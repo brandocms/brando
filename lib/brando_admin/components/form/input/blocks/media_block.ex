@@ -7,6 +7,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.MediaBlock do
 
   alias BrandoAdmin.Components.Assets.MediaField
   alias BrandoAdmin.Components.Form.Block
+  alias BrandoAdmin.Components.Form.Chain
   alias BrandoAdmin.Components.Form.Primitives
   alias Ecto.Changeset
 
@@ -47,9 +48,9 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.MediaBlock do
   def render(%{block: %{data: %{type: type}}} = assigns) when type in ["media", :media] do
     ~H"""
     <div id={"block-#{@uid}-media-wrapper"} data-block-uid={@uid}>
-      <.inputs_for :let={block_data} field={@block[:data]}>
+      <Chain.inputs_for :let={block_data} field={@block[:data]}>
         <!-- Hidden inputs to preserve template data during form validation -->
-        <.inputs_for :let={template_picture} field={block_data[:template_picture]}>
+        <Chain.inputs_for :let={template_picture} field={block_data[:template_picture]}>
           <input type="hidden" name={template_picture[:title].name} value={template_picture[:title].value || ""} />
           <input type="hidden" name={template_picture[:credits].name} value={template_picture[:credits].value || ""} />
           <input type="hidden" name={template_picture[:alt].name} value={template_picture[:alt].value || ""} />
@@ -78,9 +79,9 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.MediaBlock do
             name={template_picture[:fetchpriority].name}
             value={to_string(template_picture[:fetchpriority].value)}
           />
-        </.inputs_for>
+        </Chain.inputs_for>
 
-        <.inputs_for :let={template_video} field={block_data[:template_video]}>
+        <Chain.inputs_for :let={template_video} field={block_data[:template_video]}>
           <input type="hidden" name={template_video[:title].name} value={template_video[:title].value || ""} />
           <input type="hidden" name={template_video[:poster].name} value={template_video[:poster].value || ""} />
           <input type="hidden" name={template_video[:autoplay].name} value={to_string(template_video[:autoplay].value)} />
@@ -99,9 +100,9 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.MediaBlock do
             name={template_video[:container_class].name}
             value={template_video[:container_class].value || ""}
           />
-        </.inputs_for>
+        </Chain.inputs_for>
 
-        <.inputs_for :let={template_file} field={block_data[:template_file]}>
+        <Chain.inputs_for :let={template_file} field={block_data[:template_file]}>
           <input type="hidden" name={template_file[:title].name} value={template_file[:title].value || ""} />
           <input type="hidden" name={template_file[:label].name} value={template_file[:label].value || ""} />
           <input type="hidden" name={template_file[:description].name} value={template_file[:description].value || ""} />
@@ -109,7 +110,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.MediaBlock do
           <input type="hidden" name={template_file[:target_blank].name} value={to_string(template_file[:target_blank].value)} />
           <input type="hidden" name={template_file[:download].name} value={to_string(template_file[:download].value)} />
           <input type="hidden" name={template_file[:config_target].name} value={template_file[:config_target].value || ""} />
-        </.inputs_for>
+        </Chain.inputs_for>
 
         <Block.block
           id={"block-#{@uid}-base"}
@@ -143,7 +144,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.MediaBlock do
             </div>
           </div>
         </Block.block>
-      </.inputs_for>
+      </Chain.inputs_for>
     </div>
     """
   end

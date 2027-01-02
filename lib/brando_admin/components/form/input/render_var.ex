@@ -14,8 +14,10 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
   alias BrandoAdmin.Components.Assets.ProviderVideoUpload
   alias BrandoAdmin.Components.Content
   alias BrandoAdmin.Components.Form.Block
+  alias BrandoAdmin.Components.Form.Chain
   alias BrandoAdmin.Components.Form.Input
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
+  alias BrandoAdmin.Components.Form.Kind
   alias BrandoAdmin.Components.Form.Primitives
   alias BrandoAdmin.LiveView.Form.ProcessingWatch
   alias Phoenix.HTML
@@ -748,7 +750,11 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
   defp present(value) when value in [nil, ""], do: nil
   defp present(value), do: to_string(value)
 
-  def render(assigns) do
+  # A switch has little in common with a colour
+  def render(%{type: type, should_render?: shown?, edit: edit} = assigns),
+    do: assigns |> render_var() |> Kind.of({type, shown?, edit})
+
+  defp render_var(assigns) do
     ~H"""
     <div
       id={@id}
@@ -1275,10 +1281,10 @@ defmodule BrandoAdmin.Components.Form.Input.RenderVar do
         publish={@publish}
       />
 
-      <.inputs_for :let={opt} field={@var[:options]}>
+      <Chain.inputs_for :let={opt} field={@var[:options]}>
         <Input.hidden_i18n field={opt[:label]} />
         <Input.hidden field={opt[:value]} id_prefix="hidden_opts" />
-      </.inputs_for>
+      </Chain.inputs_for>
     </div>
     """
   end

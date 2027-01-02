@@ -936,7 +936,20 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> assign(:manages_templates?, manages_templates?(assigns))
     |> assign_new(:source_locked, fn -> false end)
     |> assign_new(:source_url, fn -> nil end)
+    |> assign_new(:kinds, fn -> kinds(entry_blocks) end)
   end
+
+  # The modules that are worth telling apart (`Kind`): those of three blocks or more. What
+  # the blocks of two modules have in common is about what a block has of its own.
+  defp kinds(entry_blocks) do
+    frequencies = entry_blocks |> Enum.map(& &1.block) |> modules() |> Enum.frequencies()
+    for {{_origin, id} = module, count} <- frequencies, id != nil and count > 2, do: module
+  end
+
+  defp modules(blocks) when is_list(blocks),
+    do: Enum.flat_map(blocks, &[{&1.module_origin || :local, &1.module_id} | modules(&1.children)])
+
+  defp modules(_not_loaded), do: []
 
   ## Drawn in turn
   #
@@ -4652,6 +4665,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
               parent_uid={}
               parent_path={[]}
               module_set={@module_set}
+              kinds={@kinds}
               entry={@entry}
               form={entry_block_form}
               form_id={@form_id}
@@ -5009,6 +5023,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
               parent_uid={}
               parent_path={[]}
               module_set={@module_set}
+              kinds={@kinds}
               entry={@entry}
               form={entry_block_form}
               form_id={@form_id}

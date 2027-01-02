@@ -7,6 +7,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.VideoBlock do
   alias BrandoAdmin.Components.Assets.ProviderVideoUpload
   alias BrandoAdmin.Components.Content
   alias BrandoAdmin.Components.Form.Block
+  alias BrandoAdmin.Components.Form.Chain
   alias BrandoAdmin.Components.Form.Input
   alias BrandoAdmin.Components.Form.Input.VideoQuality
   alias BrandoAdmin.LiveView.Form.ProcessingWatch
@@ -191,7 +192,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.VideoBlock do
   def render(assigns) do
     ~H"""
     <div id={"block-#{@uid}-wrapper"} class="video-block" data-block-uid={@uid}>
-      <.inputs_for :let={block_data} field={@block[:data]}>
+      <Chain.inputs_for :let={block_data} field={@block[:data]}>
         <Block.block
           id={"block-#{@uid}-base"}
           block={@block}
@@ -384,7 +385,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.VideoBlock do
             data-target={@myself}
           />
         </Block.block>
-      </.inputs_for>
+      </Chain.inputs_for>
     </div>
     """
   end

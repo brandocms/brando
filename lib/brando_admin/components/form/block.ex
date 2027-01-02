@@ -62,7 +62,9 @@ defmodule BrandoAdmin.Components.Form.Block do
   alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.BlockField.ModulePicker
   alias BrandoAdmin.Components.Form.BlockField.Ops
+  alias BrandoAdmin.Components.Form.Chain
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
+  alias BrandoAdmin.Components.Form.Kind
   alias BrandoAdmin.Components.Form.RichTextAI
   alias BrandoAdmin.LiveView.Form.ProcessingWatch
   alias Ecto.Changeset
@@ -80,6 +82,8 @@ defmodule BrandoAdmin.Components.Form.Block do
     # A HEEx module's, when its template reads it
     |> assign(:forloop, nil)
     |> assign(:children_forms, %{})
+    # The modules with several blocks in the field, and this one's if it is one of them
+    |> assign(:kinds, [])
     |> assign(:source, nil)
     |> assign(:live_preview_active?, false)
     |> assign(:live_preview_cache_key, nil)
@@ -354,7 +358,7 @@ defmodule BrandoAdmin.Components.Form.Block do
     socket
     |> assign(:entry, entry)
     |> assign_entry_language()
-    |> assign(:liquid_splits, updated_liquid_splits)
+    |> assign_splits(updated_liquid_splits)
     |> refresh_translated_preview()
     |> then(&{:ok, &1})
   end
@@ -378,7 +382,7 @@ defmodule BrandoAdmin.Components.Form.Block do
     socket
     |> assign(:entry, entry)
     |> assign_entry_language()
-    |> assign(:liquid_splits, updated_liquid_splits)
+    |> assign_splits(updated_liquid_splits)
     |> refresh_translated_preview()
     |> then(&{:ok, &1})
   end
@@ -429,6 +433,9 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> assign_new(:parent_module_origin, fn -> nil end)
     |> assign_new(:module_id, fn -> Changeset.get_field(block_cs, :module_id) end)
     |> assign_new(:module_origin, fn -> Changeset.get_field(block_cs, :module_origin) || :local end)
+    |> assign_new(:kind, fn %{kinds: kinds, module_origin: origin, module_id: id} ->
+      Enum.find(kinds, &(&1 == {origin, id}))
+    end)
     |> assign_new(:container_id, fn -> Changeset.get_field(block_cs, :container_id) end)
     |> assign_new(:container_origin, fn -> Changeset.get_field(block_cs, :container_origin) || :local end)
     |> assign_new(:palette_origin, fn -> Changeset.get_field(block_cs, :palette_origin) || :local end)
@@ -1523,13 +1530,13 @@ defmodule BrandoAdmin.Components.Form.Block do
         end
 
       socket
-      |> assign(:liquid_splits, [])
+      |> assign_splits([])
       |> assign(:heex_compiled_module, heex_compiled_module)
     end
   end
 
   defp maybe_parse_module(socket) do
-    assign(socket, liquid_splits: [])
+    assign_splits(socket, [])
   end
 
   defp refresh_translated_preview(%{assigns: %{module_type: :liquid, module_translations: texts}} = socket)
@@ -1548,8 +1555,12 @@ defmodule BrandoAdmin.Components.Form.Block do
       end
 
     splits = liquid_splits(assigns.module_code, vars, assigns.entry, context)
-    assign(socket, :liquid_splits, drop_empty_preview(splits))
+    assign_splits(socket, drop_empty_preview(splits))
   end
+
+  # The page is drawn from `splits`: kept here, for LiveView to compare them with
+  # what they were and draw what has changed alone
+  defp assign_splits(socket, splits), do: assign(socket, liquid_splits: splits, splits: Chain.new(splits))
 
   @doc """
   What the editor compiles a HEEx module's template under: by template, never
@@ -2047,7 +2058,7 @@ defmodule BrandoAdmin.Components.Form.Block do
   ## All render/1 clauses and function components live in Block.Render.
   ## Externally-used components are delegated below for backwards compatibility.
 
-  defdelegate render(assigns), to: __MODULE__.Render
+  def render(assigns), do: assigns |> __MODULE__.Render.render() |> Kind.of(assigns[:kind])
 
   @doc "Renders the block insertion control."
   defdelegate plus(assigns), to: __MODULE__.Render
@@ -2669,7 +2680,7 @@ defmodule BrandoAdmin.Components.Form.Block do
       end)
       |> Enum.reverse()
 
-    assign(socket, :liquid_splits, updated_liquid_splits)
+    assign_splits(socket, updated_liquid_splits)
   end
 
   @doc """
