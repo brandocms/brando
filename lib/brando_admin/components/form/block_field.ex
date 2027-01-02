@@ -1947,14 +1947,20 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp remap_var_markers(var, _mapping), do: var
 
-  # Its table rows' sync uids would be the original's: a new one takes its own
-  # when it is cast. The block's stays, for the save (`restored_blocks/4`).
+  # Its sync uid (and its table rows') would be the original's: a new block
+  # takes its own when it is cast.
   defp rename_block(%{} = block, suffix) do
     block
-    |> Map.update("table_rows", [], fn rows -> Enum.map(rows, &Map.delete(&1, "sync_uid")) end)
+    |> without_sync_uids()
     |> Map.update("uid", nil, &(&1 <> suffix))
     |> Map.update("refs", [], fn refs -> Enum.map(refs, &Map.put(&1, "uid", Brando.Utils.generate_uid())) end)
     |> Map.update("children", [], fn children -> Enum.map(children, &rename_block(&1, suffix)) end)
+  end
+
+  defp without_sync_uids(block) do
+    block
+    |> Map.delete("sync_uid")
+    |> Map.update("table_rows", [], fn rows -> Enum.map(rows, &Map.delete(&1, "sync_uid")) end)
   end
 
   defp reinsert(socket, {:root, params, authors, kept}) do
@@ -3195,37 +3201,26 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # worse than any crash. recursive?: true is load-bearing — the default block
   # cast drops "children" params entirely.
   defp root_changeset(socket, ops, uid, identities, user \\ nil) do
-    params = root_params(socket, ops, uid)
-
     socket
     |> materialize_base_struct(uid)
-    |> socket.assigns.block_module.changeset(params, user || socket.assigns.current_user.id, true)
-    |> BlockIdentity.keep_entry_block(identities, restored_blocks(socket, ops, identities, params["block"]))
+    |> socket.assigns.block_module.changeset(
+      root_params(socket, ops, uid),
+      user || socket.assigns.current_user.id,
+      true
+    )
+    |> BlockIdentity.keep_entry_block(identities, restored_blocks(socket, ops, identities))
   end
 
-  # What a copy brings back of its revision, and what was brought back in the root `block` after
-  # another write had taken it out (`rename_copy/3`). One that another stored block is by now, and
-  # stays, gets a sync uid of its own.
-  defp restored_blocks(socket, ops, identities, block) do
-    case kept_copies(block, socket.assigns[:restored_blocks] || %{}) do
-      blocks when blocks == %{} ->
-        blocks
+  # One that another stored block is by now, and stays, gets a sync uid of its own
+  defp restored_blocks(%{assigns: %{restored_blocks: blocks}}, ops, identities) when blocks != %{} do
+    there = for {uid, %{sync_uid: sync_uid}} <- identities, Ops.known?(ops, uid), into: MapSet.new(), do: sync_uid
 
-      blocks ->
-        there = for {uid, %{sync_uid: sync_uid}} <- identities, Ops.known?(ops, uid), into: MapSet.new(), do: sync_uid
-
-        Map.new(blocks, fn {uid, block} ->
-          {uid, if(Map.get(block, :sync_uid) in there, do: Map.put(block, :sync_uid, nil), else: block)}
-        end)
-    end
+    Map.new(blocks, fn {uid, block} ->
+      {uid, if(Map.get(block, :sync_uid) in there, do: Map.put(block, :sync_uid, nil), else: block)}
+    end)
   end
 
-  defp kept_copies(block, blocks) do
-    uid = block["uid"]
-    kept? = is_binary(uid) and String.contains?(uid, "-kept")
-    blocks = if kept?, do: Map.put(blocks, uid, %{sync_uid: block["sync_uid"]}), else: blocks
-    Enum.reduce(block["children"] || [], blocks, &kept_copies/2)
-  end
+  defp restored_blocks(_socket, _ops, _identities), do: %{}
 
   # The texts `{key, uid, path}` as the store has them (`TextFill.read/2`),
   # by key, `:error` for a block or text the store no longer has. Each root

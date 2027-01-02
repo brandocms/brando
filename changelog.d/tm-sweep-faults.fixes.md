@@ -9,4 +9,3 @@
 - What you type in a block no longer disappears when you go quickly from one input to the next on a slow connection. The answer to the first input could empty the second one, or put back what it had before, and the next change stored it so.
 
 - When a colleague takes out an entry you have written a note on, and you pick it again and write another, your unsaved changes now offer the new note. They offered the first one.
-- Keep a translated text that was saved in a working copy, when a colleague's working copy had taken its block out before that.

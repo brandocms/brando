@@ -884,8 +884,7 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   state/rebase, so `Replica.reset/2` drops pending ops it already folded in. A carry
   conflict (another save removed a block this editor had unsaved work in) comes back to
   that editor as a new block (`<uid>-kept`, or `-kept-2` and on when taken, with a sum of
-  the copy's name after it in a working copy; its refs with new uids, and the sync uid it had unless
-  another stored block has it by the save: a translation's block is the source's by that) with a toast — keep
+  the copy's name after it in a working copy; its refs with new uids) with a toast — keep
   conflicts explicit, never drop work silently. The session groups the conflicts by the
   top-most block the write removed (`group`) and asks ONE editor per group to bring back
   everything under it as one copy, `<group>-kept` (`rescues` in the rebase message): an
