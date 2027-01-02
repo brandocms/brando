@@ -7,3 +7,5 @@
 - A caption in a block's gallery that somebody else has saved, or the assistant has written, stays when an editor has an unsaved caption for another picture there, in the entry or in a working copy. The editor's page put the older one back before, and its save stored that.
 
 - A text that somebody has typed and taken back no longer stays over the source's new one, or that of a revision that is activated, and is no longer stored over it by their next save.
+
+- What a recovery copy still has after you have restored it, such as a text in a row that is gone, is no longer lost when the connection to the other editors begins again while you type on in the same block.

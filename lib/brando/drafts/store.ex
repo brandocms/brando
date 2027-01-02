@@ -622,6 +622,18 @@ defmodule Brando.Drafts.Store do
   end
 
   @doc """
+  Lets go of the drafts `ids`, once what was restored from them is in another (`take/2`). What
+  they have left is on offer. It is in no page, so the session after this one doesn't go on
+  from it (`take_over/2`).
+  """
+  @spec let_go([Ecto.UUID.t()]) :: :ok
+  def let_go(ids) do
+    drafts = from(d in RecoveryDraft, where: d.id in ^ids and d.status == :open)
+    Repo.update_all(drafts, [set: [writer: Ecto.UUID.generate()]], @no_log)
+    :ok
+  end
+
+  @doc """
   Gives the open drafts of the session with the token `from` to the one with
   the token `to`, which goes on from it: the first died, or was a new entry's
   until its first save. Its writes are refused from then on, and the second

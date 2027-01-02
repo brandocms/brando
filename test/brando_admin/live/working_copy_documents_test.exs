@@ -440,6 +440,9 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
      [{:source, :cuts, :unheard}, {:bob, :type, "cell2", :unheard}, {:crash, :entry}]},
     {"what was typed in a row that the source took out is in the draft when its editor types on in a new session",
      [{:bob, :type, "cell2", :heard}, {:source, :cuts}, {:ann, :save}, {:crash, :entry}, {:bob, :type, 1, :heard}]},
+    {"what was typed in a row that is gone is on offer once the rest of its draft was restored, in a new session too",
+     [{:ann, :type, "cell2", :heard}, {:source, :cuts}, {:ann, :revision, 4}, {:bob, :follow}, {:ann, :save}] ++
+       [{:ann, :type, 1, :heard}, {:ann, :restore}, {:crash, :entry}]},
     {"what a colleague has translated and saved stays when that is announced during a save",
      [{:source, :quotes}, {:ann, :save, {:bob, :save, "quote1"}}]},
     {"a field that somebody has saved as it was is the source's when another is typed in",
