@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import pendingInputs from '../../assets/src/Presence/pendingInputs.js'
 import { agree, draw, write } from '../../assets/src/Presence/drawn.js'
+import { leave, own } from '../../assets/src/Presence/theirs.js'
 import unstored, { samePlace } from '../../assets/src/Presence/unstored.js'
 
 // What a block input does while another editor's changes arrive
@@ -525,6 +526,24 @@ test("an entry's rich text takes a value the server has from elsewhere", async (
   // An edit handed over from another tab, with the editor still focused
   clock.now = 60000
   assert.equal(patch(inputs, el, '').value, '')
+})
+
+test("a rich text that was typed in keeps that until its editor has left it, however long ago the server answered", t => {
+  t.after(leave)
+  for (const entry of [true, false]) {
+    const { clock, inputs } = setup()
+    const el = Object.assign(input('<p>One</p>', { richText: true, entry }), { name: 'text', dataset: {} })
+    clock.active = el.editor.focus = {}
+    globalThis.document = { activeElement: clock.active }
+    el.value = '<p>One, and</p>'
+    inputs.typed(el)
+    own(el)
+    inputs.answered(el)
+    clock.now += 60000
+    assert.equal(patch(inputs, el, '<p>Another</p>').value, '<p>One, and</p>')
+    leave()
+    assert.equal(patch(inputs, el, '<p>Another</p>').value, '<p>Another</p>')
+  }
 })
 
 test("an entry's rich text takes the server's value once its editor is left", () => {

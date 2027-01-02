@@ -4,7 +4,8 @@
 // LiveView leaves the focused input's value alone when it patches; a rich
 // text editor's hidden input is not focused (its editor is), so it is kept
 // here while the editor is in use and the server hasn't answered what was typed:
-// a patch must not put back what it rendered before the keystroke.
+// a patch must not put back what it rendered before the keystroke. Nor does what a
+// colleague has written go in the place of it while its editor is there (`theirs.js`).
 //
 // A value the server sends that this editor never typed is another
 // editor's: it is noted, and when this editor leaves the field without
@@ -32,7 +33,7 @@
 // It runs in Node too (`test/javascript/pending_inputs.test.mjs`).
 
 import { draw, drawnIn, write } from './drawn.js'
-import { drawing, lost as lostTheirs, mark } from './theirs.js'
+import { drawing, lost as lostTheirs, mark, typedSince } from './theirs.js'
 
 // An element taken out of the page lost the focus in the same patch
 const REMOVAL_BLUR_MS = 100
@@ -171,11 +172,14 @@ export default function pendingInputs({
     if (eventType === 'change') sent(target, loadingComplete)
   }
 
+  // Its editor has typed in it, and hasn't had the answer or hasn't left it
+  const writes = input => unanswered.has(input) || typedSince(input)
+
   // A Globals form needs to keep the starting value with the typing
   // this check protects, before LiveView patches any of its inputs.
   const keepsRichText = (from, to, active = activeElement()) => {
     if (from.value === to.value || !editorInUse(from, active)) return false
-    return unanswered.has(from) || !!typedValues.get(from)?.includes(to.value)
+    return writes(from) || !!typedValues.get(from)?.includes(to.value)
   }
 
   // A patch can update the form's hidden fingerprint while the control
@@ -247,7 +251,7 @@ export default function pendingInputs({
     const own = lastInput.get(from) > lostAt && !!typedValues.get(from)?.includes(to.value)
     if (!own && to.value !== before) serverValue.set(from, { value: to.value, at: now() })
 
-    if (richText && (own || unanswered.has(from))) keep(from, to)
+    if (richText && (own || writes(from))) keep(from, to)
   }
 
   // The editor left `widget` (an input, or the hook element around one):
