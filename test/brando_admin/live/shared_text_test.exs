@@ -1,7 +1,7 @@
 defmodule BrandoAdmin.SharedTextTest do
   use Brando.LiveCase, async: true
 
-  import Brando.EditSessionEditors, only: [await: 1, with_call_timeout: 2]
+  import Brando.EditSessionEditors, only: [await: 1, snapshot: 1, with_call_timeout: 2]
   import Brando.EditSessionRejoin, only: [await_joined: 2, hold: 1, kill_session: 1, release: 1]
   import Brando.Test.EditSessionFlushes, only: [flush_all: 0, stored_edits: 1]
   import Brando.Test.Support, only: [put_test_env: 2]
@@ -999,7 +999,7 @@ defmodule BrandoAdmin.SharedTextTest do
   end
 
   defp collect_title(pid) do
-    {:check, checked} = EditSession.text(pid, :collect_for_save)
+    {:check, checked} = EditSession.text(pid, {:collect_for_save, %{}, []})
     EditSession.text(pid, {:collect_for_save, checked, [:title]})
   end
 
@@ -1561,7 +1561,7 @@ defmodule BrandoAdmin.SharedTextTest do
     store_note_revision(a, note)
     assert %{ok: true} = text(b, append_rich(text(b, %{bind: true}, path), " earlier"), path)
     {:ok, ^pid, _, _} = EditSession.join_text(EditSession.ref_for(note), [])
-    {:check, checked} = EditSession.text(pid, :collect_for_save)
+    {:check, checked} = EditSession.text(pid, {:collect_for_save, %{}, []})
     {older, versions, seen} = EditSession.text(pid, {:collect_for_save, checked, [:subtitle]})
     assert older.subtitle == "<p>Stored earlier</p>"
 
@@ -1687,7 +1687,7 @@ defmodule BrandoAdmin.SharedTextTest do
     path = ~w(note subtitle)
     assert %{ok: true} = text(b, append_rich(text(b, %{bind: true}, path), " two"), path)
     {:ok, pid, _, _} = EditSession.join_text(EditSession.ref_for(note), [])
-    {:check, checked} = EditSession.text(pid, :collect_for_save)
+    {:check, checked} = EditSession.text(pid, {:collect_for_save, %{}, []})
     assert {%{subtitle: "<p>One two</p>"}, _, _} = EditSession.text(pid, {:collect_for_save, checked, [:subtitle]})
     assert %{ok: true} = text(a, append_rich(text(a, %{bind: true}, path), " three"), path)
     save(a, "note", form_params(render(a), "#note_form_form"), false)
@@ -1719,7 +1719,7 @@ defmodule BrandoAdmin.SharedTextTest do
     %{name: name} = field = text(b, %{bind: true}, path)
     assert %{ok: true} = text(b, append_rich(field, " two"), path)
     {:ok, pid, _, _} = EditSession.join_text(EditSession.ref_for(note), [])
-    {older, versions, seen} = EditSession.text(pid, :collect)
+    {older, versions, seen} = snapshot(pid)
     assert older.subtitle == "<p><strong>One</strong> two</p>"
     assert %{ok: true} = text(a, append_rich(text(a, %{bind: true}, path), " three"), path)
     first = pause_after_save(a, "note")
@@ -3321,7 +3321,7 @@ defmodule BrandoAdmin.SharedTextTest do
     assert %{error: true} = SharedText.event(socket, bind)
     refute SharedText.may_save?(socket)
     assert {^socket, []} = SharedText.receive_message(socket, pid, message)
-    assert SharedText.overlay(%{}, socket) == {%{}, [], %{}}
+    assert SharedText.overlay(%{}, socket, {:validate, %{}, nil}, nil) == {%{}, [], %{}}
     transferred |> Ecto.Changeset.change(creator_id: user.id) |> Repo.update!()
     assert %{value: "Private Initial"} = SharedText.event(socket, bind)
     Repo.delete!(Repo.get_by!(Brando.Authorization.Membership, group_id: group.id, user_id: user.id))

@@ -322,9 +322,6 @@ defmodule Brando.EditSession do
   def text(pid, request) do
     GenServer.call(pid, {:text, self(), request}, setting(:call_timeout))
   catch
-    :exit, _ when request == :collect_for_save ->
-      :unavailable
-
     :exit, _ when elem(request, 0) == :collect_for_save ->
       # A timed-out call is still queued. Release it in mailbox order,
       # before this editor can register another save or leave.
@@ -1600,8 +1597,6 @@ defmodule Brando.EditSession do
     {Map.merge(Text.values(session.text), retired), Map.merge(Text.versions(session.text), markers), session.text_save}
   end
 
-  defp text_request(session, _pid, :collect), do: {:reply, text_snapshot(session), session}
-
   # The form shows a list's rows from its own replica. It asks here for the
   # ordinary inputs alone.
   defp text_request(session, pid, {:validate, targets, identity}) do
@@ -1809,8 +1804,6 @@ defmodule Brando.EditSession do
     if changes != %{}, do: tell_text(session, {:fields, Map.keys(changes)}, pid)
     {:reply, {:ok, changes}, if(changes == %{}, do: session, else: worked_on(session, pid))}
   end
-
-  defp write_text(session, pid, :collect_for_save), do: write_text(session, pid, {:collect_for_save, %{}, []})
 
   # Keep the exact observations with the writer too. A callback may
   # outlive this session, even when an edit's notification is still queued.

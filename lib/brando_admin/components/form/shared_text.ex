@@ -1132,8 +1132,6 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   # The browser may have submitted the form before the merged value reached
   # its DOM (or while the other editor's validate is still debounced).
-  def overlay(params, socket, purpose \\ :collect_for_save, target \\ nil)
-
   def overlay(params, _, {:collect_for_save, :forbidden}, _), do: {params, [], %{refusal: :forbidden}}
 
   def overlay(params, socket, purpose, target) when is_map(params) do
