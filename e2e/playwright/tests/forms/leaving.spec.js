@@ -2,9 +2,10 @@ import { test, expect } from '../../test-support/setupAuth'
 import { replies } from '../../test-support/latency'
 import { syncLV } from '../../utils'
 
-// An entry with typing in it that the server hasn't stored asks before it's left, whichever
-// way out is taken. What is stored, or saved, or goes along, isn't asked about: a question
-// that no test here waits for is dismissed, and the page stays where it is.
+// An entry with typing in it that the server hasn't stored has it stored before it's left,
+// whichever way out is taken, and asks where that takes too long. What is stored, or saved, or
+// goes along, isn't asked about: a question that no test here waits for is dismissed, and the
+// page stays where it is.
 test.describe('Leaving an entry', () => {
   test.setTimeout(60000)
 
@@ -23,6 +24,45 @@ test.describe('Leaving an entry', () => {
     expect(dialog.message()).toContain('have not reached recovery storage')
     await dialog[answer]()
     await left
+  }
+
+  const stands = async (page, count = 2) => {
+    const response = await page.request.post('/e2e/drafts/long-page', { data: { count, modules: ['Rich Text Article'] } })
+    return (await response.json()).id
+  }
+  const draft = async (page, id) => {
+    const response = await page.request.post('/e2e/drafts/media-state', { data: { schema: 'page', entry_id: String(id) } })
+    return JSON.stringify((await response.json()).drafts.flatMap(({ edits }) => edits))
+  }
+  const ways = {
+    'a link': page => page.getByRole('link', { name: 'Pages & Sections' }).click(),
+    'Back': page => page.evaluate(() => history.back()),
+    'the keyboard': async page => {
+      await page.keyboard.press('Escape')
+      await page.evaluate(() => document.activeElement.blur())
+      await page.keyboard.type('gs')
+    },
+  }
+  for (const [way, leave] of Object.entries(ways)) {
+    test(`${way} goes at once when the text can be stored, and the text is kept`, async ({ page }) => {
+      const id = await stands(page)
+      const url = `/admin/pages/update/${id}`
+      await page.goto('/admin/pages')
+      await syncLV(page)
+      await page.evaluate(url => window.liveSocket.js().navigate(url), url)
+      await expect(title(page)).toHaveValue('Long page')
+      await syncLV(page)
+      await page.locator('[data-tiptap-type="block"] .tiptap-activate').first().click()
+      await expect(page.locator('[data-tiptap-type="block"] [contenteditable]').first()).toBeFocused()
+      await page.keyboard.type('In a block ')
+      await title(page).fill('In the title')
+      await leave(page)
+      await expect(page).not.toHaveURL(url)
+      await expect(title(page)).toHaveCount(0)
+      const kept = await draft(page, id)
+      expect(kept).toContain('In the title')
+      expect(kept).toContain('In a block')
+    })
   }
 
   test('a link asks, and Back, which puts the address back for one who stays, and asks nothing once it is stored', async ({ page }) => {
@@ -93,9 +133,13 @@ test.describe('Leaving an entry', () => {
     await expect(page).toHaveURL(url)
     await expect(title).toHaveValue('Skrevet videre')
     expect(await page.evaluate(() => window.sameDocument)).toBe(true)
+
+    // With a line that answers it is stored, and the other language opens
+    await page.locator('#content-language-trigger').click()
+    await expect(english).toBeVisible()
     await title.fill('Og videre')
-    await syncLV(page)
-    await stored(page)
+    await english.click()
+    await expect(page).not.toHaveURL(url)
   })
 
   const newClient = async page => {

@@ -81,6 +81,11 @@
   }
 }
 
+/* They stick within the form, not within this */
+.tab-notice-lines {
+  display: contents;
+}
+
 /* About what goes on under its editor's hands: in the page under the form's bar, and it stays
    there as the page is scrolled */
 .tab-notice--stays {

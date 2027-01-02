@@ -239,11 +239,13 @@ export default app => ({
               this._activateSignal = null
               if (!this.locked() && !signal?.aborted) {
                 const point = this._activatePoint
-                const position = point && editor.view.posAtCoords({ left: point.left, top: editor.view.dom.getBoundingClientRect().top + point.offset })
+                const { left, right, top } = editor.view.dom.getBoundingClientRect()
+                // Beside a line is at its end or start: the preview can be wider than the editor
+                const position = point && editor.view.posAtCoords({ left: Math.max(left, Math.min(point.left, right - 1)), top: top + point.offset })
                 if (signal) this.focusNow(Selection.atStart(editor.state.doc))
                 // Started over where its editor was writing
                 else if (restored) this.focusNow()
-                else editor.commands.focus(position?.pos ?? 'start')
+                else editor.commands.focus(position?.pos ?? 'end')
                 this._activateAction?.()
               }
               this._activateAction = null

@@ -347,6 +347,8 @@ defmodule BrandoAdmin.Components.Form do
       else: {:ok, Drafts.received(socket, number)}
   end
 
+  def update(%{event: "store"}, socket), do: {:ok, tap(socket, &SharedText.flush/1)}
+
   # A block field is without its session, and takes nothing (`BlockField`). The page
   # sends what it has typed there once more, which is kept in a draft.
   def update(%{event: "block_session", field: field, closed?: true}, socket),
@@ -493,7 +495,7 @@ defmodule BrandoAdmin.Components.Form do
   # Another tab saved the entry (`{:entry_saved, …}` in LiveView.Form): the
   # fields this editor has not edited take the saved values.
   def update(%{event: "take_saved_entry"} = message, socket),
-    do: {:ok, take_saved_entry(socket, Map.take(message, [:confirmed]))}
+    do: {:ok, socket |> Translation.stored(message[:version]) |> take_saved_entry(Map.take(message, [:confirmed]))}
 
   # The editor's permissions changed (`BrandoAdmin.Authorization`): the
   # fields draw again, and inputs that keep read decisions decide anew.
@@ -3816,7 +3818,8 @@ defmodule BrandoAdmin.Components.Form do
            tab: BrandoAdmin.Presence.tab(),
            user_id: socket.assigns.current_user.id,
            node: node(),
-           confirmed: confirmed
+           confirmed: confirmed,
+           version: save.version
          }}
       )
     end
@@ -4769,8 +4772,13 @@ defmodule BrandoAdmin.Components.Form do
             </div>
           </div>
 
-          <TabNotice.closed :if={@closed?} id={"#{@id}-closed"} />
-          <TabNotice.deleted :if={@deleted && !@closed?} id={"#{@id}-deleted"} deleted={@deleted} />
+          <%!-- The element is always there, and the lines come in it. With a new one in
+                between, LiveView takes out all that is below it and puts it in again, and the
+                browser no longer knows what to keep in its place. --%>
+          <div id={"#{@id}-lines"} class="tab-notice-lines">
+            <TabNotice.closed :if={@closed?} id={"#{@id}-closed"} />
+            <TabNotice.deleted :if={@deleted && !@closed?} id={"#{@id}-deleted"} deleted={@deleted} />
+          </div>
 
           <.live_component
             :if={@layout == :entry}
@@ -5370,6 +5378,13 @@ defmodule BrandoAdmin.Components.Form do
     if socket.assigns.tab_release && not typed.part?,
       do: {:noreply, socket |> forget_typing(inputs) |> hand_over_tab(inputs)},
       else: {:noreply, socket |> add_typed(:typed_waiting, typed) |> take_waiting()}
+  end
+
+  # The page is about to be left. What it has sent of a block can still be on its way to the
+  # session, so this goes after that (`tell_received/2`).
+  def handle_event("store", _params, socket) do
+    send_update(__MODULE__, id: socket.assigns.id, event: "store")
+    {:noreply, socket}
   end
 
   # An old page (`OldPages`) collects its forms, and holds its text nowhere
@@ -6861,7 +6876,8 @@ defmodule BrandoAdmin.Components.Form do
               save_target: [:save, :save_redirect_target]
             )
   defp saved_entry(socket, entry, save) do
-    save = record_written_rows(socket, entry, save)
+    version = socket.assigns[:translation_review][:version_id]
+    save = socket |> record_written_rows(entry, save) |> Map.put(:version, version)
     %{schema: schema, current_user: current_user} = save
 
     {socket, save} = render_failed_after_save(socket, entry, save)

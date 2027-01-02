@@ -400,7 +400,7 @@ defmodule BrandoAdmin.Nav do
     <p class="publish-panel__note">{gettext("Changes to media and some settings are not listed.")}</p>
     <div class="publish-panel__actions">
       <button type="button" class="btn btn--primary" phx-click="publish">{gettext("Publish")}</button>
-      <button :if={@panel && @panel.read?} type="button" class="btn" phx-click="publish_review">
+      <button :if={@panel && @panel.read?} type="button" class="btn" data-leaves-form phx-click="publish_review">
         {gettext("Review changes")}
       </button>
       <button :if={@panel && @panel.preview?} type="button" class="btn" phx-click="publish_preview">
