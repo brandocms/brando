@@ -59,7 +59,7 @@ export default class Toast {
     const form = document.querySelector('[data-draft-enabled][data-line-lost]:not([data-closed])')
     const words = { ...document.body.dataset, ...form?.dataset }
     const load = document.createElement('button')
-    Object.assign(load, { type: 'button', className: 'btn btn--small', textContent: words.pageAnew, onclick: anew })
+    Object.assign(load, { type: 'button', className: 'btn btn--sm', textContent: words.pageAnew, onclick: anew })
     this.connectionToast = anew || lost
       ? this.add({ kind: 'error', build: $text => anew ? $text.append(words.pageOver, load) : $text.append(words.lineLost) })
       : null
