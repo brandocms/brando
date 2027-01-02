@@ -108,12 +108,26 @@ defmodule BrandoAdmin.Components.Form.BlockField.ReloadAfterSaveTest do
     assert {["a"], _} = reload(seeded, saved, Ops.from_entry_blocks(seeded))
   end
 
-  test "reordered roots are re-seeded, untouched neighbours are not" do
+  test "roots that only have another place keep their forms, after this save and the next" do
     seeded = [row("a", 1, 0), row("b", 2, 1), row("c", 3, 2)]
     saved = [row("b", 2, 0), row("a", 1, 1), row("c", 3, 2)]
     ops = seeded |> Ops.from_entry_blocks() |> apply!({:reorder, ["b", "a", "c"]})
 
-    assert {["a", "b"], _} = reload(seeded, saved, ops)
+    assert {[], %{assigns: %{block_ops: %{order: ["b", "a", "c"]} = ops, seed_forms: seeds}}} = reload(seeded, saved, ops)
+    assert for(uid <- ops.order, do: seeds[uid].source.data.sequence) == [0, 1, 2]
+
+    edited = [row("b", 2, 0), row("a", 1, 1, %{description: "New"}), row("c", 3, 2)]
+    ops = apply!(ops, {:update, "a", %{"block" => %{"description" => "New"}}})
+    assert {["a"], _} = reload(saved, edited, ops)
+  end
+
+  test "a root with its children in another order is re-seeded" do
+    [first, second] = for {uid, n} <- [{"c1", 0}, {"c2", 1}], do: block(uid, 11 + n, n, %{parent_id: 1})
+    seeded = [row("a", 1, 0, %{children: [first, second]})]
+    saved = [row("a", 1, 0, %{children: [%{second | sequence: 0}, %{first | sequence: 1}]})]
+    ops = seeded |> Ops.from_entry_blocks() |> apply!({:reorder_children, "a", ["c2", "c1"]})
+
+    assert {["a"], _} = reload(seeded, saved, ops)
   end
 
   test "a root inserted before the save is re-seeded with its new ids" do

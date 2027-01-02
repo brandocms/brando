@@ -6,12 +6,14 @@ defmodule BrandoAdmin.RowEditCostTest do
 
   import Brando.EditSessionEditors, only: [await: 1]
   import Brando.Test.Support, only: [put_test_env: 2]
+  import Ecto.Query, only: [from: 2]
 
   alias Brando.RowsTest.Tour
   alias Brando.RowsTest.TourStop
   alias Brando.Test.FormRows
   alias Brando.Test.Users
   alias BrandoAdmin.Components.Form.DraftRecoveryComponent
+  alias BrandoAdmin.Components.Form.Subform
   alias Phoenix.Socket.Message
   alias Phoenix.Socket.Reply
 
@@ -138,6 +140,86 @@ defmodule BrandoAdmin.RowEditCostTest do
       end
     end
   end
+
+  # The browser has the templates of a row from the rows before it. LiveView sends
+  # those of a loop with each component that has one.
+  test "a row that comes has no templates with it" do
+    [a, b] = views = edited(3)
+    there = for view <- views, do: view |> rows() |> Map.keys()
+
+    for {view, there, patches} <- Enum.zip([[a, b], there, patches(:insert, views)]) do
+      assert [cid] = Map.keys(rows(view)) -- there
+      assert [row] = for(%{c: %{^cid => row}} <- patches, do: row)
+      # That of the input for each language, in a loop of its own
+      assert bytes(templates(row)) < 200
+    end
+  end
+
+  # Each row after it has another place, and an input that reads all of its row
+  test "a save after a row is taken out draws none of the others" do
+    [view, _] = editors(4)
+    edit(:remove, view)
+    settle(view)
+    :erlang.trace(browser(view), true, [:receive])
+    push_save(view, "tour_form", %{"stay" => true})
+    settle(view)
+    :erlang.trace(browser(view), false, [:receive])
+
+    assert [%{sequence: 0}, %{sequence: 1}, %{sequence: 2}] = Repo.all(from s in TourStop, order_by: s.sequence)
+
+    there = rows(view)
+    assert map_size(there) == 3
+    assert for(patch <- received(view), cid <- cids(patch), is_map_key(there, cid), do: cid) == []
+  end
+
+  test "a letter in a row asks once what its editor may do, and the next one asks again" do
+    [a, b] = editors(2)
+    assert roles_read(a, fn -> change(a, 1, "One") end) == 1
+    assert roles_read(a, fn -> change(a, 1, "Two") end) == 1
+    await(fn -> Enum.at(labels(b), 1) == "Two" end)
+
+    [_, a_id | _] = Repo.all(from(u in Brando.Users.User, order_by: [desc: u.id], select: u.id))
+    Repo.update_all(from(u in Brando.Users.User, where: u.id == ^a_id), set: [role: :user])
+    change(a, 1, "Three")
+    settle(a)
+    assert Enum.at(labels(b), 1) == "Two"
+  end
+
+  # How often the process of `view` reads the role of an account while `fun` runs
+  defp roles_read(view, fun) do
+    {id, test, pid} = {make_ref(), self(), view.pid}
+    event = [:brando_integration, :repo, :query]
+    read = fn _, _, %{query: query}, _ -> if self() == pid and query =~ ~s(SELECT u0."role"), do: send(test, id) end
+    settle(view)
+    :telemetry.attach(id, event, read, nil)
+    fun.()
+    settle(view)
+    :telemetry.detach(id)
+    received_times(id)
+  end
+
+  defp received_times(id) do
+    receive do
+      ^id -> 1 + received_times(id)
+    after
+      0 -> 0
+    end
+  end
+
+  defp rows(view) do
+    {:ok, components} = Phoenix.LiveView.Debug.live_components(view.pid)
+    for %{module: Subform.Row, cid: cid} = row <- components, into: %{}, do: {cid, row}
+  end
+
+  defp templates(%{} = diff) do
+    Enum.flat_map(diff, fn
+      {:p, templates} -> Map.values(templates)
+      {:s, [_ | _] = template} -> [template]
+      {_, part} -> templates(part)
+    end)
+  end
+
+  defp templates(_), do: []
 
   # Without what says that an edit is being stored, and has been. It is the same
   # for any list, and comes when it does, one edit's in the next one's time too.

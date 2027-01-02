@@ -6,7 +6,6 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
   import Phoenix.Component
   import Phoenix.LiveView, only: [send_update: 2]
   import Phoenix.LiveView.TagEngine
-  import PolymorphicEmbed.HTML.Component
 
   alias Brando.Content.Var.Layout
   alias Brando.Content.VarAttrs
@@ -14,6 +13,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
   alias BrandoAdmin.Components.Content
   alias BrandoAdmin.Components.Form.Block
   alias BrandoAdmin.Components.Form.Block.TableRows
+  alias BrandoAdmin.Components.Form.Chain
   alias BrandoAdmin.Components.Form.Input
   alias BrandoAdmin.Components.Form.Input.Blocks
   alias BrandoAdmin.Components.Form.Input.Blocks.HtmlParams
@@ -91,6 +91,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
         heex_compiled_module={@heex_compiled_module}
         block_module={@block_module}
         liquid_splits={@liquid_splits}
+        splits={@splits}
         target={@myself}
         target_ref={{Block, @id}}
         form_id={@form_id}
@@ -145,6 +146,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
               parent_module_id={@module_id}
               parent_module_origin={@module_origin}
               module_set={@module_set}
+              kinds={@kinds}
               form={child_block_form}
               form_id={@form_id}
               entry={@entry}
@@ -188,6 +190,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
         heex_compiled_module={@heex_compiled_module}
         block_module={@block_module}
         liquid_splits={@liquid_splits}
+        splits={@splits}
         entry={@entry}
         entry_language={@entry_language}
         insert_block={JS.push("insert_block", target: @myself)}
@@ -252,6 +255,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
         forloop={@forloop}
         block_module={@block_module}
         liquid_splits={@liquid_splits}
+        splits={@splits}
         entry={@entry}
         entry_language={@entry_language}
         insert_block={JS.push("insert_block_entry", target: @myself)}
@@ -329,6 +333,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
               parent_uid={@uid}
               parent_path={@path}
               module_set={@module_set}
+              kinds={@kinds}
               entry={@entry}
               form={child_block_form}
               form_id={@form_id}
@@ -493,6 +498,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
         parent_uid={@uid}
         parent_path={@path}
         module_set={if @type == :slot, do: @slot_module_set, else: @module_set}
+        kinds={@kinds}
         form={child_form}
         form_id={@form_id}
         entry={@entry}
@@ -648,7 +654,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
           <%= if @belongs_to == :root do %>
             <Input.hidden field={@form[:sequence]} />
             <Input.hidden field={@form[:marked_as_deleted]} />
-            <.inputs_for :let={block_form} field={@form[:block]}>
+            <Chain.inputs_for :let={block_form} field={@form[:block]}>
               <.hidden_block_fields fields={@hidden_block_fields} />
               <.toolbar
                 uid={@uid}
@@ -712,7 +718,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
                   </div>
                 </div>
               </div>
-            </.inputs_for>
+            </Chain.inputs_for>
           <% else %>
             <section class="alert danger">
               {gettext("This block is currently not allowed to be a child block :(")}
@@ -786,7 +792,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
           <%= if @belongs_to == :root do %>
             <Input.hidden field={@form[:sequence]} />
             <Input.hidden field={@form[:marked_as_deleted]} />
-            <.inputs_for :let={block_form} field={@form[:block]}>
+            <Chain.inputs_for :let={block_form} field={@form[:block]}>
               <.hidden_block_fields fields={@hidden_block_fields} />
               <.toolbar
                 uid={@uid}
@@ -813,7 +819,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
                 container={@container}
                 containers={@containers}
               />
-            </.inputs_for>
+            </Chain.inputs_for>
           <% else %>
             <section class="alert danger">
               {gettext("This block is currently not allowed to be a child block :(")}
@@ -862,6 +868,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
   attr :has_children?, :boolean, default: false
   attr :multi, :boolean, default: false
   attr :liquid_splits, :any, default: []
+  attr :splits, :map, default: nil
   attr :insert_block, :any, default: nil
   attr :insert_child_block, :any, default: nil
   attr :insert_multi_block, :any, default: nil
@@ -963,7 +970,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
           <%= if @belongs_to == :root do %>
             <Input.hidden field={@form[:sequence]} />
             <Input.hidden field={@form[:marked_as_deleted]} />
-            <input :for={{name, value} <- hidden_inputs(@block_form)} type="hidden" name={name} value={value} />
+            <input :for={{name, value} <- Chain.hidden_inputs(@block_form)} type="hidden" name={name} value={value} />
             <.hidden_block_fields fields={@hidden_block_fields} />
             <.toolbar
               uid={@uid}
@@ -998,6 +1005,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
               uid={@uid}
               block_form={@block_form}
               liquid_splits={@liquid_splits}
+              splits={@splits}
               module_class={@module_class}
               module_type={@module_type}
               heex_compiled_module={@heex_compiled_module}
@@ -1056,6 +1064,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
               uid={@uid}
               block_form={@form}
               liquid_splits={@liquid_splits}
+              splits={@splits}
               module_class={@module_class}
               module_type={@module_type}
               heex_compiled_module={@heex_compiled_module}
@@ -1207,23 +1216,11 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
   end
 
   def module_content(assigns) do
-    # On a malformed template, render the actual ref controls without template
-    # HTML. Resolve from the current form so newly added, unsaved refs retain
-    # their inputs too; identity-only carried_refs cannot preserve their data.
-    liquid_splits =
-      case assigns.liquid_splits do
-        [{:liquid_error, _reason} = error] ->
-          refs = Changeset.get_assoc(assigns.block_form.source, :refs, :struct)
-          [error | Enum.map(refs, &{:ref, &1.name})]
-
-        splits ->
-          splits
-      end
-
     assigns =
       assigns
       |> assign_derived([:block_form], footnote_refs: footnote_ref_names(assigns.block_form.source))
-      |> assign(:liquid_splits, liquid_splits)
+      |> assign_new(:splits, fn -> Chain.new(assigns.liquid_splits) end)
+      |> with_refs_on_error()
       |> assign_new(:entry_language, fn -> nil end)
       |> assign_new(:write_with_ai, fn -> false end)
       |> assign_new(:superuser, fn -> false end)
@@ -1266,66 +1263,133 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
           />
         </div>
         <div :if={@liquid_splits != []} class="block-liquex-preview">
-          <%= for split <- @liquid_splits do %>
-            <%= case split do %>
-              <% {:liquid_error, _reason} -> %>
-                <div class="alert danger" role="alert">
-                  {gettext(
-                    "The module preview is unavailable because its Liquid tags are incomplete or mismatched. Check the module template. You can still edit the fields below."
-                  )}
-                </div>
-              <% {:ref, ref} -> %>
-                <.ref
-                  refs_field={@block_form[:refs]}
-                  ref_name={ref}
-                  footnotes_enabled={ref in @footnote_refs}
-                  write_with_ai={@write_with_ai}
-                  superuser={@superuser}
-                  config_open={@config_open}
-                  target={@target}
-                  target_ref={@target_ref}
-                  form_id={@form_id}
-                />
-              <% {:content, _} -> %>
-                <div class="split_content"></div>
-              <% {:entry_variable, var_name, variable_value} -> %>
-                <div
-                  phx-no-format
-                  class="rendered-variable"
-                  data-popover={
-                    gettext("Edit the entry directly to affect this variable [entry.%{var_name}]",
-                      var_name: var_name
-                    )
-                  }
-                ><%= variable_value %></div>
-              <% {:module_variable, var_name, variable_value} -> %>
-                <div
-                  phx-no-format
-                  class="rendered-variable"
-                  data-popover={
-                    gettext("Edit the module variable to affect this variable [%{var_name}]",
-                      var_name: var_name
-                    )
-                  }
-                ><%= variable_value %></div>
-              <% {:entry_picture, _, img_src} -> %>
-                <figure>
-                  <img src={img_src} />
-                </figure>
-              <% {:module_picture, _, img_src} -> %>
-                <figure>
-                  <img src={img_src} />
-                </figure>
-              <% _ -> %>
-                {raw(split)}
-            <% end %>
-          <% end %>
+          <.splits
+            splits={@splits}
+            refs_field={@block_form[:refs]}
+            footnote_refs={@footnote_refs}
+            write_with_ai={@write_with_ai}
+            superuser={@superuser}
+            config_open={@config_open}
+            target={@target}
+            target_ref={@target_ref}
+            form_id={@form_id}
+          />
           <.carried_refs refs_field={@block_form[:refs]} liquid_splits={@liquid_splits} />
         </div>
       </div>
     </div>
     """
   end
+
+  # On a malformed template, render the actual ref controls without template
+  # HTML. Resolve from the current form so newly added, unsaved refs retain
+  # their inputs too; identity-only carried_refs cannot preserve their data.
+  defp with_refs_on_error(%{liquid_splits: [{:liquid_error, _reason} = error]} = assigns) do
+    refs = Changeset.get_assoc(assigns.block_form.source, :refs, :struct)
+    splits = [error | Enum.map(refs, &{:ref, &1.name})]
+    assign(assigns, liquid_splits: splits, splits: Chain.new(splits))
+  end
+
+  defp with_refs_on_error(assigns), do: assigns
+
+  # Each part of the preview, drawn with the parts after it (`Chain`)
+  defp splits(assigns) do
+    ~H"""
+    <.split
+      split={@splits.first}
+      refs_field={@refs_field}
+      footnote_refs={@footnote_refs}
+      write_with_ai={@write_with_ai}
+      superuser={@superuser}
+      config_open={@config_open}
+      target={@target}
+      target_ref={@target_ref}
+      form_id={@form_id}
+    />
+    <.splits
+      :if={@splits.rest}
+      splits={@splits.rest}
+      refs_field={@refs_field}
+      footnote_refs={@footnote_refs}
+      write_with_ai={@write_with_ai}
+      superuser={@superuser}
+      config_open={@config_open}
+      target={@target}
+      target_ref={@target_ref}
+      form_id={@form_id}
+    />
+    """
+  end
+
+  defp split(%{split: {:ref, _name}} = assigns) do
+    ~H"""
+    <.ref
+      refs_field={@refs_field}
+      ref_name={elem(@split, 1)}
+      footnotes_enabled={elem(@split, 1) in @footnote_refs}
+      write_with_ai={@write_with_ai}
+      superuser={@superuser}
+      config_open={@config_open}
+      target={@target}
+      target_ref={@target_ref}
+      form_id={@form_id}
+    />
+    """
+  end
+
+  defp split(%{split: {:liquid_error, _reason}} = assigns) do
+    ~H"""
+    <div class="alert danger" role="alert">
+      {gettext(
+        "The module preview is unavailable because its Liquid tags are incomplete or mismatched. Check the module template. You can still edit the fields below."
+      )}
+    </div>
+    """
+  end
+
+  defp split(%{split: {:content, _}} = assigns) do
+    ~H"""
+    <div class="split_content"></div>
+    """
+  end
+
+  defp split(%{split: {:entry_variable, _name, _value}} = assigns) do
+    ~H"""
+    <div
+      phx-no-format
+      class="rendered-variable"
+      data-popover={
+        gettext("Edit the entry directly to affect this variable [entry.%{var_name}]",
+          var_name: elem(@split, 1)
+        )
+      }
+    >{elem(@split, 2)}</div>
+    """
+  end
+
+  defp split(%{split: {:module_variable, _name, _value}} = assigns) do
+    ~H"""
+    <div
+      phx-no-format
+      class="rendered-variable"
+      data-popover={
+        gettext("Edit the module variable to affect this variable [%{var_name}]",
+          var_name: elem(@split, 1)
+        )
+      }
+    >{elem(@split, 2)}</div>
+    """
+  end
+
+  defp split(%{split: {picture, _name, _src}} = assigns) when picture in [:entry_picture, :module_picture] do
+    ~H"""
+    <figure>
+      <img src={elem(@split, 2)} />
+    </figure>
+    """
+  end
+
+  defp split(assigns), do: ~H"{raw(@split)}"
 
   @doc """
   The block's identity inputs.
@@ -1667,16 +1731,19 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
     rendered_names =
       for {:ref, name} <- assigns.liquid_splits, do: name
 
-    assigns = assign(assigns, :rendered_names, rendered_names)
+    carried =
+      for form <- Chain.forms(assigns.refs_field),
+          form[:name].value not in rendered_names and form[:id].value not in [nil, ""],
+          do: form
+
+    assigns = assign(assigns, :carried, Chain.new(carried))
 
     ~H"""
     <div class="block-carried-refs" hidden>
-      <.inputs_for :let={ref_form} field={@refs_field} skip_hidden>
-        <%= if ref_form[:name].value not in @rendered_names and ref_form[:id].value not in [nil, ""] do %>
-          <Input.input type={:hidden} field={ref_form[:id]} />
-          <Input.input type={:hidden} field={ref_form[:_persistent_id]} value={ref_form.index} />
-        <% end %>
-      </.inputs_for>
+      <Chain.each :let={ref_form} chain={@carried}>
+        <Input.input type={:hidden} field={ref_form[:id]} />
+        <Input.input type={:hidden} field={ref_form[:_persistent_id]} value={ref_form.index} />
+      </Chain.each>
     </div>
     """
   end
@@ -1703,59 +1770,60 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
       assigns
       |> assign(:ref_found, ref_found)
       |> assign(:ref_names, ref_names)
+      |> assign_derived([:refs_field, :ref_name],
+        ref_forms: Chain.new(for form <- Chain.forms(assigns.refs_field), form[:name].value == assigns.ref_name, do: form)
+      )
       |> assign_new(:footnotes_enabled, fn ->
         assigns.ref_name in footnote_ref_names(assigns.refs_field.form.source)
       end)
 
     ~H"""
     <%= if @ref_found do %>
-      <.inputs_for :let={ref_form} field={@refs_field} skip_hidden>
-        <%= if ref_form[:name].value == @ref_name do %>
-          <section b-ref={ref_form[:name].value} id={"block_ref-#{ref_form[:uid].value}"}>
-            <.polymorphic_embed_inputs_for :let={block} field={ref_form[:data]}>
-              <.dynamic_block
-                id={"#{ref_form[:uid].value}-#{block[:type].value}"}
-                block_id={ref_form[:uid].value}
-                config_open={@config_open}
-                is_ref?={true}
-                ref_name={ref_form[:name].value}
-                ref_description={ref_form[:description].value}
-                ref_form={ref_form}
-                footnotes_enabled={@footnotes_enabled}
-                write_with_ai={@write_with_ai}
-                superuser={@superuser}
-                block={block}
-                target={@target}
-                target_ref={@target_ref}
-                form_id={@form_id}
-              />
-            </.polymorphic_embed_inputs_for>
-            <%!-- Ref identity. Same rule as vars: once the ref has a primary key,
+      <Chain.each :let={ref_form} chain={@ref_forms}>
+        <section b-ref={ref_form[:name].value} id={"block_ref-#{ref_form[:uid].value}"}>
+          <Chain.polymorphic_embed_inputs_for :let={block} field={ref_form[:data]}>
+            <.dynamic_block
+              id={"#{ref_form[:uid].value}-#{block[:type].value}"}
+              block_id={ref_form[:uid].value}
+              config_open={@config_open}
+              is_ref?={true}
+              ref_name={ref_form[:name].value}
+              ref_description={ref_form[:description].value}
+              ref_form={ref_form}
+              footnotes_enabled={@footnotes_enabled}
+              write_with_ai={@write_with_ai}
+              superuser={@superuser}
+              block={block}
+              target={@target}
+              target_ref={@target_ref}
+              form_id={@form_id}
+            />
+          </Chain.polymorphic_embed_inputs_for>
+          <%!-- Ref identity. Same rule as vars: once the ref has a primary key,
                   `cast_assoc` matches on it and leaves the fields the params
                   don't mention alone, so only the identity needs to round-trip.
                   An unsaved ref has nothing to match on, so it carries everything. --%>
-            <Input.input type={:hidden} field={ref_form[:id]} />
-            <Input.input type={:hidden} field={ref_form[:_persistent_id]} value={ref_form.index} />
-            <%= if ref_form[:id].value in [nil, ""] do %>
-              <Input.input type={:hidden} field={ref_form[:description]} />
-              <Input.input type={:hidden} field={ref_form[:name]} />
-              <Input.input type={:hidden} field={ref_form[:uid]} />
-            <% end %>
-            <%!-- The media FKs are the exception, and they always round-trip.
-                  They are set programmatically (picker/drawer → `commit_ref_data`),
-                  so unlike every other field here they can hold a value that is in
-                  the changeset but not yet in the DB — leaving them out of the DOM
-                  means LiveView's form recovery has nothing to replay and the pick
-                  dies with the process. Four fields per ref is the price of that.
-                  The steady-state half of this lives in
-                  `events.ex`'s `merge_programmatic_ref_media/2`. --%>
-            <Input.input type={:hidden} field={ref_form[:image_id]} />
-            <Input.input type={:hidden} field={ref_form[:video_id]} />
-            <Input.input type={:hidden} field={ref_form[:gallery_id]} />
-            <Input.input type={:hidden} field={ref_form[:file_id]} />
-          </section>
-        <% end %>
-      </.inputs_for>
+          <Input.input type={:hidden} field={ref_form[:id]} />
+          <Input.input type={:hidden} field={ref_form[:_persistent_id]} value={ref_form.index} />
+          <%= if ref_form[:id].value in [nil, ""] do %>
+            <Input.input type={:hidden} field={ref_form[:description]} />
+            <Input.input type={:hidden} field={ref_form[:name]} />
+            <Input.input type={:hidden} field={ref_form[:uid]} />
+          <% end %>
+          <%!-- The media FKs are the exception, and they always round-trip.
+                They are set programmatically (picker/drawer → `commit_ref_data`),
+                so unlike every other field here they can hold a value that is in
+                the changeset but not yet in the DB — leaving them out of the DOM
+                means LiveView's form recovery has nothing to replay and the pick
+                dies with the process. Four fields per ref is the price of that.
+                The steady-state half of this lives in
+                `events.ex`'s `merge_programmatic_ref_media/2`. --%>
+          <Input.input type={:hidden} field={ref_form[:image_id]} />
+          <Input.input type={:hidden} field={ref_form[:video_id]} />
+          <Input.input type={:hidden} field={ref_form[:gallery_id]} />
+          <Input.input type={:hidden} field={ref_form[:file_id]} />
+        </section>
+      </Chain.each>
     <% else %>
       <section class="alert danger">
         Ref <code>{@ref_name}</code>
@@ -2088,7 +2156,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
 
     ~H"""
     <div id={"block-#{@uid}-wrapper"} data-block-uid={@uid}>
-      <.inputs_for :let={block_data} field={@block[:data]}>
+      <Chain.inputs_for :let={block_data} field={@block[:data]}>
         <.block
           id={"block-#{@uid}-base"}
           block={@block}
@@ -2125,7 +2193,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
             <HtmlParams.values_form block_data={block_data} />
           </div>
         </.block>
-      </.inputs_for>
+      </Chain.inputs_for>
     </div>
     """
   end
@@ -2142,7 +2210,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
 
     ~H"""
     <div id={"block-#{@uid}-wrapper"} data-block-uid={@uid}>
-      <.inputs_for :let={block_data} field={@block[:data]}>
+      <Chain.inputs_for :let={block_data} field={@block[:data]}>
         <.block
           id={"block-#{@uid}-base"}
           block={@block}
@@ -2161,7 +2229,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
             <Input.code field={block_data[:text]} label={gettext("Text")} />
           </div>
         </.block>
-      </.inputs_for>
+      </Chain.inputs_for>
     </div>
     """
   end
@@ -2183,7 +2251,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
 
     ~H"""
     <div id={"block-#{@uid}-wrapper"} data-block-uid={@uid}>
-      <.inputs_for :let={block_data} field={@block[:data]}>
+      <Chain.inputs_for :let={block_data} field={@block[:data]}>
         <.block
           id={"block-#{@uid}-base"}
           block={@block}
@@ -2206,7 +2274,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
             {@text}
           </div>
         </.block>
-      </.inputs_for>
+      </Chain.inputs_for>
     </div>
     """
   end
@@ -2223,7 +2291,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
 
     ~H"""
     <div id={"block-#{@uid}-wrapper"} data-block-uid={@uid}>
-      <.inputs_for :let={block_data} field={@block[:data]}>
+      <Chain.inputs_for :let={block_data} field={@block[:data]}>
         <.block
           id={"block-#{@uid}-base"}
           block={@block}
@@ -2251,7 +2319,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
             <Input.hidden field={block_data[:help_text]} />
           </div>
         </.block>
-      </.inputs_for>
+      </Chain.inputs_for>
     </div>
     """
   end
@@ -2268,7 +2336,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
 
     ~H"""
     <div id={"block-#{@uid}-wrapper"} data-block-uid={@uid}>
-      <.inputs_for :let={block_data} field={@block[:data]}>
+      <Chain.inputs_for :let={block_data} field={@block[:data]}>
         <.block
           id={"block-#{@uid}-base"}
           block={@block}
@@ -2323,14 +2391,14 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
             <Input.input type={:hidden} field={block_data[:placeholder]} />
           </div>
         </.block>
-      </.inputs_for>
+      </Chain.inputs_for>
     </div>
     """
   end
 
   def blocks(assigns) do
     ~H"""
-    <.inputs_for :let={data} field={@block[:data]}>
+    <Chain.inputs_for :let={data} field={@block[:data]}>
       <Input.hidden field={data[:module_set]} />
       <button
         type="button"
@@ -2346,23 +2414,13 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
         </span>
         <span class="block-region-arrow" aria-hidden="true"><.icon name="arrow-up-right" /></span>
       </button>
-    </.inputs_for>
+    </Chain.inputs_for>
     """
   end
 
   defp text_type_label(type) when type in [:paragraph, "paragraph"], do: gettext("Paragraph")
   defp text_type_label(type) when type in [:lede, "lede"], do: gettext("Lede")
   defp text_type_label(type), do: type
-
-  # The ref's own placeholder, when its module sets one, replaces the editor's
-  # generic "Write something…".
-  defp text_labels(placeholder) do
-    labels = BrandoAdmin.Components.Form.Input.RichTextLabels.labels()
-
-    labels
-    |> then(&if(placeholder in [nil, ""], do: &1, else: Map.put(&1, :placeholder, placeholder)))
-    |> Jason.encode!()
-  end
 
   def text(assigns) do
     block_data_cs = Block.get_block_data_changeset(assigns.block)
@@ -2395,10 +2453,10 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
       |> assign(:extensions, extensions)
       |> assign(:styles, styles)
       |> assign(:footnotes, assigns[:footnotes_enabled] == true)
-      |> assign(:labels, text_labels(Changeset.get_field(block_data_cs, :placeholder)))
+      |> assign(:placeholder, Changeset.get_field(block_data_cs, :placeholder))
 
     ~H"""
-    <.inputs_for :let={text_block_data} field={@block[:data]}>
+    <Chain.inputs_for :let={text_block_data} field={@block[:data]}>
       <div id={"ref-#{@uid}-wrapper"} data-block-uid={@uid}>
         <.block
           id={"block-#{@uid}-base"}
@@ -2454,18 +2512,11 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
                 data-block-uid={@uid}
                 data-tiptap-extensions={@extensions}
                 data-tiptap-styles={@styles}
-                data-tiptap-labels={@labels}
+                data-tiptap-placeholder={@placeholder}
                 data-tiptap-label={@ref_description || @ref_name || gettext("Text")}
                 data-footnotes={@footnotes && "true"}
                 data-footnote-ref={@ref_name}
                 phx-hook="Brando.TipTap"
-                data-footnote-labels={
-                  Jason.encode!(%{
-                    add: gettext("Add footnote"),
-                    edit: gettext("Edit footnote"),
-                    numbered: gettext("Edit footnote %{number}", number: "%{number}")
-                  })
-                }
                 data-tiptap-type="block"
                 data-tiptap-ai={to_string(@ai_enabled?)}
                 data-name="TipTap"
@@ -2484,7 +2535,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
           </div>
         </.block>
       </div>
-    </.inputs_for>
+    </Chain.inputs_for>
     """
   end
 
@@ -2630,10 +2681,10 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
     assigns =
       assigns
       |> assign(:rows, rows)
-      |> assign(:hidden_forms, hidden_forms)
+      |> assign(:carried, Enum.flat_map(hidden_forms, &var_inputs/1))
 
     ~H"""
-    <div :if={@rows != [] or @hidden_forms != []} class="block-vars-wrapper">
+    <div :if={@rows != [] or @carried != []} class="block-vars-wrapper">
       <div :if={@rows != []} class="vars-info" phx-click="show_vars_instructions" phx-target={@target}>
         <div class="icon">
           <.icon name="variable" />
@@ -2661,28 +2712,22 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
           />
         </div>
       </div>
-      <div :for={entry <- @hidden_forms} class="block-vars-carried" hidden>
-        <.carried_var :if={entry.placement == :hidden} var={entry.form} />
-        <.carried_var_value :if={entry.placement != :hidden} var={entry.form} type={entry.type} />
+      <div :if={@carried != []} class="block-vars-carried" hidden>
+        <input :for={{name, value} <- @carried} type="hidden" name={name} value={value} />
       </div>
     </div>
     """
   end
 
-  attr :var, :any, required: true
-  attr :type, :any, default: nil
+  # As `{name, value}`, so that an edit sends those of them that have changed
+  defp var_inputs(%{placement: :hidden, form: var}), do: carried_var(var)
 
   # A persisted var whose editing surface is not on screen: identity plus the
   # value it stores, and nothing else.
-  defp carried_var_value(assigns) do
-    assigns = assign(assigns, :fields, value_fields(assigns.type))
+  defp var_inputs(%{form: var, type: type}),
+    do: identity_inputs(var) ++ for(field <- value_fields(type), do: {var[field].name, var[field].value})
 
-    ~H"""
-    <input type="hidden" name={@var[:id].name} value={@var[:id].value} />
-    <input type="hidden" name={@var[:_persistent_id].name} value={@var.index} />
-    <input :for={field <- @fields} type="hidden" name={@var[field].name} value={@var[field].value} />
-    """
-  end
+  defp identity_inputs(var), do: [{var[:id].name, var[:id].value}, {var[:_persistent_id].name, var.index}]
 
   @doc """
   Params-only round trip for a var with no editable UI (`:hidden` placement).
@@ -2708,61 +2753,30 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
   are server authority: `creator_id` is forced in `var_changeset/4`, and the
   owner FK is set by whichever schema's `cast_assoc(:vars, …)` builds the var.
   """
-  attr :var, :any, required: true
-
-  # Resolved at compile time, not per render. A function call in the template
-  # cannot be change-tracked — LiveView has no way to know the list is constant,
-  # so it re-evaluates and re-sends the whole comprehension on every diff.
-  # Read off the leaf `Brando.Content.VarAttrs`, not off `Brando.Content.Block`:
-  # this is a compile-time call, and `Block` is a Blueprint schema inside
-  # Blueprint's compile-connected component — see issue #2737.
-  @carried_var_fields VarAttrs.carried()
-
-  def carried_var(assigns) do
+  def carried_var(var) do
     # Blank, not just nil: once a validate round trip has happened the id comes
-    # back as the "" that this component's own hidden input submitted, and
-    # treating that as persisted would drop the carried fields after the
-    # first keystroke.
-    assigns =
-      assigns
-      |> assign(:unsaved?, assigns.var[:id].value in [nil, ""])
-      |> assign(:carried_fields, @carried_var_fields)
-
-    ~H"""
-    <input type="hidden" name={@var[:id].name} value={@var[:id].value} />
-    <input type="hidden" name={@var[:_persistent_id].name} value={@var.index} />
-    <%= if @unsaved? do %>
-      <.carried_var_field :for={field <- @carried_fields} field={@var[field]} />
-      <.inputs_for :let={option} field={@var[:options]}>
-        <.carried_var_field field={option[:label]} />
-        <input type="hidden" name={option[:value].name} value={option[:value].value} />
-      </.inputs_for>
-    <% end %>
-    """
+    # back as the "" that its own hidden input submitted, and treating that as
+    # persisted would drop the carried fields after the first keystroke.
+    if var[:id].value in [nil, ""],
+      do: identity_inputs(var) ++ Enum.flat_map(VarAttrs.carried(), &carried_field(var[&1])) ++ carried_options(var),
+      else: identity_inputs(var)
   end
 
-  attr :field, :any, required: true
+  defp carried_options(var) do
+    Enum.flat_map(Chain.forms(var[:options]), fn option ->
+      Chain.hidden_inputs(option) ++ carried_field(option[:label]) ++ [{option[:value].name, option[:value].value}]
+    end)
+  end
 
   # An array field needs one `name[]` input per element — a single input would
   # arrive as a string and fail the cast.
-  defp carried_var_field(%{field: %{value: value}} = assigns) when is_list(value) do
-    ~H"""
-    <input :for={v <- @field.value} type="hidden" name={"#{@field.name}[]"} value={v} />
-    """
-  end
+  defp carried_field(%{name: name, value: value}) when is_list(value), do: for(v <- value, do: {"#{name}[]", v})
 
   # A language map (the label): one input per language, so it casts back whole.
-  defp carried_var_field(%{field: %{value: value}} = assigns) when is_map(value) and not is_struct(value) do
-    ~H"""
-    <input :for={{language, text} <- @field.value} type="hidden" name={"#{@field.name}[#{language}]"} value={text} />
-    """
-  end
+  defp carried_field(%{name: name, value: value}) when is_map(value) and not is_struct(value),
+    do: for({language, text} <- value, do: {"#{name}[#{language}]", text})
 
-  defp carried_var_field(assigns) do
-    ~H"""
-    <input type="hidden" name={@field.name} value={@field.value} />
-    """
-  end
+  defp carried_field(%{name: name, value: value}), do: [{name, value}]
 
   defp persisted_var?(%{form: form}), do: form[:id].value not in [nil, ""]
 
@@ -3605,27 +3619,8 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
   slot would re-send every input of the block.
   """
   def nested_block_form(%Phoenix.HTML.Form{} = form) do
-    [inner] = form.impl.to_form(form.source, form, :block, Keyword.take(form.options, [:multipart]))
-    id = inner.params["_persistent_id"] || "0"
-
-    %{
-      inner
-      | id: "#{form.id}_block_#{id}",
-        params: Map.put(inner.params, "_persistent_id", id),
-        hidden: [{"_persistent_id", id} | inner.hidden],
-        index: 0
-    }
-  end
-
-  @doc """
-  Returns the `{name, value}` pairs of the hidden inputs `inputs_for` renders
-  ahead of its slot, for forms built with `nested_block_form/1`.
-  """
-  def hidden_inputs(form) do
-    for {field, values} <- form.hidden, value <- List.wrap(values) do
-      name = Phoenix.HTML.Form.input_name(form, field)
-      {if(is_list(values), do: name <> "[]", else: name), value}
-    end
+    [inner] = Chain.forms(form[:block])
+    inner
   end
 
   # What each config widget would submit:

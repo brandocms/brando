@@ -247,8 +247,11 @@ export default (hooks) => {
         } else if (['INPUT', 'TEXTAREA', 'SELECT'].includes(from.tagName)) {
           pending.patching(from, to)
         }
-        // morphdom draws the value of one that was empty, and not its default (`Presence/drawn.js`)
-        if (from.tagName === 'TEXTAREA' && from !== document.activeElement) from.defaultValue = to.defaultValue
+        // morphdom draws the value of one that was empty, and not its default (`Presence/drawn.js`).
+        // Its text is a node, and a new one has the browser work out the style of a long list again
+        if (from.tagName === 'TEXTAREA' && from !== document.activeElement && from.defaultValue !== to.defaultValue) {
+          from.defaultValue = to.defaultValue
+        }
         if (from.tagName === 'FORM' && from.id.startsWith('global-set-form-')) patchGlobalSet(from, to)
       },
     },

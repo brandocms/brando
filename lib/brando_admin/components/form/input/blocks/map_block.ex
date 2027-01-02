@@ -4,6 +4,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.MapBlock do
   use Gettext, backend: Brando.Gettext
 
   alias BrandoAdmin.Components.Form.Block
+  alias BrandoAdmin.Components.Form.Chain
   alias BrandoAdmin.Components.Form.Input
 
   # prop base_form, :any
@@ -30,7 +31,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.MapBlock do
   def render(assigns) do
     ~H"""
     <div id={"block-#{@uid}-wrapper"} data-block-uid={@uid}>
-      <.inputs_for :let={block_data} field={@block[:data]}>
+      <Chain.inputs_for :let={block_data} field={@block[:data]}>
         <Block.block
           id={"block-#{@uid}-base"}
           block={@block}
@@ -100,7 +101,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.MapBlock do
             <% end %>
           </div>
         </Block.block>
-      </.inputs_for>
+      </Chain.inputs_for>
     </div>
     """
   end

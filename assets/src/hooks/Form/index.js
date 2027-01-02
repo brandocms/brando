@@ -2,6 +2,7 @@ import tippy from 'tippy.js'
 import draftRecovery, { showIn } from './draftRecovery'
 import saveForm, { guardCollection } from './saveForm'
 import sendOneInput from './oneInput'
+import ofForm from './ofForm'
 import { textSession } from '../../Presence/textSession'
 import formTabs from './tabs'
 import carryOpen from './carryOpen'
@@ -31,13 +32,14 @@ export default (app) => ({
     // The continuation can overtake a debounced validation or a bind.
     // Count local input even in a widget that stops the event bubbling.
     // Bound documents report their own local changes, including undo.
-    this.$form.brandoInputRevision = 0
+    this.ofForm = ofForm(this.$form)
+    this.ofForm.inputRevision = 0
     // A retry or LiveView's form recovery sends the same stamp. Sequence
     // numbers identify input within this editor, never order two editors.
     const stream = crypto.randomUUID?.()
     const operation = this.$form.elements.namedItem('__entry_operation')
     const inputSeen = new WeakSet()
-    this.stamp = () => `${stream}:${this.$form.brandoInputRevision}`
+    this.stamp = () => `${stream}:${this.ofForm.inputRevision}`
     const typed = target => this.draftRecovery?.typed(target, this.stamp())
     this.trackInput = ({ target, type }) => {
       if (target.brandoText?.binding) return this.trackBound(target, type, typed)
@@ -60,9 +62,9 @@ export default (app) => ({
     this.submitListenerEvent = this.submitListener.bind(this)
     this.draftRecovery = draftRecovery(this)
     // A slug that follows its source has no typing of its own (hooks/Slug)
-    this.$form.brandoFollows = (input, name, value) => this.draftRecovery.follows(input, name, value)
+    this.ofForm.follows = (input, name, value) => this.draftRecovery.follows(input, name, value)
     // On a screen that stays open when it is saved there is nothing to ask
-    if (this.el.hasAttribute('data-save-closes')) this.$form.brandoMayClose = () => this.draftRecovery.mayClose()
+    if (this.el.hasAttribute('data-save-closes')) this.ofForm.mayClose = () => this.draftRecovery.mayClose()
     // A rich text's own push of its form (`commitInput` in hooks/TipTap)
     this.el.brandoSent = input => this.draftRecovery.sent(input)
     // A card's push of what was typed in it (hooks/TransformerFields)
@@ -105,7 +107,7 @@ export default (app) => ({
     app.notes = this.notes
     // A conditional field can mount in a patch confined to Fields.
     // The form hook gets no updated() for that patch.
-    this.$form.brandoDecorateField = wrapper => {
+    this.ofForm.decorateField = wrapper => {
       const label = wrapper.querySelector(':scope > .label-wrapper > [data-field-presence]')
       if (!label) return
       this.dirtyFields.decorateField(label)
@@ -307,7 +309,7 @@ export default (app) => ({
   },
 
   markInput() {
-    this.$form.brandoInputRevision++
+    this.ofForm.inputRevision++
   },
 
   collectionRefused(saving) {
@@ -351,7 +353,7 @@ export default (app) => ({
     this.el.removeEventListener('brando:visit-block', this.onVisitBlock)
     this.el.removeEventListener('brando:visit-field', this.onVisitField)
     this.el.removeEventListener('phx:push', this.onPush, true)
-    delete this.$form.brandoDecorateField
+    delete this.ofForm.decorateField
     this.notes?.destroy()
     this.el.removeEventListener('mouseover', this.onBlockNameHover)
     if (app.notes === this.notes) app.notes = null

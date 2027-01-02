@@ -91,7 +91,7 @@ function editor(t, { page = `page_form_${++pages}`, main = form('main'), enabled
 
 function form(name, block) {
   const el = {
-    name, brandoInputRevision: 0, elements: [], dataset: { entry: 'page' },
+    name, elements: [], dataset: { entry: 'page' },
     getAttribute: attribute => ({
       id: block ? `child_block_form-${block}` : 'page_form_form', 'phx-change': block ? 'validate_block' : 'validate',
     })[attribute],

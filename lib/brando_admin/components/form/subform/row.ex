@@ -6,7 +6,6 @@ defmodule BrandoAdmin.Components.Form.Subform.Row do
   use BrandoAdmin, :live_component
   use Gettext, backend: Brando.Gettext
 
-  alias BrandoAdmin.Components.Form.FieldState
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.Subform
   alias Ecto.Changeset
@@ -54,15 +53,17 @@ defmodule BrandoAdmin.Components.Form.Subform.Row do
       identity: Subform.identity(row),
       open?: not listing? or Subform.entry_open?(row, open_entries),
       summary: listing? && Changeset.apply_changes(row.source),
-      cells: FieldState.inputs(row, subform.sub_fields, content(row))
+      cells: Subform.Field.chain(subform.sub_fields, row, content(row))
     }
   end
 
   # What an input that reads the whole row can show of it: not what tells the
   # form which row it is, nor its place among the others, which `FieldState` has
   # for one of the site's own.
-  defp content(%{source: %{changes: changes}, params: params} = row),
-    do: {row.data, Map.delete(changes, :sequence), row.errors, Map.drop(params, ~w(id _key _persistent_id _row_name))}
+  defp content(%{data: data, source: %{changes: changes}, params: params, errors: errors}) do
+    params = Map.drop(params, ~w(id _key _persistent_id _row_name))
+    {Map.delete(data, :sequence), Map.delete(changes, :sequence), errors, params}
+  end
 
   def render(assigns) do
     # The inputs are drawn again by what they show, and then with this form
@@ -134,9 +135,9 @@ defmodule BrandoAdmin.Components.Form.Subform.Row do
   defp fields(assigns) do
     ~H"""
     <div id={@id} class="subform-fields" hidden={!@open?}>
-      <Subform.Field.list
+      <Subform.Field.cells
+        :if={@cells}
         cells={@cells}
-        cardinality={:many}
         table={@table?}
         sub_form={@form}
         path={@path}

@@ -4,6 +4,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.MarkdownSourceBlock do
   use Gettext, backend: Brando.Gettext
   alias Brando.MarkdownSources
   alias BrandoAdmin.Components.Form.Block
+  alias BrandoAdmin.Components.Form.Chain
   alias BrandoAdmin.Components.Form.Input
 
   def mount(socket), do: {:ok, assign(socket, preview: nil, error: nil)}
@@ -28,7 +29,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.MarkdownSourceBlock do
   def render(assigns) do
     ~H"""
     <div id={"block-#{@uid}-wrapper"} data-block-uid={@uid}>
-      <.inputs_for :let={fields} field={@block[:data]}>
+      <Chain.inputs_for :let={fields} field={@block[:data]}>
         <Block.block
           id={"block-#{@uid}-base"}
           block={@block}
@@ -111,7 +112,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.MarkdownSourceBlock do
             <p :if={@error} role="alert">{@error}</p>
           </div>
         </Block.block>
-      </.inputs_for>
+      </Chain.inputs_for>
     </div>
     """
   end

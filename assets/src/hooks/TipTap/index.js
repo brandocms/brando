@@ -50,7 +50,7 @@ export default app => ({
 
   renderPreview() {
     if (!this._preview) return
-    this._preview.update(this._input.value || '', { ...defaultLabels, ...readJSON(this.el.dataset.tiptapLabels) }, this.accessibility())
+    this._preview.update(this._input.value || '', { ...defaultLabels, ...this.labels() }, this.accessibility())
   },
 
   updateFootnoteNumbers() {
@@ -192,7 +192,7 @@ export default app => ({
       props: {
         // Its own text as it is: HTML has no space at the end
         collaboration, content: !collaboration && last && last.html === this._input.value ? last.doc : this._input.value || '', extensions: this.el.getAttribute('data-tiptap-extensions'), styles: this.el.dataset.tiptapStyles,
-        labels: readJSON(this.el.dataset.tiptapLabels), labelMode: this.el.dataset.tiptapLabelMode || 'compact', typography: readJSON(this.el.dataset.tiptapTypography),
+        labels: this.labels(), labelMode: this.el.dataset.tiptapLabelMode || 'compact', typography: readJSON(this.el.dataset.tiptapTypography),
         accessibility: this._a11y(),
         onFocus: () => this.pushEditorEvent('focus', { field: this._field }),
         // The hidden input carries phx-debounce but never has focus itself, so
@@ -431,6 +431,13 @@ export default app => ({
     // it for an editor that carries footnotes, and for one that just lost its
     // last — the numbering of the others depends on both.
     this.updateFootnoteNumbers()
+  },
+
+  // The page has the text of all editors once, on its body. What a module's text
+  // block says while it is empty is on the editor.
+  labels() {
+    const { tiptapPlaceholder: placeholder } = this.el.dataset
+    return { ...readJSON(document.body.dataset.tiptapLabels), ...(placeholder && { placeholder }) }
   },
 
   configuration() { return ['tiptapExtensions', 'tiptapStyles', 'tiptapTypography', 'footnotes', 'tiptapAi'].map(key => this.el.dataset[key] || '').join('\u001f') },

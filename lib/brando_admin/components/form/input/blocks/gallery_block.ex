@@ -9,6 +9,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
   alias Brando.Villain.Blocks.GalleryObjectOverride
   alias BrandoAdmin.Components.Assets.MediaField
   alias BrandoAdmin.Components.Form.Block
+  alias BrandoAdmin.Components.Form.Chain
   alias BrandoAdmin.Components.Form.Input
   alias BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock.Object
   alias BrandoAdmin.Components.Form.Input.Blocks.TipTapLinkDialog
@@ -266,7 +267,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
   def render(assigns) do
     ~H"""
     <div id={"block-#{@uid}-wrapper"} class="gallery-block">
-      <.inputs_for :let={block_data} field={@block[:data]}>
+      <Chain.inputs_for :let={block_data} field={@block[:data]}>
         <Block.block
           id={"block-#{@uid}-base"}
           block={@block}
@@ -341,7 +342,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
             </div>
 
             <%= if @gallery do %>
-              <.inputs_for :let={gallery_form} field={@ref_form[:gallery]}>
+              <Chain.inputs_for :let={gallery_form} field={@ref_form[:gallery]}>
                 <Input.input type={:hidden} field={gallery_form[:id]} />
                 <Input.input type={:hidden} field={gallery_form[:config_target]} />
                 <div
@@ -370,7 +371,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
                   />
                 </div>
                 <input type="hidden" name={"#{gallery_form.name}[drop_gallery_object_ids][]"} />
-              </.inputs_for>
+              </Chain.inputs_for>
               <Tile.legend
                 :if={@view == :grid && @has_objects?}
                 images={@sheet_counts.images}
@@ -439,7 +440,7 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.GalleryBlock do
             <input type="hidden" name={array_name} value={array_value} />
           </Primitives.array_inputs>
         </Block.block>
-      </.inputs_for>
+      </Chain.inputs_for>
     </div>
     """
   end

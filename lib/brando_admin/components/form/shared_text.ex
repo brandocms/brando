@@ -29,6 +29,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   alias Ecto.Changeset
 
   @seeding {__MODULE__, :seeding}
+  @reading {__MODULE__, :reading}
 
   @doc """
   The edit session of what the form shows. The entry's, unless the form has one
@@ -641,12 +642,31 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
     with true <- prefix == Brando.Tenant.current_prefix(),
          true <- entry.__struct__ == schema and entry.id == member.entry.id,
-         {:ok, access} <- Boundary.editor_access(member.user, entry) do
+         {:ok, access} <- access(member.user, entry) do
       frontend = Map.get(socket.assigns, :frontend_edit, member.frontend)
       {:ok, Inputs.authorize(%{member | entry: entry, frontend: frontend}, socket.assigns.form, access)}
     else
       _ -> :error
     end
+  end
+
+  @doc """
+  What `fun` does is one event, and the account's rights are read once in it. An edit in a
+  row asks for them when it goes into the session, and again for the rest of the form.
+  """
+  def one_reading(fun) do
+    Process.put(@reading, %{})
+    fun.()
+  after
+    Process.delete(@reading)
+  end
+
+  defp access(user, %schema{id: id} = entry) do
+    read = Process.get(@reading)
+    of = {user.id, schema, id}
+
+    read[of] ||
+      tap(Boundary.editor_access(user, entry), &if(read, do: Process.put(@reading, Map.put(read, of, &1))))
   end
 
   defp can_edit?(member), do: (Tabs.editing?() and member.access.write?) or seeding?()

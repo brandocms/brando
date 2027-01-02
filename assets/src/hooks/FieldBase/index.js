@@ -1,8 +1,9 @@
+import ofForm from '../Form/ofForm'
 import { flushInput } from '../Form/saveForm'
 
 export default (app) => ({
   mounted() {
-    this.el.closest('form.main-form')?.brandoDecorateField?.(this.el)
+    ofForm(this.el.closest('form.main-form')).decorateField?.(this.el)
     this.field = this.el.querySelector('[data-watch-focus]')
     if (this.field) {
       this._handleFocus = this.handleFocus.bind(this)

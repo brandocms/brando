@@ -3,12 +3,13 @@ defmodule BrandoAdmin.Components.Form.Subform.Field do
   use BrandoAdmin, :component
   # use Phoenix.HTML
 
+  alias BrandoAdmin.Components.Form.Chain
   alias BrandoAdmin.Components.Form.FieldState
   alias BrandoAdmin.Components.Form.Primitives
 
   # prop inputs, :list
-  # prop cells, :list — what `FieldState.inputs/2` gives for them, where the
-  #   subform has it already
+  # prop cells, :map — what `chain/2` gives for them, where there is a component
+  #   for each row
   # prop input, :map
   # prop sub_form, :form
   # prop current_user, :any
@@ -19,12 +20,45 @@ defmodule BrandoAdmin.Components.Form.Subform.Field do
   # prop read_generation, :integer — not read here: the subform passes it so
   #   that a change draws its rows, and their inputs, again (`Subform`)
 
+  def chain(inputs, form, whole),
+    do: Chain.new(for {_, input, state} <- FieldState.inputs(form, inputs, whole), do: %{input: input, state: state})
+
+  # Nothing tells the props of a component that calls itself apart from the cell,
+  # so they are written out.
+  def cells(assigns) do
+    ~H"""
+    <.render
+      input={@cells.first.input}
+      state={@cells.first.state}
+      sub_form={@sub_form}
+      cardinality={:many}
+      table={@table}
+      path={@path}
+      parent_form_id={@parent_form_id}
+      subform_id={@subform_id}
+      current_user={@current_user}
+      read_generation={@read_generation}
+    />
+    <.cells
+      :if={@cells.rest}
+      cells={@cells.rest}
+      sub_form={@sub_form}
+      table={@table}
+      path={@path}
+      parent_form_id={@parent_form_id}
+      subform_id={@subform_id}
+      current_user={@current_user}
+      read_generation={@read_generation}
+    />
+    """
+  end
+
   # The inputs_for slot marks every prop changed, including the row's
   # path and the user. Put them in the keyed values too, so only a real
   # change to them redraws the other cells.
   def list(assigns) do
-    cells = assigns[:cells] || FieldState.inputs(assigns.sub_form, assigns.inputs)
-    row = Map.drop(assigns, [:__changed__, :sub_form, :inputs, :cells])
+    cells = FieldState.inputs(assigns.sub_form, assigns.inputs)
+    row = Map.drop(assigns, [:__changed__, :sub_form, :inputs])
     cells = for {index, input, state} <- cells, do: {index, input, state, row}
     assigns = assigns |> assign(:cells, cells) |> Map.put(:current_form, assigns.sub_form)
 

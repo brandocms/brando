@@ -1,6 +1,16 @@
 defmodule BrandoAdmin.Components.Form.Input.RichTextLabels do
   @moduledoc false
+  # The text of the rich text editors, for the page's body: an entry can have a
+  # hundred editors, and what is on an editor goes along with every letter in it.
   use Gettext, backend: Brando.Gettext
+
+  def footnotes do
+    %{
+      add: gettext("Add footnote"),
+      edit: gettext("Edit footnote"),
+      numbered: gettext("Edit footnote %{number}", number: "%{number}")
+    }
+  end
 
   def labels do
     %{

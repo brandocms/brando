@@ -579,7 +579,6 @@ defmodule BrandoAdmin.Components.Form.Input do
         :tiptap_styles,
         Jason.encode!(Brando.Villain.Blocks.TextBlock.Data.normalize_styles((assigns[:opts] || [])[:styles]))
       )
-      |> assign(:tiptap_labels, Jason.encode!(BrandoAdmin.Components.Form.Input.RichTextLabels.labels()))
       |> assign_new(:target, fn -> nil end)
       |> assign_new(:reset, fn -> false end)
       |> assign_new(:default_value, fn -> nil end)
@@ -615,18 +614,10 @@ defmodule BrandoAdmin.Components.Form.Input do
         <div
           id={"#{@field.id}-rich-text"}
           phx-hook="Brando.TipTap"
-          data-footnote-labels={
-            Jason.encode!(%{
-              add: gettext("Add footnote"),
-              edit: gettext("Edit footnote"),
-              numbered: gettext("Edit footnote %{number}", number: "%{number}")
-            })
-          }
           data-name="TipTap"
           data-tiptap-type="rich_text"
           data-tiptap-extensions={@extensions}
           data-tiptap-styles={@tiptap_styles}
-          data-tiptap-labels={@tiptap_labels}
           data-tiptap-label={if @label in [nil, :hidden], do: Brando.Utils.humanize(to_string(@field.field)), else: @label}
           data-tiptap-describedby={"#{@field.id}-error #{@field.id}-tiptap-help"}
           data-tiptap-invalid={to_string(field_invalid?(@field))}

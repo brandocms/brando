@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import ofForm from '../../assets/src/hooks/Form/ofForm.js'
 import watchLine from '../../assets/src/line.js'
 import saveForm, { PHX_PRIVATE, PHX_HAS_SUBMITTED } from '../../assets/src/hooks/Form/saveForm.js'
 
@@ -64,22 +65,22 @@ test('without a connection nothing is saved, and the page says that there is non
 test('a save that closes the editor is not made when the editor would rather stay', t => {
   const s = setup(t)
   let asked = 0
-  s.form.brandoMayClose = () => { asked++; return false }
+  ofForm(s.form).mayClose = () => { asked++; return false }
   for (const options of [undefined, {}, { mode: 'new' }]) saveForm(s.hook, s.form, options)
   assert.deepEqual([s.pushed.length, asked], [0, 3])
 
   for (const options of [{ stay: true }, { mode: 'minor' }, { token: 7 }]) saveForm(s.hook, s.form, options)
   assert.deepEqual([s.pushed.length, asked], [3, 3])
-  s.form.brandoMayClose = () => true
+  ofForm(s.form).mayClose = () => true
   saveForm(s.hook, s.form)
   assert.equal(s.pushed.length, 4)
 })
 
 test('the collection and its write report the input revision even when a second shortcut intervenes', t => {
   const s = setup(t)
-  s.form.brandoInputRevision = 1
+  ofForm(s.form).inputRevision = 1
   saveForm(s.hook, s.form)
-  s.form.brandoInputRevision++
+  ofForm(s.form).inputRevision++
   saveForm(s.hook, s.form, { stay: true })
   saveForm(s.hook, s.form, { token: 7 })
   assert.deepEqual(s.pushed.map(({ value }) => value.input_revision), [1, 2, 2])

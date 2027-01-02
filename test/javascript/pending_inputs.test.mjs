@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import pendingInputs from '../../assets/src/Presence/pendingInputs.js'
 import { agree, draw, write } from '../../assets/src/Presence/drawn.js'
 import unstored, { samePlace } from '../../assets/src/Presence/unstored.js'
+import ofForm from '../../assets/src/hooks/Form/ofForm.js'
 
 // What a block input does while another editor's changes arrive
 // (`assets/src/Presence/pendingInputs.js`, #2992).
@@ -63,7 +64,7 @@ test('a retained entry value keeps the public fingerprint displayed by that cont
   el.dataset = next.dataset
   formData.clear()
   target.dispatchEvent(Object.assign(new Event('formdata'), { formData }))
-  assert.equal(target.brandoRetained.size, 0)
+  assert.equal(ofForm(target).retained.size, 0)
 })
 
 test("the server's answers to this editor's own keystrokes never come back when it leaves", () => {
@@ -351,7 +352,7 @@ test('what the page holds goes in the copy that is drawn in while an answer is w
   inputs.patching(copy, to)
   assert.equal(to.value, 'Saved, and in the gap')
   assert.equal(to.dataset.entryRetained, 'saved')
-  assert.ok(main.brandoRetained, 'the form on the page sends what it was typed over')
+  assert.ok(ofForm(main).retained, 'the form on the page sends what it was typed over')
   assert.ok('ownText' in to.dataset)
   waits = false
   assert.equal(patch(inputs, copy, "A colleague's").value, "A colleague's")

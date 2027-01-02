@@ -2680,8 +2680,7 @@ msgstr "Ny rad"
 msgid "Add field"
 msgstr "Legg til felt"
 
-#: lib/brando_admin/components/form/block/render.ex
-#: lib/brando_admin/components/form/input.ex
+#: lib/brando_admin/components/form/input/rich_text_labels.ex
 #, elixir-autogen, elixir-format
 msgid "Add footnote"
 msgstr "Legg til fotnote"
@@ -8667,14 +8666,12 @@ msgstr "Rediger felt"
 msgid "Edit field %{key}"
 msgstr "Rediger feltet %{key}"
 
-#: lib/brando_admin/components/form/block/render.ex
-#: lib/brando_admin/components/form/input.ex
+#: lib/brando_admin/components/form/input/rich_text_labels.ex
 #, elixir-autogen, elixir-format
 msgid "Edit footnote"
 msgstr "Rediger fotnote"
 
-#: lib/brando_admin/components/form/block/render.ex
-#: lib/brando_admin/components/form/input.ex
+#: lib/brando_admin/components/form/input/rich_text_labels.ex
 #, elixir-autogen, elixir-format
 msgid "Edit footnote %{number}"
 msgstr "Rediger fotnote %{number}"

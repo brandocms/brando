@@ -32,6 +32,7 @@
 // It runs in Node too (`test/javascript/pending_inputs.test.mjs`).
 
 import { draw, drawnIn, write } from './drawn.js'
+import ofForm from '../hooks/Form/ofForm.js'
 import { drawing, lost as lostTheirs, own as ownText } from './theirs.js'
 
 // An element taken out of the page lost the focus in the same patch
@@ -185,18 +186,20 @@ export default function pendingInputs({
     const digest = from.dataset?.entryRetained || from.dataset?.entryObserved
     if (!digest || !from.form || from.name !== to.name) return
     to.dataset.entryRetained = digest
-    if (!from.form.brandoRetained) {
-      from.form.brandoRetained = new Set()
+    const form = ofForm(from.form)
+    if (!form.retained) {
+      form.retained = new Set()
       from.form.addEventListener('formdata', serialize)
     }
-    from.form.brandoRetained.add(from.name)
+    form.retained.add(from.name)
   }
 
   // FormData is shared by LiveView validations and both save requests.
   const serialize = ({ target, formData }) => {
-    for (const name of target.brandoRetained) {
+    const { retained } = ofForm(target)
+    for (const name of retained) {
       const digest = target.elements.namedItem(name)?.dataset?.entryRetained
-      if (!digest) target.brandoRetained.delete(name)
+      if (!digest) retained.delete(name)
       else if (formData.has(name)) formData.set(name.replace(/^[^[]+/, '__entry_observed'), digest)
     }
   }

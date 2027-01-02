@@ -1,4 +1,5 @@
 import { lineIsLost, pageIsOver } from '../../line.js'
+import ofForm from './ofForm.js'
 
 // Saving pushes the main form's fields as an event rather than submitting
 // the form.
@@ -106,7 +107,7 @@ export function flushPendingEdits(form, collect, key = collect) {
 
 // A save that closes the editor asks first when it would leave typing behind that
 // the server could not keep (`draftRecovery.js`)
-const mayClose = form => !form.brandoMayClose || form.brandoMayClose()
+const mayClose = form => ofForm(form).mayClose?.() ?? true
 
 // Leave LiveView's click commands, focus handling and native submit alone
 // when ready. Otherwise stop the event before any of its handlers run and
@@ -146,7 +147,8 @@ export default function saveForm(hook, form, { token, stay, mode, collect } = {}
     form.dispatchEvent(new CustomEvent('brando:save', { bubbles: true }))
 
     const value = { form: formPayload(form) }
-    if (form.brandoInputRevision !== undefined) value.input_revision = form.brandoInputRevision
+    const { inputRevision } = ofForm(form)
+    if (inputRevision !== undefined) value.input_revision = inputRevision
     if (token !== undefined) value.token = token
     if (stay) value.stay = true
     if (mode) value.mode = mode

@@ -2678,8 +2678,7 @@ msgstr ""
 msgid "Add field"
 msgstr ""
 
-#: lib/brando_admin/components/form/block/render.ex
-#: lib/brando_admin/components/form/input.ex
+#: lib/brando_admin/components/form/input/rich_text_labels.ex
 #, elixir-autogen, elixir-format
 msgid "Add footnote"
 msgstr ""
@@ -8665,14 +8664,12 @@ msgstr ""
 msgid "Edit field %{key}"
 msgstr ""
 
-#: lib/brando_admin/components/form/block/render.ex
-#: lib/brando_admin/components/form/input.ex
+#: lib/brando_admin/components/form/input/rich_text_labels.ex
 #, elixir-autogen, elixir-format
 msgid "Edit footnote"
 msgstr ""
 
-#: lib/brando_admin/components/form/block/render.ex
-#: lib/brando_admin/components/form/input.ex
+#: lib/brando_admin/components/form/input/rich_text_labels.ex
 #, elixir-autogen, elixir-format
 msgid "Edit footnote %{number}"
 msgstr ""

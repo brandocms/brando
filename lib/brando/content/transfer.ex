@@ -949,16 +949,18 @@ defmodule Brando.Content.Transfer do
   end
 
   @doc """
-  Locks `FOR UPDATE` every persisted entry, its loaded associations and the bound
-  records, in a stable order to avoid deadlocks. Fails when one has been removed.
+  Locks `FOR UPDATE` every persisted entry, then its loaded associations and the bound
+  records, in a stable order to avoid deadlocks: a save takes the entry before its blocks.
+  Fails when one has been removed.
   """
   def lock_records!(plan) do
+    entries = for %{entry: %schema{id: id}} <- plan.fields, do: {schema, id}
     records = Enum.flat_map(plan.fields, fn field -> lockable(field.entry) end) ++ Map.values(plan.bindings)
 
     records
     |> Enum.filter(&(is_map(&1) && is_integer(Map.get(&1, :id)) && &1.id > 0))
     |> Enum.uniq_by(&{&1.__struct__, &1.id})
-    |> Enum.sort_by(&{to_string(&1.__struct__), &1.id})
+    |> Enum.sort_by(&{{&1.__struct__, &1.id} not in entries, to_string(&1.__struct__), &1.id})
     |> Enum.each(fn record ->
       if record.__struct__.__schema__(:source) do
         Repo.one(from(r in record.__struct__, where: r.id == ^record.id, lock: "FOR UPDATE")) ||

@@ -116,6 +116,12 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
 
         assert_preview(key, &(&1 =~ "<h3>Hello 1</h3><h1>Edited</h1>"))
         assert has_element?(view, heading, "Hello 1")
+
+        save_and_stay(view)
+        assert Repo.get!(Brando.Content.Block, first.id).sequence == 1
+        assert has_element?(view, heading, "Hello 1")
+        view |> element("#block-#{first.uid}-dropdown [data-block-move=up]") |> render_click()
+        assert has_element?(view, heading, "Hello 0")
       end
     end
 
@@ -940,6 +946,13 @@ defmodule BrandoAdmin.BlockPreviewRendersTest do
     view |> element("#page_form_form") |> render_submit()
     assert_push_event(view, "b:submit", %{}, 5_000)
     view |> element("#page_form_form") |> render_submit()
+  end
+
+  defp save_and_stay(view) do
+    push_save(view, "page_form", %{"stay" => true})
+    assert_push_event(view, "b:submit", %{token: token}, 5_000)
+    push_save(view, "page_form", %{"token" => token})
+    settle(view)
   end
 
   # The HTML of the first preview render in `events` that `accept?` takes:

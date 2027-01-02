@@ -20,6 +20,13 @@ async function openRows(page, id) {
   await syncLV(page)
 }
 
+// What is put in the rows or taken out of them from now on
+const watchNodes = page => rows(page).first().evaluate(row => {
+  window.nodesPutIn = []
+  new MutationObserver(changes => window.nodesPutIn.push(...changes.map(({ target }) => target.name || target.className)))
+    .observe(row.parentElement, { childList: true, subtree: true })
+})
+
 const moveLastFirst = page => rows(page).last().evaluate(row => {
   row.parentElement.prepend(row)
   row.querySelector('[data-sort-input]').dispatchEvent(new Event('input', { bubbles: true }))
@@ -29,7 +36,7 @@ let id
 let sent
 
 test.beforeEach(async ({ page, secondUserPage }) => {
-  const inline_rows = Array.from({ length: COUNT }, (_, sequence) => ({ sequence, title: `Row ${sequence}`, status: 'published' }))
+  const inline_rows = Array.from({ length: COUNT }, (_, sequence) => ({ sequence, title: `Row ${sequence}`, notes: 'A note', status: 'published' }))
   const response = await page.request.post('/__e2e/db/factory', {
     data: {
       schema: 'E2eProject.Projects.Client',
@@ -61,12 +68,15 @@ test('a key sends and patches its own row, for its editor and for a colleague', 
   sent.length = 0
 
   const recorded = [await recordFormPatches(page, input), await recordFormPatches(secondUserPage, theirs)]
+  for (const user of [page, secondUserPage]) await watchNodes(user)
   await input.pressSequentially('!')
   await expect(input).toHaveValue(/!/)
   await expect(theirs).toHaveValue(await input.inputValue())
 
   const own = rowsIn([await input.getAttribute('name')])
   for (const finish of recorded) expect(rowsIn((await finish()).fields)).toEqual(own)
+  // One that comes or goes, a text in a textarea too, has the browser work out the style of the whole list
+  for (const user of [page, secondUserPage]) expect(await user.evaluate(() => window.nodesPutIn)).toEqual([])
   expect(sent.map(rowsIn)).toEqual([own])
 })
 

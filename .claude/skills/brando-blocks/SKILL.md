@@ -389,7 +389,9 @@ After the save completes, `reload_all_blocks/3` hands mounted roots a fresh form
 the `replace_form` cascade, so blocks stop diffing against pre-save nil-id data. It skips
 a root only when `holds_persisted?/2` proves its mounted form already equals the saved row
 (no store diff in its subtree, seeded row and materialized state both snapshot-equal to the
-reload); everything else is re-seeded. Other reloads (hard reset) re-seed every root.
+reload); everything else is re-seeded. The root's `sequence` is left out of that: its place is
+its `list_index`, so a block put in above it is no reason to draw it again. The seed gets the
+new number, the mounted form keeps the one its hidden input posts. Other reloads (hard reset) re-seed every root.
 
 ### What an editor does with a block
 ```

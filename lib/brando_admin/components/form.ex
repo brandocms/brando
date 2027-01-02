@@ -10815,7 +10815,10 @@ defmodule BrandoAdmin.Components.Form do
 
   defp validate(params, socket) do
     drawn = socket.assigns[:rows]
-    validate(params, take_row_event(socket, params, row_target(socket, params["_target"])), drawn)
+
+    SharedText.one_reading(fn ->
+      validate(params, take_row_event(socket, params, row_target(socket, params["_target"])), drawn)
+    end)
   end
 
   # What `params` changes in the rows has been taken, since they were as `drawn`
