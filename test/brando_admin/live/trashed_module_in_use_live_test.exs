@@ -4,12 +4,12 @@ defmodule BrandoAdmin.TrashedModuleInUseLiveTest do
   # names the module and the block, and the trash names the module.
   use Brando.LiveCase, async: true
 
+  import Brando.Test.EntryPages, only: [form_assigns: 1, submit_page: 1]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Content.Block
   alias Brando.Pages.Fragment
   alias Brando.Pages.Page
-  alias BrandoAdmin.Components.Form
   alias BrandoAdmin.Components.Form.BlockField
   alias Phoenix.Socket.Broadcast
 
@@ -42,7 +42,7 @@ defmodule BrandoAdmin.TrashedModuleInUseLiveTest do
     await_selector(view, "[data-block-uid]")
 
     {:ok, _} = Brando.Content.delete_module(c.module.id, c.current_user)
-    save(view)
+    submit_page(view)
 
     assert_receive %Broadcast{event: "toast", payload: %{payload: message, level: :error}}, 5_000
     assert message =~ "Teaser"
@@ -189,17 +189,6 @@ defmodule BrandoAdmin.TrashedModuleInUseLiveTest do
   end
 
   # A save is two submits: the first collects the blocks, the second writes
-  defp save(view) do
-    view |> form("#page_form_form") |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 5_000)
-    view |> form("#page_form_form") |> render_submit()
-  end
-
-  defp form_assigns(view) do
-    {:ok, components} = Phoenix.LiveView.Debug.live_components(view.pid)
-    Enum.find(components, &(&1.module == Form and &1.id == "page_form")).assigns
-  end
-
   # Saved while the module was live
   defp put_block!(schema, entry, module) do
     block =

@@ -6,6 +6,7 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
   use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors
+  import Brando.Test.EntryPages, only: [open_page: 2, root_uids: 1, save_page: 1]
 
   alias Brando.EditSession
   alias Brando.Pages.Page
@@ -50,7 +51,7 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     page = finish_create(a, token)
     assert Enum.map(rows(page), &hd(&1.block.refs).data.data.text) == ["Alpha", "Beta"]
 
-    b = open(c.other_conn, page)
+    b = open_page(c.other_conn, page)
     assert shown_text(b, first) == "Alpha"
     assert shown_text(b, second) == "Beta edited during the first save"
 
@@ -58,7 +59,7 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     await(fn -> shown_text(b, first) == "Alpha edited by A" end)
 
     # B saves without having touched anything
-    save(b)
+    save_page(b)
 
     assert Enum.map(rows(page), &hd(&1.block.refs).data.data.text) == [
              "Alpha edited by A",
@@ -96,10 +97,10 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     assert state.db_ids[uid] == {original.id, original.block.id}
     assert state.statuses[added] == :inserted
 
-    b = open(c.other_conn, page)
+    b = open_page(c.other_conn, page)
     assert root_uids(b) == order ++ [added]
     assert shown_text(b, uid) == "Beta edited during the first save"
-    save(b)
+    save_page(b)
 
     persisted = rows(page)
     assert Enum.map(persisted, & &1.block.uid) == order ++ [added]
@@ -125,8 +126,8 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     assert original.sync_uid
     assert [%{value: "Alba"}] = original.vars
 
-    b = open(c.other_conn, page)
-    save(b)
+    b = open_page(c.other_conn, page)
+    save_page(b)
 
     assert [%{block: %{table_rows: [saved]}}] = rows(page)
     assert {saved.id, saved.sync_uid} == {original.id, original.sync_uid}
@@ -152,9 +153,9 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     assert [alba, beta] = saved_rows(page)
     assert [{"Alba", _}, {"Alba", _}] = [names(alba), names(beta)]
 
-    b = open(c.other_conn, page)
+    b = open_page(c.other_conn, page)
     assert row_keys(b, uid) == Enum.reverse(keys)
-    save(b)
+    save_page(b)
 
     assert [saved_beta, saved_alba] = saved_rows(page)
     assert names(saved_beta) == {"Beta", elem(names(beta), 1)}
@@ -202,7 +203,7 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
 
     assert [{[], [ref]}, {[{alba, {"Alba", alba_cell}}, beta], []}] = written.()
 
-    save(a)
+    save_page(a)
     assert [{[], [saved_ref]}, {[{^alba, {"Albany", ^alba_cell}}, ^beta], []}] = written.()
     assert {saved_ref.id, saved_ref.data.data.text} == {ref.id, "Alphabet"}
   end
@@ -237,8 +238,8 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     page = Factory.insert(:page, creator: c.user, title: "Multiuser Child Table")
     row = insert_row!(c, page, section, nil)
     child = insert_row!(c, page, table(c.user, parent_id: section.id), row)
-    a = open(c.conn, page)
-    b = open(c.other_conn, page)
+    a = open_page(c.conn, page)
+    b = open_page(c.other_conn, page)
 
     add_row(a, child.uid)
     await(fn -> length(row_keys(b, child.uid)) == 1 end)
@@ -249,7 +250,7 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     [key] = row_keys(a, child.uid)
     assert row_keys(b, child.uid) == [key]
 
-    save(b)
+    save_page(b)
     assert [%{block: %{children: [%{table_rows: [saved]}]}}] = rows(page)
     assert {"row-#{saved.sync_uid}", hd(saved.vars).value} == {key, "Beta"}
   end
@@ -259,7 +260,7 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     page = Factory.insert(:page, creator: c.user, title: "Multiuser Child Restart")
     row = insert_row!(c, page, section, nil)
     child = insert_row!(c, page, table(c.user, parent_id: section.id), row)
-    a = open(c.conn, page)
+    a = open_page(c.conn, page)
 
     for {name, n} <- Enum.with_index(~w(Alba Beta Cora)) do
       add_row(a, child.uid)
@@ -277,12 +278,12 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     html = render(a)
 
     kill_live(a)
-    a = open(c.conn, page)
+    a = open_page(c.conn, page)
     assert child_names(a, child.uid) == ~w(Alba Beta Cora)
     page_returns(a, html, "page_form")
     await(fn -> child_names(a, child.uid) == ~w(Cora Bella) end)
 
-    save(a)
+    save_page(a)
     assert [%{block: %{children: [%{table_rows: saved}]}}] = rows(page)
     assert saved |> Enum.sort_by(& &1.sequence) |> Enum.map(&hd(&1.vars).value) == ~w(Cora Bella)
   end
@@ -290,8 +291,8 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
   test "the first row a colleague puts in a table is in the preview when the other types in it", c do
     page = Factory.insert(:page, creator: c.user, title: "Multiuser Preview Table")
     %{uid: uid} = insert_row!(c, page, table(c.user), nil)
-    a = open(c.conn, page)
-    b = open(c.other_conn, page)
+    a = open_page(c.conn, page)
+    b = open_page(c.other_conn, page)
     open_preview(b)
 
     add_row(a, uid)
@@ -337,10 +338,10 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     assert %{uid: ^from, children: [%{uid: ^uid}]} = source.block
     assert %{uid: ^to, children: []} = target.block
 
-    b = open(c.other_conn, page)
+    b = open_page(c.other_conn, page)
     assert root_uids(b) == [to]
     assert has_element?(b, "#block-#{to} #child-#{uid}")
-    save(b)
+    save_page(b)
 
     assert [saved] = rows(page)
     assert {saved.id, saved.block.id} == {target.id, target.block.id}
@@ -360,7 +361,7 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
       )
 
     %{uid: uid} = insert_row!(c, page, module, nil)
-    [a, b] = views = for conn <- [c.conn, c.other_conn], do: open(conn, page)
+    [a, b] = views = for conn <- [c.conn, c.other_conn], do: open_page(conn, page)
     pick(a, uid, one)
     await(fn -> picked(b, uid) == [one.id] end)
 
@@ -371,13 +372,13 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     all = Enum.map([one, two, three, four], & &1.id)
     for view <- views, do: await(fn -> Enum.sort(picked(view, uid)) == all end)
 
-    save(a)
+    save_page(a)
     assert Enum.sort(saved_picks(page)) == all
     # Which the other page picked, and has as saved by now
     await(fn -> shows_saved?(b, uid) end)
     for entry <- [two, three, four], do: pick(b, uid, entry)
     await(fn -> picked(b, uid) == [one.id] end)
-    save(b)
+    save_page(b)
     assert saved_picks(page) == [one.id]
   end
 
@@ -395,7 +396,7 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
       )
 
     %{uid: uid} = insert_row!(c, page, module, nil)
-    [a, b] = views = for conn <- [c.conn, c.other_conn], do: open(conn, page)
+    [a, b] = views = for conn <- [c.conn, c.other_conn], do: open_page(conn, page)
     # With the picker open, which has the entries
     for view <- views,
         do:
@@ -456,20 +457,20 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
       typed_input("entry_block[block][#{change}_block_identifier_ids][]", positions, in_page)
     end
 
-    b = open(c.other_conn, page)
+    b = open_page(c.other_conn, page)
     page_returns(b, html, "page_form", [offline.("sort", ~w(1 0))])
     # one was put after five
     for view <- [a, b], do: await(fn -> picked(view, uid) == [five.id, one.id, three.id] end)
     html = render(b)
     kill_live(b)
-    b = open(c.other_conn, page)
+    b = open_page(c.other_conn, page)
     page_returns(b, html, "page_form", [offline.("drop", ["0"])])
     for view <- [a, b], do: await(fn -> picked(view, uid) == [five.id, one.id] end)
     # One that is picked again starts without its note
     pick(b, uid, three)
     set(b, uid, note(one), "Of one")
 
-    save(b)
+    save_page(b)
     assert saved_picks(page) == [five.id, one.id, three.id]
     [%{block: %{identifier_metas: metas}}] = rows(page)
     notes = for entry <- [one, two, three, five], do: get_in(metas, [List.last(Enum.drop(note(entry), -1)), "note"])
@@ -529,8 +530,8 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     page = Factory.insert(:page, creator: c.user, title: "Multiuser Child Delete")
     row = insert_row!(c, page, section, nil)
     child = insert_row!(c, page, member, row)
-    a = open(c.conn, page)
-    b = open(c.other_conn, page)
+    a = open_page(c.conn, page)
+    b = open_page(c.other_conn, page)
     assert has_element?(b, "#child-#{child.uid}")
 
     a |> element("#block-#{child.uid}-dropdown button[phx-click=delete_block]") |> render_click()
@@ -665,14 +666,6 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     settle(view)
   end
 
-  defp root_uids(view) do
-    view
-    |> render()
-    |> Floki.parse_document!()
-    |> Floki.attribute("form[id^=entry_block_form-]", "id")
-    |> Enum.map(&String.replace_prefix(&1, "entry_block_form-", ""))
-  end
-
   defp insert_row!(c, page, module, parent) do
     block =
       %Brando.Content.Block{}
@@ -694,17 +687,5 @@ defmodule BrandoAdmin.BlockMultiuserSyncTest do
     block
   end
 
-  defp open(conn, page) do
-    {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
-    await_selector(view, "[data-block-uid]")
-    view
-  end
-
   # A save is two submits: the first collects the blocks, the second writes
-  defp save(view) do
-    view |> element("#page_form_form") |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 5_000)
-    view |> element("#page_form_form") |> render_submit()
-    assert_redirect(view)
-  end
 end

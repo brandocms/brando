@@ -4,6 +4,8 @@ defmodule BrandoAdmin.BlockInsertTest do
   # read from the order shown now rather than from saved sequences.
   use Brando.LiveCase, async: true
 
+  import Brando.Test.EntryPages, only: [root_uids: 1]
+
   alias Brando.BlockMedia
   alias Brando.EditSessionEditors
   alias Brando.ProposalFixtures, as: Fixtures
@@ -31,7 +33,7 @@ defmodule BrandoAdmin.BlockInsertTest do
     await_selector(view, "[data-testid=all-modules]")
     view |> element("[data-testid=all-modules]") |> render_click()
     pick(view, picture)
-    [uid] = roots(view)
+    [uid] = root_uids(view)
     key = open_preview(view)
 
     image = Factory.insert(:image, creator_id: c.current_user.id, status: :processed)
@@ -42,7 +44,7 @@ defmodule BrandoAdmin.BlockInsertTest do
     view |> element(".blocks-content > .block-plus-wrapper .block-plus") |> render_click()
     pick(view, c.header)
 
-    assert [^uid, _header] = roots(view)
+    assert [^uid, _header] = root_uids(view)
     assert view |> params(uid) |> get_in(["entry_block", "block", "refs", "0", "image_id"]) == to_string(image.id)
     assert_preview(key, &(&1 =~ "<picture" and &1 =~ ~s(b-tpl="styled-header")))
   end
@@ -55,14 +57,14 @@ defmodule BrandoAdmin.BlockInsertTest do
     insert_above(view, anchor.uid, c.header, "First")
     insert_above(view, anchor.uid, c.header, "Second")
 
-    assert Enum.map(roots(view), &EditSessionEditors.shown_text(view, &1)) == ["First", "Second", "Anchor"]
+    assert Enum.map(root_uids(view), &EditSessionEditors.shown_text(view, &1)) == ["First", "Second", "Anchor"]
   end
 
   defp insert_above(view, uid, module, text) do
-    before = roots(view)
+    before = root_uids(view)
     view |> element("#base-#{uid} .block-plus") |> render_click()
     pick(view, module)
-    [new] = roots(view) -- before
+    [new] = root_uids(view) -- before
     assert_push_event(view, "b:visit_block", %{uid: ^new})
     EditSessionEditors.type(view, new, text)
   end
@@ -71,14 +73,6 @@ defmodule BrandoAdmin.BlockInsertTest do
   defp pick(view, module) do
     view |> element(~s(button[phx-click*="insert_module"][phx-value-module-id$="#{module.id}"])) |> render_click()
     settle(view)
-  end
-
-  defp roots(view) do
-    view
-    |> render()
-    |> Floki.parse_document!()
-    |> Floki.attribute("form[id^=entry_block_form-]", "id")
-    |> Enum.map(&String.replace_prefix(&1, "entry_block_form-", ""))
   end
 
   defp params(view, uid), do: view |> render() |> form_params("#entry_block_form-#{uid}")

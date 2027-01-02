@@ -7,6 +7,7 @@ defmodule BrandoAdmin.BlocksInTurnTest do
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1, count_drawn: 1]
+  import Brando.Test.EntryPages, only: [attributes: 3, save_and_stay: 1, submit_page: 1]
 
   alias Brando.BlockFixtures
   alias Brando.EditSession
@@ -148,7 +149,7 @@ defmodule BrandoAdmin.BlocksInTurnTest do
       set(colleague, "b10", ~w(vars 1 value), "gone")
       await(fn -> length(diffs(c)) == 3 end)
 
-      submit(view)
+      submit_page(view)
       assert_push_event(view, "b:scroll_to_first_error", %{}, 5_000)
       settle(view)
       assert waiting(view) == []
@@ -156,7 +157,7 @@ defmodule BrandoAdmin.BlocksInTurnTest do
 
       set(colleague, "b10", ~w(vars 1 value), "two")
       await(fn -> not has_element?(view, "#block-b10 .field-error") end)
-      submit(view)
+      submit_page(view)
       assert_redirect(view)
       saved = Map.new(Brando.EditSessionEditors.rows(c.page), &{&1.block.uid, hd(&1.block.vars).value})
       assert %{"b1" => "Mine", "b7" => "7", "b10" => "10", "b11" => "Theirs"} = saved
@@ -326,9 +327,6 @@ defmodule BrandoAdmin.BlocksInTurnTest do
     for root <- roots, Floki.find(root, "[data-block-waits]") != [], uid <- Floki.attribute(root, "data-uid"), do: uid
   end
 
-  defp attributes(view, selector, name),
-    do: view |> render() |> Floki.parse_document!() |> Floki.attribute(selector, name)
-
   defp at(view, uid),
     do: if(has_element?(view, "#entry_block_form-#{uid}"), do: ~w(entry_block block), else: ["child_block"])
 
@@ -372,19 +370,6 @@ defmodule BrandoAdmin.BlocksInTurnTest do
     |> to_field()
     |> render_hook("outline_reposition", Map.merge(parents, %{"uid" => uid, "old" => old, "new" => new}))
 
-    settle(view)
-  end
-
-  defp submit(view) do
-    view |> element("#page_form_form") |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 5_000)
-    view |> element("#page_form_form") |> render_submit()
-  end
-
-  defp save_and_stay(view) do
-    push_save(view, "page_form", %{"stay" => true})
-    assert_push_event(view, "b:submit", %{token: token}, 5_000)
-    push_save(view, "page_form", %{"token" => token})
     settle(view)
   end
 

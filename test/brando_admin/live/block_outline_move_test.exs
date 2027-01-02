@@ -8,6 +8,7 @@ defmodule BrandoAdmin.BlockOutlineMoveTest do
   # (block-outline-move.spec.js).
   use Brando.LiveCase, async: true
 
+  import Brando.Test.EntryPages, only: [save_page: 1]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.BlockFixtures
@@ -65,7 +66,7 @@ defmodule BrandoAdmin.BlockOutlineMoveTest do
     assert shown(view, target.uid) == expected
     assert shown(view, source.uid) == []
 
-    save(view)
+    save_page(view)
 
     assert BlockFixtures.saved_children(target.uid) == expected
     assert BlockFixtures.saved_children(source.uid) == []
@@ -124,10 +125,4 @@ defmodule BrandoAdmin.BlockOutlineMoveTest do
   end
 
   # A save is two submits: the first collects the blocks, the second writes
-  defp save(view) do
-    view |> element("#page_form_form") |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 5_000)
-    view |> element("#page_form_form") |> render_submit()
-    assert_redirect(view)
-  end
 end

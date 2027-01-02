@@ -10,6 +10,7 @@ defmodule BrandoAdmin.ModuleSyncOpenFormTest do
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors
+  import Brando.Test.EntryPages, only: [open_page: 2]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Content
@@ -26,12 +27,6 @@ defmodule BrandoAdmin.ModuleSyncOpenFormTest do
   defp stamp(module) do
     module = Repo.reload!(module)
     Repo.update_all(from(b in Block, where: b.module_id == ^module.id), set: [module_version: module.version])
-  end
-
-  defp open(conn, page) do
-    {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
-    await_selector(view, "[data-block-uid]")
-    view
   end
 
   # "Save and continue editing": two submits, the first collects the blocks
@@ -67,7 +62,7 @@ defmodule BrandoAdmin.ModuleSyncOpenFormTest do
     body |> Ecto.Changeset.change(data: lede) |> Repo.update!()
 
     [first | _] = Enum.map(rows(c.identity), & &1.block.uid)
-    view = open(c.conn, c.identity)
+    view = open_page(c.conn, c.identity)
 
     for text <- ["<p>First save</p>", "<p>Second save</p>"] do
       type(view, first, text)
@@ -83,7 +78,7 @@ defmodule BrandoAdmin.ModuleSyncOpenFormTest do
 
   test "a save after a module save keeps the module's var and settings and the editor's edit", c do
     [first, second | _] = Enum.map(rows(c.identity), & &1.block.uid)
-    view = open(c.conn, c.identity)
+    view = open_page(c.conn, c.identity)
     type(view, first, "<p>Edited while the module changed</p>")
 
     module = save_module(c.text_module, c.user)

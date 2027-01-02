@@ -7,9 +7,8 @@ defmodule BrandoAdmin.FormCancelledSaveTest do
   # would meet
   use Brando.LiveCase, async: false
 
+  import Brando.Test.EntryPages, only: [await_editing_tab: 1, form_assigns: 1]
   import Ecto.Query, only: [from: 2]
-
-  alias BrandoAdmin.Components.Form
 
   setup %{conn: conn, current_user: user} do
     put_test_env(:authorization_mode, :legacy)
@@ -44,19 +43,6 @@ defmodule BrandoAdmin.FormCancelledSaveTest do
     params = view |> render() |> form_params("#page_form_form") |> put_in(["page", "title"], "Typed")
     view |> element("#page_form_form") |> render_change(Map.put(params, "_target", ["page", "title"]))
     view
-  end
-
-  defp await_editing_tab(view, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
-    cond do
-      form_assigns(view).tab_editing? -> :ok
-      tries == 0 -> flunk("the tab never came to edit")
-      true -> Process.sleep(20) && await_editing_tab(view, tries - 1)
-    end
-  end
-
-  defp form_assigns(view) do
-    {:ok, components} = Phoenix.LiveView.Debug.live_components(view.pid)
-    Enum.find(components, &(&1.module == Form and &1.id == "page_form")).assigns
   end
 
   defp shown_title(view), do: view |> render() |> form_params("#page_form_form") |> get_in(["page", "title"])

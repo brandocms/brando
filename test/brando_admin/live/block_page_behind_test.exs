@@ -10,6 +10,7 @@ defmodule BrandoAdmin.BlockPageBehindTest do
 
   import Brando.EditSessionEditors, except: [set: 4]
   import Brando.Test.EditSessionFlushes, only: [drafts: 1, flush_all: 0]
+  import Brando.Test.EntryPages, only: [save_and_stay: 1]
   import Phoenix.LiveView, only: [send_update: 3]
 
   alias Brando.Content.Block
@@ -95,13 +96,6 @@ defmodule BrandoAdmin.BlockPageBehindTest do
     at_once(view, html, "card", also ++ [event, event])
   end
 
-  defp save(view) do
-    push_save(view, "page_form", %{"stay" => true})
-    assert_push_event(view, "b:submit", %{token: token}, 5_000)
-    push_save(view, "page_form", %{"token" => token})
-    settle(view)
-  end
-
   defp shown(view, inputs) do
     params = view |> render() |> form_params("#entry_block_form-card")
     Map.new(inputs, &{&1, get_in(params, @inputs[&1])})
@@ -133,7 +127,7 @@ defmodule BrandoAdmin.BlockPageBehindTest do
   # All of the forms come to show it, and it is what a save stores
   defp agree(views, expected, c) do
     for view <- views, do: await(fn -> shown(view, Map.keys(expected)) == expected end)
-    save(hd(views))
+    save_and_stay(hd(views))
     [%{block: %{vars: [name, wide, size]} = block}] = rows(c.page)
 
     stored = %{
@@ -241,7 +235,7 @@ defmodule BrandoAdmin.BlockPageBehindTest do
       {a, b} = editors(c)
       set(a, :name, "Ann")
       html = render(a)
-      save(a)
+      save_and_stay(a)
       set(a, :text, "<p>Once</p>", html)
       agree([a, b], %{name: "Ann", text: "<p>Once</p>"}, c)
 
@@ -318,7 +312,7 @@ defmodule BrandoAdmin.BlockPageBehindTest do
       end
     end
 
-    save(a)
+    save_and_stay(a)
     assert %{palette_id: palette, container_id: template} = Repo.get!(Block, block.id)
     assert {palette, template} == {light.id, tall.id}
   end

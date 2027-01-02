@@ -7,6 +7,7 @@ defmodule BrandoAdmin.EntriesInputSubformRowsTest do
   # which a test's sandbox transaction holds until the test ends
   use Brando.LiveCase, async: true, group: :shared_locks
 
+  import Brando.Test.EntryPages, only: [await_editing_tab: 1]
   import Brando.Test.Users
   import Ecto.Query, only: [from: 2]
 
@@ -57,19 +58,6 @@ defmodule BrandoAdmin.EntriesInputSubformRowsTest do
 
     await_editing_tab(view)
     view
-  end
-
-  defp await_editing_tab(view, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
-    cond do
-      form_assigns(view).tab_editing? -> :ok
-      tries == 0 -> flunk("the tab never came to edit")
-      true -> Process.sleep(20) && await_editing_tab(view, tries - 1)
-    end
-  end
-
-  defp form_assigns(view) do
-    {:ok, components} = Phoenix.LiveView.Debug.live_components(view.pid)
-    Enum.find(components, &(&1.module == BrandoAdmin.Components.Form and &1.id == "article_form")).assigns
   end
 
   defp params(view), do: view |> render() |> form_params(@form)

@@ -3,6 +3,8 @@ defmodule BrandoAdmin.SubformRelationTest do
   # keep the form alive and save onto the row.
   use Brando.LiveCase, async: true
 
+  import Brando.Test.EntryPages, only: [form_assigns: 1]
+
   alias Brando.Repo
   alias Brando.SyncTest
   alias Brando.SyncTest.ArticleAuthor
@@ -851,15 +853,6 @@ defmodule BrandoAdmin.SubformRelationTest do
     view
     |> with_target(cid_of(view, @row_cover))
     |> render_click("select_image", %{"id" => to_string(image.id)})
-  end
-
-  defp form_assigns(view) do
-    {components, _, _} = :sys.get_state(view.pid).components
-
-    Enum.find_value(components, fn
-      {_cid, {BrandoAdmin.Components.Form, _id, assigns, _private, _prints}} -> assigns
-      _ -> nil
-    end)
   end
 
   defp row_cover_id(html) do

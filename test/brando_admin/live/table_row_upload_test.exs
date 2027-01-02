@@ -14,6 +14,7 @@ defmodule BrandoAdmin.TableRowUploadTest do
   import Brando.Test.Combinations
   import Brando.Test.EditSessionFlushes, only: [flush_all: 0]
   import Brando.EditSessionRejoin, only: [await_joined: 2, hold: 1, hold_session: 1, kill_session: 1, release: 1]
+  import Brando.Test.EntryPages, only: [open_page: 2]
 
   alias Brando.Content.Block
   alias Brando.EditSession
@@ -65,11 +66,7 @@ defmodule BrandoAdmin.TableRowUploadTest do
     %{page: page, uid: block.uid, image: Factory.insert(:image, creator: user, status: :processed)}
   end
 
-  defp open(%{conn: conn, page: page}) do
-    {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
-    await_selector(view, "[data-block-uid]")
-    view
-  end
+  defp open(c), do: open_page(c.conn, c.page)
 
   defp block_form(c), do: "#entry_block_form-#{c.uid}"
 

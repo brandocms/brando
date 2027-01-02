@@ -12,6 +12,7 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
   # under test, or read the role a second time where a test counts reads.
   use Brando.LiveCase, async: false
 
+  import Brando.Test.EntryPages, only: [await_editing_tab: 1, form_assigns: 1, open_page: 2]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Authorization.Boundary
@@ -49,15 +50,6 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
 
   defp demote(user), do: Repo.update!(Ecto.Changeset.change(user, role: :user))
 
-  defp form_assigns(view) do
-    {components, _, _} = :sys.get_state(view.pid).components
-
-    Enum.find_value(components, fn
-      {_cid, {BrandoAdmin.Components.Form, _id, assigns, _private, _prints}} -> assigns
-      _ -> nil
-    end)
-  end
-
   # The save runs once the blocks arrive; it ends with `processing` off,
   # unless it crashed the form first.
   defp await_saved_or_refused(view, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
@@ -66,14 +58,6 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
       not form_assigns(view).processing -> :ok
       tries == 0 -> flunk("the save never finished")
       true -> Process.sleep(20) && await_saved_or_refused(view, tries - 1)
-    end
-  end
-
-  defp await_editing_tab(view, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
-    cond do
-      form_assigns(view).tab_editing? -> :ok
-      tries == 0 -> flunk("the tab never came to edit")
-      true -> Process.sleep(20) && await_editing_tab(view, tries - 1)
     end
   end
 
@@ -425,8 +409,8 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
     test "an editor demoted since sends no block edit, and the other editor's save does not store it", c do
       [first | _] = c.uids
       owner_conn = log_in_user(Phoenix.ConnTest.build_conn(), c.owner)
-      demoted = open_blocks(c.editor_conn, c.identity)
-      other = open_blocks(owner_conn, c.identity)
+      demoted = open_page(c.editor_conn, c.identity)
+      other = open_page(owner_conn, c.identity)
 
       Editors.type(demoted, first, "<p>While an editor</p>")
       Editors.await(fn -> Editors.shown_text(other, first) == "<p>While an editor</p>" end)
@@ -451,8 +435,8 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
       with_groups()
       [first | _] = c.uids
       owner_conn = log_in_user(Phoenix.ConnTest.build_conn(), c.owner)
-      a = open_blocks(c.editor_conn, c.identity)
-      b = open_blocks(owner_conn, c.identity)
+      a = open_page(c.editor_conn, c.identity)
+      b = open_page(owner_conn, c.identity)
 
       Editors.type(a, first, "<p>Together</p>")
       Editors.await(fn -> Editors.shown_text(b, first) == "<p>Together</p>" end)
@@ -487,18 +471,18 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
       user_id = c.user.id
       editor_id = c.editor.id
 
-      view = open_blocks(c.user_conn, c.identity)
+      view = open_page(c.user_conn, c.identity)
       view |> block_target(c.uid) |> render_hook("focus", %{"field" => "field-from-user"})
       refute_receive {:active_field, "field-from-user", ^user_id, _}, 100
 
-      view = open_blocks(c.editor_conn, c.identity)
+      view = open_page(c.editor_conn, c.identity)
       view |> block_target(c.uid) |> render_hook("focus", %{"field" => "field-from-editor"})
       assert_receive {:active_field, "field-from-editor", ^editor_id, _}
     end
 
     test "focus and the answer to a joiner send nothing for a :user, and it still works locally", c do
       watch_blocks(c.identity)
-      view = open_blocks(c.user_conn, c.identity)
+      view = open_page(c.user_conn, c.identity)
 
       render_hook(view, "block_focused", %{"uid" => c.uid, "field" => "f", "label" => "L"})
       assert block_assign(view, :current_focused_block_uid) == c.uid
@@ -514,7 +498,7 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
     test "an editor demoted in a block enters no other: the form closes", c do
       watch_blocks(c.identity)
       uid = c.uid
-      view = open_blocks(c.editor_conn, c.identity)
+      view = open_page(c.editor_conn, c.identity)
 
       render_hook(view, "block_focused", %{"uid" => uid, "field" => "f", "label" => "L"})
       assert_receive {:block_focus, %{uid: ^uid}}
@@ -530,7 +514,7 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
       watch_blocks(c.identity)
       uid = c.uid
       id = c.editor.id
-      view = open_blocks(c.editor_conn, c.identity)
+      view = open_page(c.editor_conn, c.identity)
 
       render_hook(view, "block_focused", %{"uid" => uid, "field" => "f", "label" => "L"})
       assert_receive {:block_focus, %{uid: ^uid, user_id: ^id}}
@@ -546,7 +530,7 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
       with_groups()
       watch_blocks(c.identity)
       uid = c.uid
-      view = open_blocks(c.editor_conn, c.identity)
+      view = open_page(c.editor_conn, c.identity)
 
       render_hook(view, "block_focused", %{"uid" => uid, "field" => "f", "label" => "L"})
       assert_receive {:block_focus, %{uid: ^uid}}
@@ -1022,12 +1006,6 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
   defp grant(c, keys) do
     join_group!(Brando.Authorization.Scope.standalone(c.owner), c.user, keys, "Only these")
     {:ok, :ok}
-  end
-
-  defp open_blocks(conn, page) do
-    {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
-    await_selector(view, "[data-block-uid]")
-    view
   end
 
   defp scheduled_revision(c) do

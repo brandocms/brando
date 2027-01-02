@@ -5,6 +5,7 @@ defmodule BrandoAdmin.BlockMoveBetweenRowsEditorsTest do
   use Brando.LiveCase
 
   import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.Test.EntryPages, only: [open_page: 2]
 
   alias BrandoAdmin.Components.Form.BlockField
 
@@ -20,12 +21,6 @@ defmodule BrandoAdmin.BlockMoveBetweenRowsEditorsTest do
       last_uid: last.uid,
       other_conn: log_in_user(Phoenix.ConnTest.build_conn(), other)
     })
-  end
-
-  defp open(conn, page) do
-    {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
-    await_selector(view, "[data-block-uid]")
-    view
   end
 
   # The children a row shows, in order.
@@ -69,8 +64,8 @@ defmodule BrandoAdmin.BlockMoveBetweenRowsEditorsTest do
   test "the other editor sees a moved entry in the row it went to, and no longer in the row it left",
        %{conn: conn} = c do
     [alpha, beta, gamma] = c.child_uids
-    mover = open(conn, c.work)
-    watcher = open(c.other_conn, c.work)
+    mover = open_page(conn, c.work)
+    watcher = open_page(c.other_conn, c.work)
 
     drop_on_canvas(mover, beta, c.multi_uid, 1, c.row_uid, 0)
 
@@ -81,8 +76,8 @@ defmodule BrandoAdmin.BlockMoveBetweenRowsEditorsTest do
   test "a move batched with edits to the parent and child shows both edits", %{conn: conn} = c do
     put_test_env(:remote_refresh_ms, 60_000)
     [alpha, beta, gamma] = c.child_uids
-    mover = open(conn, c.work)
-    watcher = open(c.other_conn, c.work)
+    mover = open_page(conn, c.work)
+    watcher = open_page(c.other_conn, c.work)
     parent = "#entry_block_form-#{c.multi_uid}"
     child = "#child_block_form-#{beta}"
     path = ["child_block", "description"]
@@ -107,8 +102,8 @@ defmodule BrandoAdmin.BlockMoveBetweenRowsEditorsTest do
   test "an entry dragged from a row not yet refreshed leaves that row", %{conn: conn} = c do
     put_test_env(:remote_refresh_ms, 60_000)
     [alpha, beta, gamma] = c.child_uids
-    mover = open(conn, c.work)
-    stale = open(c.other_conn, c.work)
+    mover = open_page(conn, c.work)
+    stale = open_page(c.other_conn, c.work)
 
     drop_on_canvas(mover, beta, c.multi_uid, 1, c.row_uid, 0)
     await(fn -> stored_parent(stale, beta) == c.row_uid end)

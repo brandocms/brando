@@ -4,6 +4,7 @@ defmodule BrandoAdmin.EmptyVarPickTest do
   use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors
+  import Brando.Test.EntryPages, only: [open_page: 2, submit_page: 1]
 
   alias Brando.Content.Block
   alias Brando.Pages.Page
@@ -60,15 +61,15 @@ defmodule BrandoAdmin.EmptyVarPickTest do
   end
 
   test "an entry picked for an empty link var is in the saved render", c do
-    view = open(c.conn, c.page)
+    view = open_page(c.conn, c.page)
     set(view, c.uid, @vars ++ ["0", "identifier_id"], to_string(c.identifier.id))
-    save(view)
+    submit_page(view)
 
     assert rendered(c.page) =~ ~s(<a class="card">Linked page</a>)
   end
 
   test "an image picked for an empty image var is in the saved render", c do
-    view = open(c.conn, c.page)
+    view = open_page(c.conn, c.page)
     # What the var's input sends its block once an image is picked (`RenderVar.on_change/2`)
     block = %Phoenix.LiveComponent.CID{cid: cid_of(view, "#entry_block_form-#{c.uid}")}
     data = %{image: c.image, image_id: c.image.id}
@@ -81,23 +82,11 @@ defmodule BrandoAdmin.EmptyVarPickTest do
     )
 
     render(view)
-    save(view)
+    submit_page(view)
 
     assert rendered(c.page) =~ ~s(<i class="photo"></i>)
   end
 
-  defp open(conn, page) do
-    {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
-    await_selector(view, "[data-block-uid]")
-    view
-  end
-
   # A save is two submits: the first collects the blocks, the second writes
-  defp save(view) do
-    view |> form("#page_form_form") |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 5_000)
-    view |> form("#page_form_form") |> render_submit()
-  end
-
   defp rendered(page), do: Repo.get!(Page, page.id).rendered_blocks
 end

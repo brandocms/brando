@@ -5,6 +5,7 @@ defmodule BrandoAdmin.CreationSessionTest do
   use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors
+  import Brando.Test.EntryPages, only: [form_assigns: 1, root_uids: 1]
   import Brando.TwoArticleEditors, only: [in_form: 3]
   import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1, flush_all: 0, stored_edits: 1]
 
@@ -38,7 +39,7 @@ defmodule BrandoAdmin.CreationSessionTest do
   end
 
   defp insert(view, module, at) do
-    before = uids(view)
+    before = root_uids(view)
 
     Phoenix.LiveView.send_update(view.pid, BlockField,
       id: @blocks,
@@ -47,26 +48,9 @@ defmodule BrandoAdmin.CreationSessionTest do
       module_id: module.id
     )
 
-    await(fn -> length(uids(view)) > length(before) end)
-    [uid] = uids(view) -- before
+    await(fn -> length(root_uids(view)) > length(before) end)
+    [uid] = root_uids(view) -- before
     uid
-  end
-
-  defp uids(view) do
-    view
-    |> render()
-    |> Floki.parse_document!()
-    |> Floki.attribute("form[id^=entry_block_form-]", "id")
-    |> Enum.map(&String.replace_prefix(&1, "entry_block_form-", ""))
-  end
-
-  defp form_assigns(view) do
-    {components, _, _} = :sys.get_state(view.pid).components
-
-    Enum.find_value(components, fn
-      {_cid, {BrandoAdmin.Components.Form, _id, assigns, _private, _prints}} -> assigns
-      _ -> nil
-    end)
   end
 
   # How long the session waits for somebody to come back
@@ -105,10 +89,10 @@ defmodule BrandoAdmin.CreationSessionTest do
     kill_live(c.a)
 
     b = create(c.conn)
-    assert uids(b) == []
+    assert root_uids(b) == []
     # typed as the connection dropped
     page_returns(b, page, "page_form", [typed_in_block(page, c.two, "blocks", text_path(), "Two, unsent")])
-    assert uids(b) == [c.one, c.two]
+    assert root_uids(b) == [c.one, c.two]
     assert session(b).key == ref.key
     assert {shown_text(b, c.one), shown_text(b, c.two)} == {"One", "Two, unsent"}
 
@@ -146,7 +130,7 @@ defmodule BrandoAdmin.CreationSessionTest do
     view = create(c.conn)
     view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
     view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
-    await(fn -> uids(view) == [c.one, c.two] end)
+    await(fn -> root_uids(view) == [c.one, c.two] end)
     assert {shown_text(view, c.one), shown_text(view, c.two)} == {"One", "Two, after"}
     assert form_params(render(view), "#page_form_form")["page"]["title"] == "New page"
   end
@@ -177,7 +161,7 @@ defmodule BrandoAdmin.CreationSessionTest do
     for event <- ~w(draft_restore draft_discard) do
       other |> with_target(cid_of(other, "#page_form-el")) |> render_hook(event, %{"id" => id})
       settle(other)
-      assert uids(other) == []
+      assert root_uids(other) == []
       refute has_element?(other, "[data-testid=draft-notice]")
     end
 
@@ -195,12 +179,12 @@ defmodule BrandoAdmin.CreationSessionTest do
     b = create(c.conn)
     b |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
     b |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
-    await(fn -> uids(b) == [c.one, c.two] end)
+    await(fn -> root_uids(b) == [c.one, c.two] end)
     flush_all()
 
     a = create(c.conn)
     page_returns(a, page, "page_form", [typed_input("page[meta_title]", "Typed asleep")])
-    assert uids(a) == []
+    assert root_uids(a) == []
     type(b, c.one, "One, in the other tab")
     flush_all()
 
@@ -247,7 +231,7 @@ defmodule BrandoAdmin.CreationSessionTest do
 
     b = create(c.conn)
     page_returns(b, page, "page_form", [typed_in_block(page, c.two, "blocks", text_path(), "Two, unsent")])
-    await(fn -> uids(b) == [c.one, c.two] end)
+    await(fn -> root_uids(b) == [c.one, c.two] end)
     settle(b)
     assert state(ref).order == [c.one, c.two]
     assert shown_text(b, c.two) == "Two, unsent"
@@ -277,7 +261,7 @@ defmodule BrandoAdmin.CreationSessionTest do
           view = create(c.conn)
           view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
           view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
-          await(fn -> uids(view) == [c.one, c.two] end)
+          await(fn -> root_uids(view) == [c.one, c.two] end)
           flush_all()
           settle(view)
           view
@@ -327,7 +311,7 @@ defmodule BrandoAdmin.CreationSessionTest do
     assert view |> element("[data-testid=draft-panel]") |> render() =~ "Two, during the save"
     view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
     await(fn -> shown_text(view, c.two) == "Two, during the save" end)
-    assert uids(view) == [c.one, c.two]
+    assert root_uids(view) == [c.one, c.two]
     await(fn -> flush_all() == :ok and length(drafts(c.current_user)) == 1 end)
     [draft] = drafts(c.current_user)
     assert for(["blocks", "blocks", uid] <- draft |> edits() |> Map.keys(), do: uid) == [c.two]
@@ -440,7 +424,7 @@ defmodule BrandoAdmin.CreationSessionTest do
     page = render(c.a)
     b = create(c.conn)
     page_returns(b, page, "page_form")
-    assert uids(b) == [c.one, c.two]
+    assert root_uids(b) == [c.one, c.two]
 
     [first, _second] =
       for view <- [c.a, b] do
@@ -464,7 +448,7 @@ defmodule BrandoAdmin.CreationSessionTest do
     {view, _html} = live_form(c.conn, path)
     flush_all()
     for draft <- drafts(c.current_user), do: restore(view, draft)
-    assert uids(view) == [c.one, c.two]
+    assert root_uids(view) == [c.one, c.two]
     assert {shown_text(view, c.one), shown_text(view, c.two)} == {"One, not sent", "Two, during the saves"}
     assert saved(save_again(view, id)) == [{c.one, "One, not sent"}, {c.two, "Two, during the saves"}]
   end

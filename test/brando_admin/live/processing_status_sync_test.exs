@@ -6,6 +6,7 @@ defmodule BrandoAdmin.ProcessingStatusSyncTest do
   use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.Test.EntryPages, only: [open_page: 2]
 
   alias Brando.Content.Block
   alias Brando.Images.Processing
@@ -122,8 +123,8 @@ defmodule BrandoAdmin.ProcessingStatusSyncTest do
     end
 
     test "leave processing in both editors' block editors when the job finishes", c do
-      a = open(c.conn, c.page)
-      b = open(c.other_conn, c.page)
+      a = open_page(c.conn, c.page)
+      b = open_page(c.other_conn, c.page)
 
       # The ref, its settings modal's copy, and the var.
       for view <- [a, b] do
@@ -195,12 +196,6 @@ defmodule BrandoAdmin.ProcessingStatusSyncTest do
       count = fn count, again -> receive(do: ({:query, ^handler} -> again.(count + 1, again)), after: (0 -> count)) end
       count.(0, count)
     end
-  end
-
-  defp open(conn, page) do
-    {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
-    await_selector(view, "[data-block-uid]")
-    view
   end
 
   defp page_with_picture_and_image_var(user, image) do

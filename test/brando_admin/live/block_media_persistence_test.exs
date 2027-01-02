@@ -8,6 +8,7 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
   # browser's (block-media-fields.spec.js, block-image-editor.spec.js).
   use Brando.LiveCase, async: true
 
+  import Brando.Test.EntryPages, only: [open_page: 2, root_uids: 1, save_page: 1]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.BlockMedia
@@ -38,13 +39,13 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
       BlockMedia.deliver(view, picture, "block_ref_picture", image)
       header = insert(view, c.header)
 
-      save(view)
+      save_page(view)
       page = Repo.get_by!(Brando.Pages.Page, uri: uri)
       assert ref_media(page, picture, :image_id) == image.id
 
       view = open(%{c | page: page})
       EditSessionEditors.type(view, header, "Edited after reload")
-      save(view)
+      save_page(view)
 
       assert ref_media(page, picture, :image_id) == image.id
       assert ref_media(page, header, :data).data.text == "Edited after reload"
@@ -61,7 +62,7 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
       view |> element("#block-#{header}-dropdown button[phx-click=delete_block]") |> render_click()
       assert ref_field(view, picture, "image_id") == to_string(image.id)
 
-      save(view)
+      save_page(view)
       assert [%{block: %{uid: ^picture}}] = EditSessionEditors.rows(c.page)
       assert ref_media(c.page, picture, :image_id) == image.id
     end
@@ -77,7 +78,7 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
       EditSessionEditors.set(view, picture, var_path(0), "Post-upload caption")
       assert ref_field(view, picture, "image_id") == to_string(image.id)
 
-      save(view)
+      save_page(view)
       assert ref_media(c.page, picture, :image_id) == image.id
       assert [%{value: "Post-upload caption"}] = saved_block(c.page, picture).vars
     end
@@ -91,7 +92,7 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
       BlockMedia.deliver(view, picture, "block_ref_picture", image)
       assert EditSessionEditors.shown_text(view, header) == "Unsaved sibling text"
 
-      save(view)
+      save_page(view)
       assert ref_media(c.page, header, :data).data.text == "Unsaved sibling text"
       assert ref_media(c.page, picture, :image_id) == image.id
     end
@@ -232,7 +233,7 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
       # only once the gallery choice has actually reached the variable.
       await_selector(view, ~s|[data-kind="block_var_gallery"] input[name$="[gallery_id]"]:not([value=""])|)
       edit_notes(view, uid, before, 5)
-      save(view)
+      save_page(view)
 
       page = Repo.get_by!(Brando.Pages.Page, uri: uri)
       vars = Map.new(saved_block(page, uid).vars, &{&1.key, &1})
@@ -249,7 +250,7 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
       uid = insert(view, c.vars_module)
       BlockMedia.deliver(view, uid, var_field("image"), image!(c))
       BlockMedia.deliver(view, uid, var_field("file"), file!(c))
-      save(view)
+      save_page(view)
 
       view = open(c)
       before = form_params(render(view), "#entry_block_form-#{uid}")
@@ -258,7 +259,7 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
       view |> with_target(cid_of(view, var_field("file"))) |> render_click("reset_file", %{})
       settle(view)
       edit_notes(view, uid, before, 2)
-      save(view)
+      save_page(view)
       vars = Map.new(saved_block(c.page, uid).vars, &{&1.key, &1})
       assert vars["notes"].value == "Edited"
       assert vars["image"].image_id == replacement.id
@@ -269,7 +270,7 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
       view = open_empty(c)
       uid = insert(view, c.vars_module)
       BlockMedia.deliver(view, uid, var_field("image"), image!(c))
-      save(view)
+      save_page(view)
 
       view = open(c)
       replacement = image!(c)
@@ -283,7 +284,7 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
 
       params = Map.merge(before, %{"_target" => target, "_publish_input" => "true"})
       view |> element(selector) |> render_change(params)
-      save(view)
+      save_page(view)
       assert is_nil(Enum.find(saved_block(c.page, uid).vars, &(&1.key == "image")).image_id)
     end
 
@@ -299,7 +300,7 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
       assert asset_id(view, first, var_field("image")) == to_string(replacement.id)
 
       EditSessionEditors.set(view, first, ["entry_block", "block", "vars", "0", "image_id"], to_string(original.id))
-      save(view)
+      save_page(view)
       image_id = fn uid -> Enum.find(saved_block(c.page, uid).vars, &(&1.key == "image")).image_id end
       assert image_id.(first) == original.id
       assert image_id.(second) == replacement.id
@@ -327,7 +328,7 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
       BlockMedia.deliver(view, uid, var_field("image"), image)
       assert asset_id(view, uid, var_field("image")) == to_string(image.id)
       EditSessionEditors.set(view, uid, var_path(2), "Saved")
-      save(view)
+      save_page(view)
       assert Enum.find(saved_block(c.page, uid).vars, &(&1.key == "image")).image_id == image.id
 
       collected = reset_then_save(open(c), var_field("image"))
@@ -354,7 +355,7 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
       assert asset_id(view, uid, ~s([id$="-image-config"] .media-field)) == to_string(image.id)
       assert asset_id(view, uid, ~s([id$="-file-config"] .media-field)) == to_string(file.id)
 
-      save(view)
+      save_page(view)
       page = Repo.get_by!(Brando.Pages.Page, uri: uri)
 
       assert %{"image" => {image_id, nil}, "file" => {nil, file_id}, "notes" => {nil, nil}} =
@@ -386,7 +387,7 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
 
         refute has_element?(view, "#{menu} .menu-item--danger")
 
-        save(view)
+        save_page(view)
         assert %{image_id: nil, file_id: nil} = Enum.find(saved_block(c.page, uid).vars, &(&1.key == unquote(type)))
       end
     end
@@ -407,7 +408,7 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
     assert asset_id(view, uid, ".video-block .media-field--block") == to_string(video.id)
 
     insert(view, c.header)
-    save(view)
+    save_page(view)
     assert ref_media(c.page, uid, :video_id) == video.id
   end
 
@@ -434,7 +435,7 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
     assert has_element?(view, ~s(#block-#{uid} .map-block iframe[src="#{url}"]))
 
     insert(view, c.header)
-    save(view)
+    save_page(view)
     assert ref_media(c.page, uid, :data).data.embed_url == url
   end
 
@@ -462,7 +463,7 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
       BlockMedia.deliver(view, uid, "block_ref_gallery", third)
       await(fn -> gallery_images(view, uid) == [second.id, third.id] end)
 
-      save(view)
+      save_page(view)
       %{gallery_id: gallery_id} = saved_block(c.page, uid).refs |> hd()
       assert saved_gallery(gallery_id) == [second.id, third.id]
     end
@@ -515,7 +516,7 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
     end
 
     defp save_slot(view, c, uid) do
-      save(view)
+      save_page(view)
       hd(saved_block(c.page, uid).refs)
     end
   end
@@ -551,11 +552,7 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
         creator_id: c.current_user.id
       })
 
-  defp open(c) do
-    {view, _html} = live_form(c.conn, "/admin/pages/update/#{c.page.id}")
-    await_selector(view, "[data-block-uid]")
-    view
-  end
+  defp open(c), do: open_page(c.conn, c.page)
 
   # The create form with the title and URI typed: the page and its block rows
   # are written by the first save
@@ -576,7 +573,7 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
   # From "All modules" on the empty page, or the "+" under the last block;
   # returns the new block's uid
   defp insert(view, module) do
-    before = roots(view)
+    before = root_uids(view)
 
     if before == [],
       do: view |> element("[data-testid=all-modules]") |> render_click(),
@@ -584,16 +581,8 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
 
     view |> element(~s(button[phx-click*="insert_module"][phx-value-module-id$="#{module.id}"])) |> render_click()
     settle(view)
-    [uid] = roots(view) -- before
+    [uid] = root_uids(view) -- before
     uid
-  end
-
-  defp roots(view) do
-    view
-    |> render()
-    |> Floki.parse_document!()
-    |> Floki.attribute("form[id^=entry_block_form-]", "id")
-    |> Enum.map(&String.replace_prefix(&1, "entry_block_form-", ""))
   end
 
   defp var_field(key), do: ~s(.media-field--line[data-kind="block_var"][data-var-key="#{key}"])
@@ -655,10 +644,4 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
   end
 
   # A save is two submits: the first collects the blocks, the second writes
-  defp save(view) do
-    view |> element("#page_form_form") |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 5_000)
-    view |> element("#page_form_form") |> render_submit()
-    assert_redirect(view)
-  end
 end

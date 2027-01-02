@@ -5,27 +5,15 @@ defmodule BrandoAdmin.VideoFormPlaybackTest do
   # video eager and stopped a loop from looping.
   use Brando.LiveCase, async: true
 
+  import Brando.Test.EntryPages, only: [await_editing_tab: 1]
+
   alias Brando.Videos.Video
-  alias BrandoAdmin.Components.Form
 
   defp open(conn, video) do
     tab = %{"brando_tab" => "video", "brando_tab_seq" => System.unique_integer([:monotonic, :positive])}
     {view, _} = conn |> put_connect_params(tab) |> live_form("/admin/assets/videos/update/#{video.id}", "video_form")
     await_editing_tab(view)
     view
-  end
-
-  defp await_editing_tab(view, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
-    cond do
-      form_assigns(view).tab_editing? -> :ok
-      tries == 0 -> flunk("the tab never came to edit")
-      true -> Process.sleep(20) && await_editing_tab(view, tries - 1)
-    end
-  end
-
-  defp form_assigns(view) do
-    {:ok, components} = Phoenix.LiveView.Debug.live_components(view.pid)
-    Enum.find(components, &(&1.module == Form and &1.id == "video_form")).assigns
   end
 
   defp save(view, changes) do

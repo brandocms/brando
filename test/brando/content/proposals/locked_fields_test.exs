@@ -7,6 +7,7 @@ defmodule Brando.Content.Proposals.LockedFieldsTest do
   # which a test's sandbox transaction holds until the test ends
   use Brando.ConnCase, async: true, group: :shared_locks
 
+  import Brando.ProposalFixtures, only: [approve_and_apply: 2]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Authorization.{Boundary, Migration, Scope}
@@ -105,11 +106,6 @@ defmodule Brando.Content.Proposals.LockedFieldsTest do
 
   defp codes(proposal), do: Enum.map(proposal.problems, & &1.code)
   defp messages(proposal), do: Enum.map(proposal.problems, & &1.message)
-
-  defp approve_and_apply(proposal, user) do
-    with {:ok, _} <- Proposals.approve(proposal.id, proposal.version, user),
-         do: Proposals.apply(proposal.id, proposal.version, user)
-  end
 
   test "undoing a change of a locked field takes the role that made it" do
     %{superuser: superuser} = put_mode(:legacy)

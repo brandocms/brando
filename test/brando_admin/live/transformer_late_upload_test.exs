@@ -7,6 +7,7 @@ defmodule BrandoAdmin.TransformerLateUploadTest do
 
   @moduletag :capture_log
 
+  import Brando.EditSessionEditors, only: [await: 1]
   import Brando.Test.EditSessionFlushes, only: [drafts: 1]
 
   alias Brando.SyncTest
@@ -46,14 +47,6 @@ defmodule BrandoAdmin.TransformerLateUploadTest do
 
   defp transformer_target(%{view: view} = form),
     do: with_target(view, cid_of(view, "##{transformer(form).id}-uploader"))
-
-  defp await(fun, tries \\ div(ExUnit.configuration()[:assert_receive_timeout], 20)) do
-    cond do
-      fun.() -> :ok
-      tries == 0 -> flunk("never came true")
-      true -> Process.sleep(20) && await(fun, tries - 1)
-    end
-  end
 
   defp dom_id_of(form, label), do: Enum.find_value(transformer(form).items, &(shown(&1, :label) == label && &1.dom_id))
 

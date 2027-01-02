@@ -9,6 +9,7 @@ defmodule BrandoAdmin.RevisionLockedFieldsTest do
   # which a test's sandbox transaction holds until the test ends
   use Brando.LiveCase, async: true, group: :shared_locks
 
+  import Brando.Test.EntryPages, only: [form_assigns: 1]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Authorization.{Boundary, Migration}
@@ -16,7 +17,6 @@ defmodule BrandoAdmin.RevisionLockedFieldsTest do
   alias Brando.SyncTest
   alias Brando.SyncTest.Article
   alias Brando.Test.Users
-  alias BrandoAdmin.Components.Form
 
   @form "#article_form_form"
   @group ~w(brando.admin.access brando.synctest_articles.read brando.synctest_articles.update
@@ -95,15 +95,6 @@ defmodule BrandoAdmin.RevisionLockedFieldsTest do
   defp snapshot(article) do
     {:ok, {_revision, {number, entry}}} = Revisions.get_revision(Article, article.id, latest_revision(article).revision)
     {number, entry}
-  end
-
-  defp form_assigns(view) do
-    {components, _, _} = :sys.get_state(view.pid).components
-
-    Enum.find_value(components, fn
-      {_cid, {Form, _id, assigns, _private, _prints}} -> assigns
-      _ -> nil
-    end)
   end
 
   defp source_field(view, field), do: Ecto.Changeset.get_field(form_assigns(view).form.source, field)

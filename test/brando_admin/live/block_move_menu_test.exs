@@ -8,6 +8,7 @@ defmodule BrandoAdmin.BlockMoveMenuTest do
   # what else these modules share has not been audited
   use Brando.LiveCase, async: true, group: :shared_locks
 
+  import Brando.Test.EntryPages, only: [open_page: 2, submit_page: 1]
   import Ecto.Query, only: [from: 2]
 
   alias Brando.Content.Block
@@ -17,12 +18,6 @@ defmodule BrandoAdmin.BlockMoveMenuTest do
   setup do
     c = Brando.ProposalFixtures.context()
     Brando.ProposalFixtures.multi_context(c)
-  end
-
-  defp open(conn, page) do
-    {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
-    await_selector(view, "[data-block-uid]")
-    view
   end
 
   defp move(view, uid, direction) do
@@ -35,12 +30,6 @@ defmodule BrandoAdmin.BlockMoveMenuTest do
     |> Regex.scan(html)
     |> Enum.map(&List.last/1)
     |> Enum.filter(&(&1 in uids))
-  end
-
-  defp save(view) do
-    view |> element("#page_form_form") |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 5_000)
-    view |> element("#page_form_form") |> render_submit()
   end
 
   defp saved_root_order(page) do
@@ -76,7 +65,7 @@ defmodule BrandoAdmin.BlockMoveMenuTest do
   end
 
   test "root blocks move up and down, and the order is saved", %{conn: conn} = c do
-    view = open(conn, c.work)
+    view = open_page(conn, c.work)
     roots = [c.intro_uid, c.multi_uid]
 
     html = move(view, c.multi_uid, "up")
@@ -94,12 +83,12 @@ defmodule BrandoAdmin.BlockMoveMenuTest do
     assert order(html, "base", roots) == [c.intro_uid, c.multi_uid]
 
     move(view, c.intro_uid, "down")
-    save(view)
+    submit_page(view)
     assert saved_root_order(c.work) == [c.multi_uid, c.intro_uid]
   end
 
   test "a multi module's entries move among themselves, and the order is saved", %{conn: conn} = c do
-    view = open(conn, c.work)
+    view = open_page(conn, c.work)
     [alpha, beta, gamma] = c.child_uids
 
     html = move(view, gamma, "up")
@@ -111,7 +100,7 @@ defmodule BrandoAdmin.BlockMoveMenuTest do
     html = move(view, beta, "down")
     assert order(html, "child", c.child_uids) == [gamma, alpha, beta]
 
-    save(view)
+    submit_page(view)
     assert saved_child_order(c.multi_uid) == [gamma, alpha, beta]
   end
 
@@ -120,11 +109,11 @@ defmodule BrandoAdmin.BlockMoveMenuTest do
     first = child_of(c, container, 0)
     second = child_of(c, container, 1)
 
-    view = open(conn, c.work)
+    view = open_page(conn, c.work)
     html = move(view, second.uid, "up")
     assert order(html, "child", [first.uid, second.uid]) == [second.uid, first.uid]
 
-    save(view)
+    submit_page(view)
     assert saved_child_order(container.uid) == [second.uid, first.uid]
   end
 

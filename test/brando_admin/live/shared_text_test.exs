@@ -4,6 +4,7 @@ defmodule BrandoAdmin.SharedTextTest do
   import Brando.EditSessionEditors, only: [await: 1, snapshot: 1, with_call_timeout: 2]
   import Brando.EditSessionRejoin, only: [await_joined: 2, before_it_writes: 4, hold: 1, kill_session: 1, release: 1]
   import Brando.Test.EditSessionFlushes, only: [flush_all: 0, stored_edits: 1]
+  import Brando.Test.EntryPages, only: [form_assigns: 1]
   import Brando.Test.Support, only: [put_test_env: 2]
 
   alias Brando.Drafts
@@ -48,15 +49,6 @@ defmodule BrandoAdmin.SharedTextTest do
   end
 
   defp source(view), do: form_assigns(view).form.source
-
-  defp form_assigns(view) do
-    {components, _, _} = :sys.get_state(view.pid).components
-
-    Enum.find_value(components, fn
-      {_, {BrandoAdmin.Components.Form, _, assigns, _, _}} -> assigns
-      _ -> nil
-    end)
-  end
 
   defp shown(view), do: view |> render() |> form_params("#page_form_form") |> get_in(["page", "title"])
 

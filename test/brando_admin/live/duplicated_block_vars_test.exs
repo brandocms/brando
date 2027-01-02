@@ -5,6 +5,7 @@ defmodule BrandoAdmin.DuplicatedBlockVarsTest do
   use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors
+  import Brando.Test.EntryPages, only: [open_page: 2, root_uids: 1, submit_page: 1]
 
   alias Brando.Content.Block
   alias Brando.Pages.Page
@@ -41,7 +42,7 @@ defmodule BrandoAdmin.DuplicatedBlockVarsTest do
     uid = insert_block!(c, module, %{"vars" => vars})
     image = Factory.insert(:image, creator_id: user.id)
 
-    view = open(c.conn, c.page)
+    view = open_page(c.conn, c.page)
     copy = duplicate(view, uid)
     set(view, copy, @vars ++ ["0", "identifier_id"], to_string(c.second.id))
 
@@ -54,7 +55,7 @@ defmodule BrandoAdmin.DuplicatedBlockVarsTest do
     )
 
     render(view)
-    save(view)
+    submit_page(view)
 
     vars = fn uid -> uid |> saved(c.page) |> Map.get(:vars) |> Map.new(&{&1.key, &1}) end
     assert {vars.(uid)["project"].identifier_id, vars.(uid)["photo"].image_id} == {c.first.id, c.image.id}
@@ -75,10 +76,10 @@ defmodule BrandoAdmin.DuplicatedBlockVarsTest do
     row = %{"sequence" => 0, "vars" => [Map.merge(link_var("cta"), %{"sequence" => 0, "identifier_id" => c.first.id})]}
     uid = insert_block!(c, module, %{"table_rows" => [row]})
 
-    view = open(c.conn, c.page)
+    view = open_page(c.conn, c.page)
     copy = duplicate(view, uid)
     set(view, copy, @row_vars ++ ["0", "identifier_id"], to_string(c.second.id))
-    save(view)
+    submit_page(view)
 
     link = fn uid -> uid |> saved(c.page) |> then(fn %{table_rows: [%{vars: [var]}]} -> var.identifier_id end) end
     assert {link.(uid), link.(copy)} == {c.first.id, c.second.id}
@@ -103,12 +104,12 @@ defmodule BrandoAdmin.DuplicatedBlockVarsTest do
     var = link_var("project") |> Map.merge(settings) |> Map.merge(%{"sequence" => 0, "identifier_id" => c.first.id})
     uid = insert_block!(c, module, %{"vars" => [var]})
 
-    view = open(c.conn, c.page)
+    view = open_page(c.conn, c.page)
     copy = duplicate(view, uid)
     refute link_text_input?(view, copy), "before"
     set(view, copy, @vars ++ ["0", "identifier_id"], to_string(c.second.id))
     refute link_text_input?(view, copy), "after"
-    save(view)
+    submit_page(view)
 
     [saved] = saved(copy, c.page).vars
 
@@ -139,7 +140,7 @@ defmodule BrandoAdmin.DuplicatedBlockVarsTest do
     refute link_text_input?(view, uid), "before"
     set(view, uid, @vars ++ ["0", "identifier_id"], to_string(c.second.id))
     refute link_text_input?(view, uid), "after"
-    save(view)
+    submit_page(view)
 
     [saved] = saved(uid, page).vars
 
@@ -180,10 +181,10 @@ defmodule BrandoAdmin.DuplicatedBlockVarsTest do
 
     uid = insert_block!(c, module, %{"vars" => vars})
 
-    view = open(c.conn, c.page)
+    view = open_page(c.conn, c.page)
     copy = duplicate(view, uid)
     change_media(view, copy, c)
-    save(view)
+    submit_page(view)
 
     assert media_settings(copy, c.page) == @media_settings
   end
@@ -194,7 +195,7 @@ defmodule BrandoAdmin.DuplicatedBlockVarsTest do
     view = open_empty(c.conn, page)
     uid = insert_module(view, module)
     change_media(view, uid, c)
-    save(view)
+    submit_page(view)
 
     assert media_settings(uid, page) == @media_settings
   end
@@ -359,12 +360,6 @@ defmodule BrandoAdmin.DuplicatedBlockVarsTest do
     block.uid
   end
 
-  defp open(conn, page) do
-    {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
-    await_selector(view, "[data-block-uid]")
-    view
-  end
-
   defp open_empty(conn, page) do
     {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
     await_selector(view, ~s([data-testid="all-modules"]))
@@ -375,33 +370,19 @@ defmodule BrandoAdmin.DuplicatedBlockVarsTest do
   defp insert_module(view, module) do
     view |> element(~s([data-testid="all-modules"])) |> render_click()
     view |> element(~s(button[phx-click*="insert_module"][phx-value-module-id$="#{module.id}"])) |> render_click()
-    [uid] = block_forms(view)
+    [uid] = root_uids(view)
     uid
   end
 
   # "Duplicate here" in the menu of the page's one block; the copy is the
   # block form that was not there before
   defp duplicate(view, uid) do
-    assert block_forms(view) == [uid]
+    assert root_uids(view) == [uid]
     view |> element(~s(button[phx-click="duplicate_block"])) |> render_click()
-    [copy] = block_forms(view) -- [uid]
+    [copy] = root_uids(view) -- [uid]
     copy
   end
 
-  defp block_forms(view) do
-    view
-    |> render()
-    |> Floki.parse_document!()
-    |> Floki.attribute("form[id^=entry_block_form-]", "id")
-    |> Enum.map(&String.replace_prefix(&1, "entry_block_form-", ""))
-  end
-
   # A save is two submits: the first collects the blocks, the second writes
-  defp save(view) do
-    view |> form("#page_form_form") |> render_submit()
-    assert_push_event(view, "b:submit", %{}, 5_000)
-    view |> form("#page_form_form") |> render_submit()
-  end
-
   defp saved(uid, page), do: page |> rows() |> Enum.find(&(&1.block.uid == uid)) |> Map.get(:block)
 end

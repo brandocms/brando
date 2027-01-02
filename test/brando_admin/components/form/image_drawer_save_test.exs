@@ -4,6 +4,8 @@ defmodule BrandoAdmin.Components.Form.ImageDrawerSaveTest do
   # refused save, since the browser has hidden it already.
   use Brando.LiveCase, async: true
 
+  import Brando.Test.EntryPages, only: [form_assigns: 1]
+
   alias Brando.Images.Focal
   alias Brando.Images.Image
   alias Brando.SyncTest
@@ -28,11 +30,6 @@ defmodule BrandoAdmin.Components.Form.ImageDrawerSaveTest do
 
     _ = :sys.get_state(view.pid)
     {:ok, view: view, image: image}
-  end
-
-  defp form_assigns(view) do
-    {:ok, components} = Phoenix.LiveView.Debug.live_components(view.pid)
-    Enum.find(components, &(&1.module == Form and &1.id == "article_form")).assigns
   end
 
   @tag :capture_log

@@ -12,6 +12,7 @@ defmodule BrandoAdmin.VideoBlockProviderUploadTest do
   use Brando.LiveCase, async: false
 
   import Brando.EditSessionEditors, only: [await: 1]
+  import Brando.Test.EntryPages, only: [open_page: 2]
 
   alias Brando.Content.Block
   alias Brando.Pages.Page
@@ -479,11 +480,7 @@ defmodule BrandoAdmin.VideoBlockProviderUploadTest do
 
   defp entry_var_video_id(view, index), do: input_value(view, ~s(input[name="page[vars][#{index}][video_id]"]))
 
-  defp open(%{conn: conn, page: page}) do
-    {view, _html} = live_form(conn, "/admin/pages/update/#{page.id}")
-    await_selector(view, "[data-block-uid]")
-    view
-  end
+  defp open(c), do: open_page(c.conn, c.page)
 
   # The block is someone else's: the upload is the editor's
   defp page_with_video_ref_and_var(user) do

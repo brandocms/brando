@@ -5,6 +5,8 @@ defmodule BrandoAdmin.Components.Form.ImageDrawerTargetsTest do
   # it.
   use Brando.LiveCase, async: true
 
+  import Brando.Test.EntryPages, only: [form_assigns: 1]
+
   alias Brando.Images.Focal
   alias Brando.SyncTest
   alias BrandoAdmin.Components.Form
@@ -55,11 +57,6 @@ defmodule BrandoAdmin.Components.Form.ImageDrawerTargetsTest do
 
   defp form_hook(view, event, params),
     do: view |> with_target(cid_of(view, "#article_form-el")) |> render_hook(event, params)
-
-  defp form_assigns(view) do
-    {:ok, components} = Phoenix.LiveView.Debug.live_components(view.pid)
-    Enum.find(components, &(&1.module == Form and &1.id == "article_form")).assigns
-  end
 
   defp field(view, key), do: Ecto.Changeset.get_field(form_assigns(view).form.source, key)
 
