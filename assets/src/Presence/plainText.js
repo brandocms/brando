@@ -1,5 +1,8 @@
 import { draw } from './drawn.js'
 
+// The inputs one writes a text in. `Input.phone` has a type of its own
+export const TEXTS = 'textarea, input[type=text], input[type=email], input[type=url], input[type=tel], input[type=phone]'
+
 // DOM and Y.Text both count UTF-16 code units. Never split a surrogate
 // pair at either end of a replacement (two emoji can share a high half).
 export function splice(before, after, range) {

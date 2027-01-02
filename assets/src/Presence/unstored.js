@@ -306,6 +306,12 @@ export default function unstored(main, number = counter()) {
     // The number of a push that is going out
     number,
 
+    // Whether the server has all that was typed in `input`, one of the entry's or a block's
+    settled(input) {
+      const at = placeOf(input)
+      return !!at && !entries.has(at.key)
+    },
+
     // `push` carries `input`, or everything typed in `form`
     sent(push, { input, form }) {
       const uid = form === main() ? 'main' : form && blockOf(form)
