@@ -22,6 +22,8 @@ export default class HTMLInputParser {
     // Office editors often encode emphasis only in CSS. Convert it before
     // presentation cleanup; detached DOM operations never execute pasted HTML.
     doc.body.querySelectorAll('[style]').forEach(node => {
+      // Google Docs wraps what is copied in a <b> that says it isn't bold
+      if (node.matches('b, strong') && /^(normal|[1-5]00)$/.test(node.style.fontWeight)) { unwrap(node); return }
       if (has('bold') && /^(bold|[6-9]00)$/.test(node.style.fontWeight)) {
         const strong = doc.createElement('strong'); strong.append(...node.childNodes); node.append(strong)
       }
