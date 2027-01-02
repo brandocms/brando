@@ -176,7 +176,7 @@ defmodule Brando.Content.Block do
   # Relations whose rows `drop_vanished_rows/3` checks, and the keys that
   # only name a row.
   @row_relations [:table_rows, :vars, :refs]
-  @identity_keys ~w(id uid key sync_uid twin_id)
+  @identity_keys ~w(id uid key sync_uid)
 
   def block_changeset(block, attrs, user) do
     attrs = drop_vanished_rows(attrs, block, @row_relations)

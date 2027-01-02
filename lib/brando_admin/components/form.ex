@@ -42,6 +42,7 @@ defmodule BrandoAdmin.Components.Form do
   alias Brando.Blueprint.Sensitive
   alias Brando.Content.BlockIdentity
   alias Brando.Content.Blocks
+  alias Brando.Content.VarGuard
   alias Brando.Drafts.Restore
   alias Brando.EditSession
   alias Brando.EntryDocument
@@ -1686,9 +1687,18 @@ defmodule BrandoAdmin.Components.Form do
       |> Map.put(:with_deleted, true)
 
     case apply(source.context, :"get_#{source.singular}", [query_params]) do
-      {:ok, entry} -> {:ok, entry}
+      {:ok, entry} -> {:ok, with_named_vars(entry)}
       {:error, _err} -> :not_found
     end
+  end
+
+  # The blocks as the edit session reads them (`EditSession.saved_rows/3`)
+  defp with_named_vars(%schema{} = entry) do
+    fields = if function_exported?(schema, :__blocks_fields__, 0), do: schema.__blocks_fields__(), else: []
+
+    for %{name: name} <- fields,
+        reduce: entry,
+        do: (entry -> Map.update!(entry, :"entry_#{name}", &VarGuard.name_stored/1))
   end
 
   def handle_async(:open_copy, {:ok, path}, socket), do: {:noreply, push_navigate(socket, to: path)}

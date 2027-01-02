@@ -441,22 +441,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
 
       {after_it, %{}} = late(c.both, now, c.rows, pending: [all.(cells)])
       assert [%{"vars" => [%{"value" => "Ann"}, %{"image_id" => 5}]} | _] = shown(after_it, "a")["table_rows"]
-
-      # Two of one key are one value
-      vars = for {id, name} <- [{10, "Alice"}, {11, "Alicia"}], do: %Var{id: id, key: "name", type: :string, value: name}
-      rows = [entry_block("a", 1, table_rows: [%TableRow{id: 1, sync_uid: "r1", vars: vars}])]
-      now = state(rows, [{cell.({"twin_id", "11"}, "value", "Bob"), by(:bob, 1)}])
-      pending = [all.(for name <- ["Ann", "Alicia"], do: %{"key" => "name", "value" => name})]
-
-      # Confirmed or not
-      for {held, opts} <- [
-            {Ops.from_entry_blocks(rows), [pending: pending]},
-            {state(rows, for(op <- pending, do: {op, by(:ann, 1)})), [began: []]}
-          ] do
-        {after_it, left} = late(held, now, rows, opts)
-        assert after_it == now
-        assert %{"a" => %{"fields" => [_ | _]}} = left
-      end
     end
 
     test "that a save wrote meanwhile stay, whatever is changed in the ones before", c do

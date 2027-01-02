@@ -64,7 +64,8 @@ defmodule Brando.Content.RepeatedVarKeysTest do
   defp old_module!(c) do
     vars = for key <- ~w(one title), do: %{type: :string, key: key, label: "Title", value: "Default"}
     module = ProposalFixtures.module!(c.user, "Old teaser", "{{ title }}", vars: vars)
-    %{c | module: ProposalFixtures.one_key!(module, "title")}
+    rename!(:module_id, module.id, "title")
+    %{c | module: Repo.preload(module, :vars, force: true)}
   end
 
   # A page with a block of the module, both from before the upgrade

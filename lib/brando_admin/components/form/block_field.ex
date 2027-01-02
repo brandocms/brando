@@ -111,8 +111,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   use Gettext, backend: Brando.Gettext
   use Brando.Tracing.Decorator
 
-  import Ecto.Query, only: [from: 2]
-
   alias Brando.Content.BlockIdentity
   alias Brando.Content.Blocks, as: ContentBlocks
   alias Brando.Content.BlockSlots
@@ -2433,8 +2431,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp read_entry_blocks(%{assigns: %{entry: %{id: nil}, entry_blocks: entry_blocks}}), do: entry_blocks
 
   defp read_entry_blocks(%{assigns: %{entry: %{__struct__: schema, id: entry_id}, block_field: field}}) do
-    {_assoc, query} = schema |> Brando.Content.BlockPreloads.for_schema() |> List.keyfind(:"entry_#{field}", 0)
-    Brando.Repo.all(from(j in query, where: j.entry_id == ^entry_id))
+    EditSession.saved_rows(schema, entry_id, [field])[field]
   end
 
   defp put_entry_blocks(%{assigns: %{entry: %{id: nil}}} = socket, _entry_blocks), do: socket
