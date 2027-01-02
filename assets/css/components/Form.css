@@ -967,6 +967,10 @@
     position: relative;
     top: calc(var(--form-toolbar-offset, 13px) - 5px);
   }
+
+  .draft-recovery .draft-recovery-notice {
+    margin-bottom: 8px;
+  }
 }
 
 /* The "⋯" menu: Languages and Share, in the top layer
