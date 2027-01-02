@@ -7266,7 +7266,7 @@ defmodule BrandoAdmin.Components.Form do
     # the form until the page is reloaded. Its sibling clause above sets
     # the flag in each `:self` sub-branch; one place is harder to forget.
     maybe_redirected_socket
-    |> assign(:save_redirect_target, if(socket.assigns[:layout] == :settings, do: :self, else: :listing))
+    |> assign(:save_redirect_target, default_save_target(socket))
     |> assign(:processing, false)
   end
 

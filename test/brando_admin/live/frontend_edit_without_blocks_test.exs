@@ -38,4 +38,12 @@ defmodule BrandoAdmin.FrontendEditWithoutBlocksTest do
     save(view, "Valid")
     assert_push_event(view, "b:frontend-edit", %{type: "saved"})
   end
+
+  test "the editor stays on the page after each save", %{view: view, note: note} do
+    for title <- ~w(First Second Third) do
+      save(view, title)
+      assert_push_event(view, "b:frontend-edit", %{type: "saved"})
+      assert Repo.reload!(note).title == title
+    end
+  end
 end
