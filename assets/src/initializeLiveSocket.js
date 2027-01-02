@@ -222,7 +222,8 @@ export default (hooks) => {
         // Collapsed, but opened in this editor's own view (`uiCommands.js`)
         if (to.hasAttribute('data-visit-open')) to.classList.remove('collapsed')
         if (ofAnotherEntry(from, to)) return
-        if (from.brandoText && from.brandoText.reconcile(to) && from.name === to.name) {
+        // A row that is moved keeps its input, by its id, and gives it another name
+        if (from.brandoText && from.brandoText.reconcile(to) && (from.id || from.name === to.name)) {
           to.value = from.value
           if (from.tagName === 'TEXTAREA') to.textContent = from.value
           else to.setAttribute('value', from.value)

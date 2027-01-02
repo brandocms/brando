@@ -13,8 +13,8 @@ function setup(t) {
   t.after(() => { globalThis.document = previous })
   t.mock.method(globalThis, 'FormData', function (form) { return [['title', form.title]] })
 
-  return function editor({ load = () => Promise.resolve(sharedText), epoch = 'first' } = {}) {
-    const sent = [], notices = [], handlers = {}, requests = new Map()
+  return function editor({ load = () => Promise.resolve(sharedText), epoch = 'first', draftRecovery } = {}) {
+    const sent = [], notices = [], handlers = {}, requests = new Map(), told = {}, answers = []
     const root = {
       dataset: { textSession: epoch },
       contains: el => !!el?.isConnected,
@@ -27,14 +27,15 @@ function setup(t) {
       closest: () => root, isConnected: true, getAttribute: () => null,
     })
     const hook = {
-      el: root, $form: form, handleEvent() {}, removeHandleEvent() {},
+      el: root, $form: form, draftRecovery, handleEvent(name, fn) { told[name] = fn }, removeHandleEvent() {},
       markInput: t.mock.fn(),
       collectionRefused: saving => notices.push(saving ? 'retry' : 'retry collection'),
-      pushEventTo(_target, event, payload) {
+      pushEventTo(_target, event, payload, reply) {
         if (event === 'save_form') return sent.push(payload)
         const name = payload.path.at(-1)
         if (payload.bind) return new Promise(resolve => requests.set(name, resolve))
         sent.push(name)
+        answers.push(reply)
       },
     }
     const connect = () => {
@@ -83,7 +84,7 @@ function setup(t) {
         },
       }
     }
-    return { root, form, sent, notices, pick, open, session, connect, markInput: hook.markInput, save: opts => saveForm(hook, form, opts) }
+    return { root, form, sent, notices, answers, told, pick, open, session, connect, markInput: hook.markInput, save: opts => saveForm(hook, form, opts) }
   }
 }
 
@@ -104,6 +105,68 @@ test('a repeated save collects once, after edits made while waiting, and reads t
   next.answer()
   await Promise.resolve()
   assert.deepEqual(sent, ['first', 'first', 'next', { form: 'title=Latest', stay: true }])
+})
+
+// What the page holds until the server has stored it, by the push that has it
+// (`Presence/unstored.js`)
+const holding = () => {
+  const again = []
+  let [held, numbers] = [null, 0]
+  const sent = ({ value }, number) => { held = { value, number } }
+  const sentBack = ({ value }, number) => {
+    if (held?.number !== number) return
+    again.push(held.value)
+    sent({ value }, ++numbers)
+  }
+  return { again, draftRecovery: { number: () => ++numbers, sent, sentBack } }
+}
+
+const textOf = value => {
+  const doc = new Y.Doc()
+  doc.getText('headline').insert(0, value)
+  return Buffer.from(Y.encodeStateAsUpdate(doc)).toString('base64')
+}
+const bound = (name, value) => [{ status: 'fulfilled', value: { reply: { name, kind: 'plain', snapshot: textOf(value) } } }]
+
+test('letters that were sent go as typing when the text is replaced, before one types on in the new one', async t => {
+  const { again, draftRecovery } = holding()
+  const { open, session, told, answers } = setup(t)({ draftRecovery })
+  const field = open('headline')
+  await session.ready
+  field.answer(bound('headline', ''))
+  await Promise.resolve()
+  field.type('abx')
+  field.type('abxy')
+  told['b:text:reset']({ names: ['headline'] })
+  assert.deepEqual(again, ['abxy'])
+
+  // The text there is now has the next letter alone
+  field.type('abxyz')
+  field.answer(bound('headline', 'Q'))
+  await Promise.resolve()
+  assert.equal(field.input.value, 'Qz')
+  // Two have been refused by now, which had that already
+  answers.slice(0, 2).forEach(answer => answer({ error: true }))
+  assert.deepEqual(again, ['abxy'])
+})
+
+test('letters that are refused go as typing once, also when the input has gone meanwhile', async t => {
+  for (const gone of [false, true]) {
+    const { again, draftRecovery } = holding()
+    const { open, session, answers } = setup(t)({ draftRecovery })
+    const field = open('headline')
+    await session.ready
+    field.answer(bound('headline', ''))
+    await Promise.resolve()
+    field.type('ab')
+    field.type('abc')
+    if (gone) {
+      field.input.isConnected = false
+      session.updated()
+    }
+    answers.forEach(answer => answer({ error: true }))
+    assert.deepEqual(again, ['abc'])
+  }
 })
 
 test('only this editor’s shared updates count as input during a save', async t => {

@@ -92,9 +92,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
 
   defp named([key, index | rest], [names | rows], params, address) do
     if match?({_, ""}, Integer.parse(index)) do
-      list = List.wrap(params[key])
-
-      case Enum.find_value(names_of(names), &one_row(list, &1)) do
+      case params[key] |> List.wrap() |> Ops.named_by_page(names) do
         nil -> :error
         row -> named(rest, rows, row, [{key, Ops.row_key(row, key)} | address])
       end
@@ -105,16 +103,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
 
   defp named([key | rest], rows, params, address), do: named(rest, rows, step(params, key), [key | address])
   defp named([], _rows, _params, _address), do: :error
-
-  defp one_row(list, name) do
-    case Ops.named(list, name) do
-      [row] -> row
-      _none_or_more -> nil
-    end
-  end
-
-  # What a page has for a row, the names that are never another's first
-  defp names_of(names), do: for(name <- ~w(uid sync_uid id key), value = names[name], do: {name, value})
 
   defp step(%{} = params, key) when not is_struct(params), do: params[key]
   defp step(_params, _key), do: nil
@@ -249,7 +237,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
 
   defp page_address([key, index | rest], [%{} = names | rows]) do
     with {_, ""} <- Integer.parse(index),
-         [name | _] <- names_of(names) do
+         [name | _] <- Ops.page_names(names) do
       [{key, name} | page_address(rest, rows)]
     else
       _ -> [key | page_address([index | rest], [names | rows])]

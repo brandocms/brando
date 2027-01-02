@@ -1885,9 +1885,12 @@ defmodule Brando.EditSession do
   defp write_text(session, pid, {:bind, key, kind, value, target}) do
     key = canonical(session, key)
 
-    if text_target?(session, pid, key) and safe_seed?(session, key, kind, value),
-      do: bind_text(session, pid, key, kind, value, target),
-      else: {:reply, :error, session}
+    cond do
+      # Nothing is wrong with the text
+      not text_target?(session, pid, key) -> {:reply, :gone, session}
+      safe_seed?(session, key, kind, value) -> bind_text(session, pid, key, kind, value, target)
+      true -> {:reply, :error, session}
+    end
   end
 
   defp write_text(session, pid, {:cursor, key, name, user, cursor}) do
@@ -2053,14 +2056,18 @@ defmodule Brando.EditSession do
   defp text_target?(_session, _pid, nil), do: false
   defp text_target?(_session, _pid, {:entry, _}), do: true
 
-  defp text_target?(session, pid, {:block, field, uid, _}) do
+  # A form that is behind can have a row that is gone, as when a colleague has just reset a
+  # reference: its text would be in a document that nobody else has
+  defp text_target?(session, pid, {:block, field, uid, path}) do
     state = Data.state(session.data, field)
-    MapSet.member?(session.clients[pid].fields, field) and is_struct(state, Ops) and Ops.known?(state, uid)
+
+    MapSet.member?(session.clients[pid].fields, field) and is_struct(state, Ops) and
+      Ops.text_value(state, uid, path, Data.base(session.data, field)) != :removed
   end
 
   defp put_text(session, {:entry, _}, _, _, _), do: {:ok, session}
 
-  defp put_text(session, {:block, field, uid, _}, path, value, author) do
+  defp put_text(session, {:block, field, uid, stable}, path, value, author) do
     op = {:set_field, uid, path, value, Data.rev(session.data, field)}
 
     by =
@@ -2068,7 +2075,9 @@ defmodule Brando.EditSession do
            %{user_id: user_id} = client <- session.clients[pid],
            do: {:merged, user_id |> Authors.operation(client[:form], identity) |> Map.put(:version, client[:version])}
 
-    with {:ok, data} <- Data.apply_op(session.data, field, op, nil, by) do
+    with {:ok, data} <- Data.apply_op(session.data, field, op, nil, by),
+         # A change that finds no row to go in is none, and its page has to hear that
+         {:ok, ^value} <- Ops.text_value(Data.state(data, field), uid, stable) do
       # Every replica (including the sender) consumes the merged value.
       broadcast(session, field, %{kind: :op, epoch: data.epoch, rev: Data.rev(data, field), op: op, by: by, origin: :text})
 
@@ -2079,7 +2088,7 @@ defmodule Brando.EditSession do
   defp reconcile_text(%{text: nil} = session, _), do: session
 
   defp reconcile_text(session, field) do
-    {names, text} = Text.reconcile(session.text, field, Data.state(session.data, field))
+    {names, text} = Text.reconcile(session.text, field, Data.state(session.data, field), Data.base(session.data, field))
     replace_text(session, names, text)
   end
 
