@@ -437,6 +437,34 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
     end
   end
 
+  # Only the work in a child, and what it is in, comes back
+  describe "a block that is brought back" do
+    defp stored do
+      children = [child("a1", 11), child("a2", 12, [child("a2x", 13)]), child("a3", 14)]
+      Ops.from_entry_blocks([entry_block("a", 1, 10, children), entry_block("b", 2, 20)])
+    end
+
+    defp again(state) do
+      child = %{"uid" => "a2-kept", "sync_uid" => "a2"}
+      params = %{"block" => %{"uid" => "a-kept", "sync_uid" => "a", "children" => [child]}}
+      apply!(state, {:insert, "a-kept", 0, params})
+    end
+
+    test "takes the place of the stored one in a copy of a translation, and gets what it hasn't" do
+      base = %{stored() | synced?: true}
+      children = %{"a-kept" => ["a1", "a2-kept", "a3"], "a2-kept" => ["a2x"]}
+      assert %{order: ["a-kept", "b"], child_order: ^children} = state = again(base)
+
+      # Also when the entry is written, and when a page joins
+      assert {%{order: ["a-kept", "b"], child_order: ^children, synced?: true}, []} = Ops.carry(state, base, stored())
+      assert {%{order: ["a-kept", "b"], synced?: true}, []} = Ops.carry(stored(), stored(), state)
+    end
+
+    test "stays beside the stored one in any other entry" do
+      assert %{order: ["a-kept", "a", "b"], child_order: %{"a" => ["a1", "a2", "a3"]}} = again(stored())
+    end
+  end
+
   describe "carry/3 (writes from outside the session)" do
     defp base_rows do
       Ops.from_entry_blocks([

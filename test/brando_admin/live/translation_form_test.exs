@@ -1077,10 +1077,12 @@ defmodule BrandoAdmin.TranslationFormTest do
       %{entry_blocks: [_ | gone]} = translation = load(c.target.id)
       {:ok, %{revision: number}} = Brando.Revisions.create_revision(translation, c.current_user, false)
       Enum.each(gone, &drop_block/1)
-      %{id: member, group_id: group} = Translations.get_member(Article, c.target.id)
-      {:ok, _} = Translations.resync_target(group, member)
+      # The source has a second child by now
+      [_, _, %{block: box}] = load(c.source.id).entry_blocks
+      add_child(c, box, "Andre barn", 1)
+      resync(c)
 
-      address = "/admin/articles/update/#{c.target.id}?revision=#{number}&copy=#{Ecto.UUID.generate()}"
+      address = copy_address(c, number)
       {copy, _html} = live_form(conn, address, "article_form")
       [_, own, container] = shown = shown_uids(copy)
       Brando.EditSessionEditors.type(copy, own, "Second paragraph")
@@ -1099,14 +1101,47 @@ defmodule BrandoAdmin.TranslationFormTest do
 
       saved = load(c.target.id)
       assert [_, ^own, ^container] = Enum.map(saved.entry_blocks, & &1.block.uid)
-      assert {block_ids(saved), length(anew)} == {block_ids(translation), 3}
+      assert {block_ids(saved), length(anew)} == {block_ids(load(c.source.id)), 3}
+      assert child_texts(saved) == ["Første barn", "Andre barn"]
       assert Enum.at(texts(%{entry_blocks: Enum.take(saved.entry_blocks, 2)}), 1) == "Second paragraph"
 
       # And it is a translation still
       change_year(c, 2031)
       version = Translations.get_pending_version(Article, c.target.id)
-      assert version |> Translations.pending_content(saved) |> block_ids() == block_ids(translation)
+      assert version |> Translations.pending_content(saved) |> block_ids() == block_ids(saved)
     end
+
+    # Only the child with somebody's work in it comes back, in a shell of its container
+    test "a container that comes back in a working copy has what the stored one has beside", %{conn: conn} = c do
+      c = pair(c, &add_container(c, &1, ["Første barn", "Andre barn", "Tredje barn"]))
+      %{entry_blocks: [_, %{block: %{children: [_, second, _]}} = container]} = translation = load(c.target.id)
+      {:ok, %{revision: number}} = Brando.Revisions.create_revision(translation, c.current_user, false)
+      {copy, _html} = live_form(conn, copy_address(c, number), "article_form")
+      type_in_child(copy, second.uid, "Second child")
+
+      drop_block(container)
+      c.target.id |> load() |> Brando.EditSession.sync_saved()
+      settle(copy)
+      resync(c)
+      {_other, other_conn} = other_conn()
+      bob = open(other_conn, c.target.id)
+      save_and_stay(bob)
+      assert [_, %{block: %{children: [first, _, third]}}] = load(c.target.id).entry_blocks
+      type_in_child(bob, first.uid, "First child")
+      type_in_child(bob, third.uid, "Third child")
+      save_and_stay(bob)
+      settle(copy)
+      shown = copy |> render() |> form_params("#child_block_form-#{first.uid}")
+      assert get_in(shown, ~w(child_block refs 0 data data text)) == "First child"
+      save(copy)
+
+      saved = load(c.target.id)
+      assert child_texts(saved) == ["First child", "Second child", "Third child"]
+      assert block_ids(saved) == block_ids(translation)
+    end
+
+    defp copy_address(c, number),
+      do: "/admin/articles/update/#{c.target.id}?revision=#{number}&copy=#{Ecto.UUID.generate()}"
 
     defp end_session(copy) do
       %{private_session: name} = Brando.TransformerForms.form_assigns(copy, "article_form")
@@ -1116,6 +1151,19 @@ defmodule BrandoAdmin.TranslationFormTest do
       ended = Process.monitor(session)
       Process.exit(session, :kill)
       assert_receive {:DOWN, ^ended, _, _, _}
+    end
+
+    defp resync(c) do
+      %{id: member, group_id: group} = Translations.get_member(Article, c.target.id)
+      {:ok, _} = Translations.resync_target(group, member)
+    end
+
+    defp type_in_child(view, uid, text) do
+      form = "#child_block_form-#{uid}"
+      path = ~w(child_block refs 0 data data text)
+      params = view |> render() |> form_params(form) |> put_in(path, text) |> Map.put("_target", path)
+      view |> element(form) |> render_change(params)
+      settle(view)
     end
 
     # Its translations know a block by its name

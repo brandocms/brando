@@ -55,7 +55,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   * `sources` says by the sync uid which block one is, where that isn't its own uid: the
     source's, in a translation, and the one it was, for a block that is brought back under
     another uid. A working copy of a synchronized translation (`synced?`) has each of the
-    source's blocks once: a new one takes the place of the stored one, whichever comes first.
+    source's blocks once, and each of them: a new one takes the place of the stored one,
+    whichever comes first, and gets what that has in it and it has not.
   * Deleting a `:persisted` block records it (and its persisted descendants)
     in `deleted`; `:inserted` blocks just drop. The state keeps what the delete
     took in `bins`, so `{:restore, snapshot}` undoes one, subtree and all, as
@@ -266,11 +267,24 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     new = [uid | descendants(state, uid)]
     named = for block <- new, name = own_diff(state, block)["sync_uid"], name != block, into: %{}, do: {block, name}
     state = %{state | sources: Map.merge(named, state.sources)}
-    own = if state.synced?, do: state.sources |> Map.take(new) |> Map.values(), else: []
+    name = &Map.get(state.sources, &1, &1)
+    own = if state.synced?, do: Map.new(new, &{name.(&1), &1}), else: %{}
+    taken = for {stored, :persisted} <- state.statuses, new = own[name.(stored)], into: %{}, do: {stored, new}
+    state = Enum.reduce(taken, state, &put_children(&2, &1, taken))
+    Enum.reduce(taken, state, fn {stored, _new}, state -> carry_apply(state, {:delete, stored}) end)
+  end
 
-    for {stored, name} <- state.sources, name in own, state.statuses[stored] == :persisted, reduce: state do
-      state -> carry_apply(state, {:delete, stored})
-    end
+  # What is in the stored block and not in the new one goes in that, where it stood
+  defp put_children(state, {stored, new}, taken) do
+    {state, _after} =
+      for child <- Map.get(state.child_order, stored, []), reduce: {state, 0} do
+        {state, at} ->
+          state = if taken[child], do: state, else: carry_apply(state, {:move_to_parent, child, new, at})
+          here = Enum.find_index(Map.get(state.child_order, new, []), &(&1 == Map.get(taken, child, child)))
+          {state, if(here, do: here + 1, else: at)}
+      end
+
+    state
   end
 
   # A block's lists of rows, and the field that names one. A row has its name from
@@ -1822,7 +1836,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # order of the blocks both sides know, the other writer's order wins and the
   # editors' new blocks follow the neighbour they were put after. If the
   # editors moved blocks themselves, their order wins and the other writer's
-  # new blocks follow their neighbour in the new rows.
+  # new blocks follow their neighbour in the new rows. What neither has, as what
+  # a block in a stored one's place got from that, follows its own.
   defp merged_order(present, editor, old, new) do
     present_set = MapSet.new(present)
     shared = Enum.filter(old, &(&1 in editor and &1 in new))
@@ -1832,18 +1847,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
     base = Enum.filter(primary, &MapSet.member?(present_set, &1))
 
-    secondary
-    |> Enum.with_index()
-    |> Enum.reject(fn {uid, _} -> uid in base or not MapSet.member?(present_set, uid) end)
-    |> Enum.reduce(base, fn {uid, index}, acc ->
-      anchor = secondary |> Enum.take(index) |> Enum.reverse() |> Enum.find(&(&1 in acc))
-
-      case anchor do
-        nil -> [uid | acc]
-        anchor -> List.insert_at(acc, Enum.find_index(acc, &(&1 == anchor)) + 1, uid)
-      end
-    end)
-    |> then(&(&1 ++ Enum.reject(present, fn uid -> uid in &1 end)))
+    for list <- [secondary, present],
+        {uid, index} <- Enum.with_index(list),
+        MapSet.member?(present_set, uid),
+        reduce: base do
+      acc ->
+        anchor = list |> Enum.take(index) |> Enum.reverse() |> Enum.find(&(&1 in acc))
+        at = if anchor, do: Enum.find_index(acc, &(&1 == anchor)) + 1, else: 0
+        if uid in acc, do: acc, else: List.insert_at(acc, at, uid)
+    end
   end
 
   ## Fields

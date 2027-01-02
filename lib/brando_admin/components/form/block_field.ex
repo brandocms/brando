@@ -2178,13 +2178,13 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     else
       added = new.order -- old.order
       removed = old.order -- new.order
-      changed = Enum.uniq(Ops.changed_roots(old, new, hint) ++ Enum.filter(also, &(&1 in new.order)))
 
       base =
         Keyword.get_lazy(opts, :base, fn ->
           socket.assigns[:session_base] || Ops.from_entry_blocks(socket.assigns.entry_blocks || [])
         end)
 
+      changed = Enum.uniq(Ops.changed_roots(old, new, hint) ++ roots_with(also, base, new))
       mounted? = Keyword.get(opts, :mounted?, true)
       seeds = socket.assigns.seed_forms
 
@@ -2210,6 +2210,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       end
     end
   end
+
+  # Where the roots `uids` of the rows are now, and what those have in them, which can be in
+  # another block
+  defp roots_with(uids, base, ops),
+    do: for(root <- uids, uid <- [root | Ops.descendants(base, root)], Ops.known?(ops, uid), do: Ops.root_of(ops, uid))
 
   defp with_seeds(seeds, socket, ops, uids),
     do: for(uid <- uids, not is_map_key(seeds, uid), into: seeds, do: {uid, materialized_form(socket, ops, uid)})
