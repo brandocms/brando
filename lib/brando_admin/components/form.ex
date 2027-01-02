@@ -8078,10 +8078,15 @@ defmodule BrandoAdmin.Components.Form do
   # `take` makes the edit that an event brings of what was typed in `unstored`, unless a
   # colleague has another text there that its editor hasn't seen. The session can have that
   # before this form does, and makes nothing of the edit then (`compared/2`). What was typed
-  # goes the way of what comes late, and its editor is offered theirs.
-  defp take_typed(_socket, nil, take), do: {:taken, take.(%{})}
+  # goes the way of what comes late, and its editor is offered theirs. Where no draft can be
+  # stored nothing would keep it, and the last one stays.
+  defp take_typed(socket, unstored, take) do
+    if unstored && SharedText.header(socket),
+      do: take_seen(socket, unstored, take),
+      else: {:taken, take.(%{})}
+  end
 
-  defp take_typed(socket, %{"inputs" => inputs} = unstored, take) do
+  defp take_seen(socket, %{"inputs" => inputs} = unstored, take) do
     typed = %{holds: Enum.flat_map(inputs, &TypedInput.read(&1, socket.assigns.singular, nil))}
     socket = if unseen?(socket, typed), do: socket, else: take.(%{compared: in_row(socket, typed)})
 

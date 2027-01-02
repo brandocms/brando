@@ -261,6 +261,21 @@ defmodule BrandoAdmin.TypedAtOnceTest do
     end
   end
 
+  # Nothing that is refused could be kept there
+  for place <- @places do
+    @tag place: place
+    test "where no draft can be stored, the last in a #{place} stays", %{place: place} = c do
+      {a, b} = at_once(storing_nothing(fn -> editors(c) end), place, {"Ann 1", "Bob 1"})
+      shows?([a, b], place, "Bob 1")
+      b = b |> type(place, "Bob 12") |> heard()
+      save_as_shown(b, place)
+      assert hd(stored(c)[place]) == in_place(place, "Bob 12")
+
+      for %{view: view} = tab <- [heard(a), heard(b)],
+          do: refute(asked?(tab) or has_element?(view, "[data-testid=late-text]"))
+    end
+  end
+
   # It sets a flag beside it, or makes the caption it is in, which both of them make
   for {titles, picture} <- [true: "with a title", false: "without a caption"] do
     @tag titles: titles

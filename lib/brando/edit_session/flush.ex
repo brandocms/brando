@@ -333,11 +333,12 @@ defmodule Brando.EditSession.Flush do
 
   @doc """
   What a colleague has where `op` is typing (`:typed` in its stamp, `TypedInput.unstored/1`) of
-  an editor who hasn't seen that, `{:ok, value}`. Nil when they have, or when nobody is known
-  to have changed it.
+  an editor who hasn't seen that, `{:ok, value}`. Nil when they have, when nobody is known to
+  have changed it, and where no draft can be stored: nothing would keep what is refused.
   """
   def unseen(session, field, op, %{author_id: id}, %{typed: %{"inputs" => [typed]}}) do
-    with [input] <- TypedInput.read(typed, nil, nil),
+    with true <- enabled?(session),
+         [input] <- TypedInput.read(typed, nil, nil),
          {uid, address, value} <- BlockField.PageInput.in_op(op, input),
          {operation, there} when there != value <- Data.last(session.data, field, uid, address),
          held = %{value: there, operation: operation, pending?: true},
