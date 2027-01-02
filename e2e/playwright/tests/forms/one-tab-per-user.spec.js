@@ -131,6 +131,15 @@ test('a tab that only shows takes no letter, and its text can be copied', async 
   expect(await fullCase.isChecked()).toBe(checked)
   await expect(introduction).toHaveText('Opened in two tabs.')
 
+  // What its toolbar opens can be closed
+  const meta = shows.locator('[id$="-meta-drawer"]')
+  for (const close of [meta.locator('.drawer-close-button'), shows.locator('[id$="-meta-drawer"] + .media-drawer-backdrop')]) {
+    await shows.locator('.form-tool-meta').click()
+    await expect(meta).toBeVisible()
+    await close.click({ position: { x: 5, y: 5 } })
+    await expect(meta).toBeHidden()
+  }
+
   // Editing there again, it is an ordinary form
   await editHere(shows)
   await title(shows).fill('Edited here')

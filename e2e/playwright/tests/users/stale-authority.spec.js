@@ -74,3 +74,54 @@ test('an entry form stays, with what was typed, when an administrator becomes an
     await context.close()
   }
 })
+
+// What is on the page can be text that is nowhere else. It stays, to be copied: nothing lies
+// over it, and neither a lost connection nor the views around the form take the page away.
+test('an entry form is closed, with what was typed, when its editor may change nothing any more', async ({ browser, sandboxUserAgent }) => {
+  const { user, context, page } = await signedIn(browser, sandboxUserAgent, 'editor')
+
+  try {
+    const sockets = []
+    await page.routeWebSocket(/\/live\/websocket/, socket => {
+      sockets.push(socket)
+      socket.connectToServer()
+    })
+    await page.goto('/admin/pages/update/1')
+    await syncLV(page)
+    const title = page.getByLabel('Title', { exact: true })
+    await title.fill('Typed before the demotion')
+    await syncLV(page)
+    await page.evaluate(() => { window.staleAuthorityMarker = true })
+    await page.locator('.form-tool-more-trigger').click()
+    await page.getByRole('button', { name: 'Review changes' }).click()
+    const review = page.getByRole('dialog', { name: 'Review changes' })
+    await expect(review).toBeVisible()
+
+    await fixture(sandboxUserAgent, 'set-role', { id: user.id, role: 'user' })
+    await expect(page.getByTestId('closed-notice')).toContainText('You can no longer change this entry.')
+    await expect(review).toBeHidden()
+
+    await title.click()
+    await page.keyboard.type('gas')
+    await page.keyboard.press('ControlOrMeta+a')
+    await expect(title).toHaveValue('Typed before the demotion')
+    expect(await title.evaluate(input => input.value.slice(input.selectionStart, input.selectionEnd)))
+      .toBe('Typed before the demotion')
+    await expect(page.locator('.toast')).toHaveCount(0)
+
+    // LiveView tries again 10, 50, 100, 150 and 200 ms after it has lost the connection
+    const before = sockets.length
+    await sockets.at(-1).close({ code: 4001, reason: 'e2e: connection lost' })
+    await page.waitForTimeout(1000)
+    expect(sockets.length).toBe(before)
+    expect(await page.evaluate(() => window.staleAuthorityMarker)).toBe(true)
+    await expect(title).toHaveValue('Typed before the demotion')
+    await expect(page.locator('.toast')).toHaveCount(0)
+
+    page.on('dialog', dialog => dialog.accept())
+    await page.getByRole('link', { name: 'Pages & Sections' }).click()
+    await expect(page).toHaveURL('/admin/pages')
+  } finally {
+    await context.close()
+  }
+})
