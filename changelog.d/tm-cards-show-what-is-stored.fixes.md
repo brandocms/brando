@@ -1,0 +1,1 @@
+- When two editors write in the same text of a card, both see what is stored once they have left it. The one whose text was replaced went on seeing their own, with "Saved" above it.

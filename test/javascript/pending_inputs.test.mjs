@@ -207,7 +207,7 @@ test('a page that is back takes what it had stored before the connection went, a
 // the page gets it after that
 test('what the page holds goes in the copy that is drawn in while an answer is waited for', () => {
   const main = new EventTarget()
-  const field = Object.assign(input('Saved, and in the gap'), { id: 'title', isConnected: true, form: main, dataset: { entryObserved: 'saved' } })
+  const field = Object.assign(input('Saved, and in the gap'), { id: 'title', isConnected: true, form: main, dataset: { entryObserved: 'saved', ownText: '' } })
   const copy = Object.assign(input('Saved'), { id: 'title', isConnected: false, form: new EventTarget(), dataset: { entryObserved: 'saved' } })
   let waits = true
   const inputs = pendingInputs({ activeElement: () => null, onPage: id => id === 'title' ? field : null, unheard: el => waits && el === field })
@@ -216,6 +216,7 @@ test('what the page holds goes in the copy that is drawn in while an answer is w
   assert.equal(to.value, 'Saved, and in the gap')
   assert.equal(to.dataset.entryRetained, 'saved')
   assert.ok(main.brandoRetained, 'the form on the page sends what it was typed over')
+  assert.ok('ownText' in to.dataset)
   waits = false
   assert.equal(patch(inputs, copy, "A colleague's").value, "A colleague's")
 })

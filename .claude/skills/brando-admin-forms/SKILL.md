@@ -133,8 +133,8 @@ area in [the section map](form-map.md) and grep for the names it lists.
   1. `Form.EntryRows.take_event/4`, `take_changeset/4` or `edit/3` turns it
      into edits (`Form.Rows.Changes`). An event names one input, told by the row key
      posted at that index, and has only the rows that input is in
-     (`assets/src/hooks/Form/oneInput.js`; a move has every row's identity and
-     the order the page drew (`rememberOrder` in `hooks/shared/sorted.js`), and
+     (`assets/src/hooks/Form/oneInput.js`; a move has every row's identity, and which
+     rows were dragged since the page drew the list (`hooks/shared/sorted.js`), and
      an event without a target has everything). The form's `phx-change` stays
      `"validate"`: LiveView recovers only a form whose `phx-change` is what it
      was, also over an upgrade. An event without a target, and a component's

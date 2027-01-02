@@ -681,6 +681,9 @@ Only `Brando.EntryDocument` decodes a stored entry (a revision, a pending transl
 - **`onEnd`**: Pushes the `data-drop` event (default `reposition`) with `{old: oldIndex, new: newIndex, to: to.dataset, from: from.dataset, ...item.dataset}`, then renumbers footnotes
 - Prevents `phx-blur` from firing during drag (`focusout` stopImmediatePropagation)
 - Optional grouping via `data-blocks-wrapper-type` for cross-container drag
+- While a row of any sortable list is held, `hooks/shared/heldRow.js` gives each patch the
+  lists as the one before drew them, and the editor the order they saw again after it. The
+  drop is done to the order the server has
 
 ---
 

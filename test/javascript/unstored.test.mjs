@@ -629,7 +629,7 @@ test('what the server stores nowhere stays here until it is saved or corrected',
 
 // Three rows of one list, that share a parent, and an input in a row of it
 function rowsOf(owner, name, selector, order = {}) {
-  const list = { closest: () => null, querySelector: () => order.drawn && { value: JSON.stringify(order.drawn) } }
+  const list = { closest: () => null, querySelector: () => order.drawn && { value: JSON.stringify({ order: order.drawn, moved: [] }) } }
   const keys = ['id-1', 'id-2', 'new-3']
   const drawn = keys.map(key => {
     const inputs = new Set()

@@ -193,6 +193,8 @@ export default function pendingInputs({
     if (unheard(shown, to)) {
       retain(shown, to)
       keep(shown, to)
+      // It is its editor's (`theirs.js`), also what they type before the page has the copy
+      if (shown.dataset && 'ownText' in shown.dataset) to.dataset.ownText = ''
       return
     }
 

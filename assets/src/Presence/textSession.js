@@ -1,10 +1,10 @@
 import { draw } from './drawn.js'
-import { plainText } from './plainText.js'
+import { plainText, TEXTS } from './plainText.js'
 import { rowKeys } from './unstored.js'
 import saveForm, { flushInput } from '../hooks/Form/saveForm.js'
 import { beside } from '../hooks/PushSource/index.js'
 
-const plain = input => input.matches?.('textarea, input[type=text], input[type=email], input[type=url], input[type=tel], input[type=phone]') &&
+const plain = input => input.matches?.(TEXTS) &&
   !input.readOnly && !input.disabled && !input.closest('.cm-editor, .code-editor')
 
 // What is being composed in, also since before a session began, as when the page is back
