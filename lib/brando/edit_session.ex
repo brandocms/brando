@@ -1994,12 +1994,12 @@ defmodule Brando.EditSession do
     state = Data.state(session.data, field)
 
     MapSet.member?(session.clients[pid].fields, field) and is_struct(state, Ops) and
-      Ops.text_value(state, uid, path) != :removed
+      Ops.text_value(state, uid, path, Data.base(session.data, field)) != :removed
   end
 
   defp put_text(session, {:entry, _}, _, _, _), do: {:ok, session}
 
-  defp put_text(session, {:block, field, uid, _}, path, value, author) do
+  defp put_text(session, {:block, field, uid, stable}, path, value, author) do
     op = {:set_field, uid, path, value, Data.rev(session.data, field)}
 
     by =
@@ -2007,7 +2007,9 @@ defmodule Brando.EditSession do
            %{user_id: user_id} = client <- session.clients[pid],
            do: {:merged, Authors.operation(user_id, client[:form], identity)}
 
-    with {:ok, data} <- Data.apply_op(session.data, field, op, nil, by) do
+    with {:ok, data} <- Data.apply_op(session.data, field, op, nil, by),
+         # A change that finds no row to go in is none, and its page has to hear that
+         {:ok, ^value} <- Ops.text_value(Data.state(data, field), uid, stable) do
       # Every replica (including the sender) consumes the merged value.
       broadcast(session, field, %{kind: :op, epoch: data.epoch, rev: Data.rev(data, field), op: op, by: by, origin: :text})
 
@@ -2018,7 +2020,7 @@ defmodule Brando.EditSession do
   defp reconcile_text(%{text: nil} = session, _), do: session
 
   defp reconcile_text(session, field) do
-    {names, text} = Text.reconcile(session.text, field, Data.state(session.data, field))
+    {names, text} = Text.reconcile(session.text, field, Data.state(session.data, field), Data.base(session.data, field))
     replace_text(session, names, text)
   end
 

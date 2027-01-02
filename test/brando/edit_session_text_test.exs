@@ -1,9 +1,15 @@
 defmodule Brando.EditSessionTextTest do
   use ExUnit.Case, async: true
 
+  alias Brando.Content.Block
+  alias Brando.Content.Ref
+  alias Brando.Content.TableRow
+  alias Brando.Content.Var
   alias Brando.EditSession
   alias Brando.EditSession.Text
+  alias Brando.Villain.Blocks.TextBlock
   alias BrandoAdmin.Components.Form.BlockField.Ops
+  alias Ecto.Changeset
   alias Yex.Doc
 
   @key {:entry, :title}
@@ -250,17 +256,96 @@ defmodule Brando.EditSessionTextTest do
   end
 
   test "a text in a row that was taken out is bound by nobody" do
-    block = %{id: 2, uid: "a", vars: for(name <- ~w(intro lead), do: %{key: name, type: :text, value: name})}
+    block = %{
+      id: 2,
+      uid: "a",
+      vars: for({name, id} <- [{"intro", 1}, {"lead", 2}], do: %{id: id, key: name, type: :text, value: name})
+    }
+
     base = Ops.from_entry_blocks([%{id: 1, block: block}])
     ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate(), :en)
     {:ok, %{session: pid}} = EditSession.join(ref, :blocks, {base, base})
     {:ok, ^pid, _, _} = EditSession.join_text(ref, [])
     bind = fn name -> EditSession.text(pid, {:bind, {:block, :blocks, "a", [{"vars", name}, "value"]}, :plain, name}) end
     assert {:ok, %{value: "lead"}} = bind.("lead")
-    left = [%{"key" => "intro", "type" => "text", "value" => "intro"}]
+    left = [%{"id" => 1, "key" => "intro", "type" => "text", "value" => "intro"}]
     EditSession.submit(pid, :blocks, {:set_fields, "a", [{~w(block vars), left}], 0}, 1)
     assert bind.("lead") == :error
     assert {:ok, %{value: "intro"}} = bind.("intro")
+  end
+
+  defp var(id, key), do: %Var{id: id, key: key, type: :text, value: "In #{key}"}
+
+  defp row("vars", id, name), do: var(id, name)
+  defp row("table_rows", id, name), do: %TableRow{id: id, sync_uid: name, vars: [var(id * 10, "role")]}
+
+  defp row("refs", id, name),
+    do: %Ref{
+      id: id,
+      uid: name,
+      name: name,
+      data: %TextBlock{type: "text", data: %TextBlock.Data{text: "<p>In #{name}</p>"}}
+    }
+
+  @in_row %{"vars" => ~w(value), "refs" => ~w(data data text), "table_rows" => ~w(vars 0 value)}
+
+  # Of a page that has the block with `rows`: what it binds and writes in the `n`th of `list`
+  defp in_row(list, rows, n) do
+    block = struct(%Block{vars: [], refs: [], table_rows: []}, %{String.to_atom(list) => rows})
+    {:ok, stable, kind, value, path} = Ops.text_field(Changeset.change(block), [list, "#{n}" | @in_row[list]])
+    {{:block, :blocks, "a", stable}, kind, value, ["block" | path]}
+  end
+
+  defp rows_session(list, rows) do
+    base = fn rows -> Ops.from_entry_blocks([%{id: 1, block: %{:id => 2, :uid => "a", String.to_atom(list) => rows}}]) end
+    ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate(), :en)
+    {:ok, %{session: pid}} = EditSession.join(ref, :blocks, {base.(rows), base.(rows)})
+    {:ok, ^pid, _, _} = EditSession.join_text(ref, [])
+    {pid, base}
+  end
+
+  # The save has taken the list out of what is unsaved, and the rows that are stored say it
+  for list <- ~w(vars refs table_rows) do
+    test "a text in one of the #{list} that was taken out and saved without is bound by nobody" do
+      list = unquote(list)
+      rows = [first, _second] = for {name, id} <- [{"one", 1}, {"two", 2}], do: row(list, id, name)
+      {pid, base} = rows_session(list, rows)
+      {key, kind, value, path} = in_row(list, rows, 1)
+      assert {:ok, %{name: name, snapshot: snapshot}} = EditSession.text(pid, {:bind, key, kind, value, path})
+
+      EditSession.submit(
+        pid,
+        :blocks,
+        {:set_fields, "a", [{["block", list], {:list, names(rows), names([first])}}], 0},
+        1
+      )
+
+      {:ok, _} = EditSession.fetch(pid, :blocks, purpose: :save)
+      {:ok, %{state: state}} = EditSession.rebase(pid, :blocks, base.([first]), :own_save, rows: [])
+      assert state.diffs == %{}
+
+      assert EditSession.text(pid, {:update, key, name, snapshot, path}) == :error
+      assert EditSession.text(pid, {:bind, key, kind, value, path}) == :error
+      {key, kind, value, path} = in_row(list, rows, 0)
+      assert {:ok, %{value: ^value}} = EditSession.text(pid, {:bind, key, kind, value, path})
+    end
+  end
+
+  defp names(rows),
+    do: for(row <- rows, do: row |> Map.take(~w(id uid key sync_uid)a) |> Map.new(fn {k, v} -> {"#{k}", v} end))
+
+  test "a text that a change finds no place for isn't taken" do
+    rows = [row("table_rows", 1, "one"), row("table_rows", 2, "two")]
+    {pid, _base} = rows_session("table_rows", rows)
+    {key, kind, value, _path} = in_row("table_rows", rows, 0)
+    {_key, _kind, _value, elsewhere} = in_row("table_rows", [row("table_rows", 3, "three")], 0)
+    {:ok, field} = EditSession.text(pid, {:bind, key, kind, value, elsewhere})
+    update = edit(%{field | snapshot: Base.decode64!(field.snapshot)}, 0, "Late ")
+    before = EditSession.fetch(pid, :blocks)
+    assert EditSession.text(pid, {:update, key, field.name, update, elsewhere}) == :error
+    assert EditSession.fetch(pid, :blocks) == before
+    # Nor does the text go on with it
+    assert {:ok, %{value: ^value}} = EditSession.text(pid, {:bind, key, kind, value, elsewhere})
   end
 
   test "a toggle validation collected before the last text update keeps the accepted value" do

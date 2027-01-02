@@ -2060,27 +2060,43 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     end)
   end
 
-  def text_value(state, uid, stable) do
+  @doc """
+  What `state` has at `stable` (`text_field/3`) in the block `uid`: `{:ok, value}`, or
+  `:error` when it has no change to it.
+
+  `:removed` is for a text whose row isn't there. The diff says which rows there are, and
+  where it has nothing of the list, as after a save, the rows as they are stored do: `base`
+  has their names for every block (`keep_rows/2`). When neither says anything it is `:error`.
+  """
+  @spec text_value(t(), uid(), [term()], t()) :: {:ok, term()} | :error | :removed
+  def text_value(state, uid, stable, base \\ %__MODULE__{}) do
     if known?(state, uid) do
       diff = Map.get(state.diffs, uid, %{})
-      read_leaf(Map.get(diff, "block", diff), stable)
+      stored = Map.merge(saved_row_lists(base, uid), saved_row_lists(state, uid))
+      read_leaf(Map.get(diff, "block", diff), stable, stored)
     else
       :removed
     end
   end
 
-  defp read_leaf(map, [{key, name} | rest]) when is_map_key(map, key) do
-    {_, field} = List.keyfind(@row_lists, key, 0)
-
-    case Enum.find(List.wrap(map[key]), &(&1[to_string(field)] == name)) do
+  defp read_leaf(map, [{key, name} | rest], stored) when is_map_key(map, key) do
+    case find_named(List.wrap(map[key]), key, name) do
       nil -> :removed
-      row -> read_leaf(row, rest)
+      row -> read_leaf(row, rest, stored)
     end
   end
 
-  defp read_leaf(%{"data" => %{"data" => data}}, [key]), do: Map.fetch(data, key)
-  defp read_leaf(map, [key]), do: Map.fetch(map, key)
-  defp read_leaf(_, _), do: :error
+  defp read_leaf(_map, [{key, name} | _], stored) when is_map_key(stored, key),
+    do: if(find_named(stored[key], key, name), do: :error, else: :removed)
+
+  defp read_leaf(%{"data" => %{"data" => data}}, [key], _stored), do: Map.fetch(data, key)
+  defp read_leaf(map, [key], _stored), do: Map.fetch(map, key)
+  defp read_leaf(_, _, _stored), do: :error
+
+  defp find_named(rows, key, name) do
+    {_, field} = List.keyfind(@row_lists, key, 0)
+    Enum.find(rows, &(&1[to_string(field)] == name))
+  end
 
   @doc "Keep a delayed whole-block validate from writing an older text value over a merged edit."
   def overlay_text(params, edits, source \\ nil) do
