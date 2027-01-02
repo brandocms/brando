@@ -1410,7 +1410,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     :sys.suspend(pid)
     w = fun.(w)
     for {other, %{online?: true} = tab} <- w.tabs, other != who, do: EditorTab.settle(tab)
-    if session = EditSession.whereis(EditSession.ref(w.c.schema, w.c.id)), do: :sys.get_state(session)
+    if session = EditSession.whereis(EditSession.ref(w.c.schema, w.c.id)), do: state_of(session)
 
     :sys.replace_state(pid, fn state ->
       send(test, {:unheard, pid, news([])})
@@ -2378,9 +2378,10 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
   ## Sessions
 
-  defp session_of(%{view: view}) do
+  # Those of other tests are among them, and can be ending
+  defp session_of(%{view: %{pid: editor}}) do
     Enum.find_value(DynamicSupervisor.which_children(EditSession.Supervisor), fn {_, pid, _, _} ->
-      is_pid(pid) and Process.alive?(pid) and is_map_key(:sys.get_state(pid).clients, view.pid) and pid
+      is_pid(pid) and match?(%{clients: %{^editor => _}}, state_of(pid)) and pid
     end)
   end
 
