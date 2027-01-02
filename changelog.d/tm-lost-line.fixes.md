@@ -1,4 +1,4 @@
-- When the connection to the server goes quiet, the admin says so within some seconds and keeps what an editor writes or drags until it is back. The page no longer loads itself again with that in it, and a save meanwhile says that there is no connection.
+- When the connection to the server goes quiet, the admin says so within some seconds and keeps what an editor writes until it is back. The page no longer goes away with that in it, also when the login has ended meanwhile, and a save says that there is no connection. A block that was dragged without one goes back, and that is said.
 
 - An editor who opens an entry just after a colleague has left a field no longer finds that field locked.
 

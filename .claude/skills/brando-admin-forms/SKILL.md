@@ -407,21 +407,25 @@ page, and `Brando.Test.EditSessionFlushes` waits for the store. Coverage:
 
 ## When the line is lost
 
-LiveView loads the page anew when a push has had no answer for 30 seconds, when a join is
-refused and when the server closes the connection in good order, as one that stops does.
-What an editor has written goes with that page. `assets/src/line.js` has the one override
-of it (`reloadWithJitter`): the connection is broken off and made again, and the page is
-loaded anew only when it isn't in again after 5 to 10 seconds, holds nothing
-(`holdsAny` in `unstored.js`), and the application itself answers a `HEAD`.
+While the page holds something its editor did, nothing takes it away without asking. LiveView
+would: its own load of a new page after an unanswered push or a refused join, and a redirect
+at the join, both take the hooks down first, and what is written goes with them.
+`assets/src/line.js` has the one place for all of it (`reloadWithJitter`, `redirect`,
+`historyRedirect`, `unload`, `beforeunload`). The connection is broken off and made again.
+The page is loaded anew only when it isn't in again after 5 to 10 seconds, holds nothing
+(`holdsAny` in `unstored.js`, and `BrandoUploads.pending`), and the application itself
+answers a `HEAD`.
 
-- Ask `lineIsLost()` before something that needs the server and would look as if it was
-  done, as a save. `brando:line` says when that changes, and, sent by you, says it once more.
-- What an editor does that isn't typing, as a drag, is held with `brandoDoes(key, deed)` on
-  the form's element until it has an answer. `deed(true)` does it again when the page is
-  back: the lists are as the server has them then, so find the place again by uids.
+- Ask `lineIsLost()` and `pageIsOver()` before something that needs the server and would
+  look as if it was done, as a save. The second is for a server that answers and won't have
+  the page back. `brando:line` says when either changes, and, sent by you, says it once more.
+- Don't do again by itself what an editor did that isn't typing, as a drag: a colleague can
+  have done something there since, and the server can have had it. Say that it isn't done.
+- Refuse the join of a page that is back (`_mounts` above 0) rather than draw it without its
+  form: the page is left as it is then.
 - A form whose process is gone for good keeps its page with `keepPage(form)`.
 - A test holds the line with `hangingLine` (`test-support/latency.js`): nothing is closed
-  and nobody is told. `dropConnection` closes it.
+  and nobody is told, but a `HEAD` is answered. `dropConnection` closes it.
 
 ## Rich text, reconnects and verification
 
