@@ -1,3 +1,4 @@
 - When the server restarts while somebody writes, as with a deploy, their page goes on showing what they wrote, also when two write in the same entry.
 - With shared typing on, what is typed in a rich text while the page gets the text again after a lost connection is kept. Where a colleague has changed the same words, theirs stay, and the editor is offered their own.
 - When a colleague has changed a number, a choice, a date or a colour while an editor was without a connection, the editor's page shows that once it is back.
+- On a slow connection, what is written in a code field in an entry no longer goes back to an earlier text, with letters lost or in the wrong place.

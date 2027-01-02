@@ -2,7 +2,7 @@ import { Dom } from '@brandocms/jupiter'
 import Flatpickr from 'flatpickr'
 import { Norwegian } from 'flatpickr/dist/l10n/no.js'
 import { draw, write } from '../../Presence/drawn'
-import { unheard } from '../../Presence/unstored'
+import { keeps } from '../../Presence/unstored'
 
 const LOCALES = {
   no: Norwegian
@@ -37,8 +37,8 @@ export default app => ({
     const name = this.el.dataset.name
     if (name && this.$targetEl.name !== name) this.$targetEl.name = name
 
-    // Until the server has answered a page that is back, it shows what its editor chose
-    if (unheard(this.$targetEl)) return
+    // What is drawn can be from before its editor chose
+    if (!instead && keeps(this.$targetEl)) return
 
     const value = this.el.dataset.value
     if (value === this.serverValue && !instead) {

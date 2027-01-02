@@ -23,6 +23,13 @@ test.describe('A page that is back from a server that stopped', () => {
     })
     return open({ schema: 'E2eProject.SyncTest.Article', id, url: `/admin/sync_test/articles/update/${id}` }, pages)
   }
+  const openFragment = async (...pages) => {
+    const { id } = await post(pages[0], '/__e2e/db/factory', {
+      schema: 'Brando.Pages.Fragment', creator_id: 1, fields: ['id'],
+      attributes: { title: 'Harbour', parent_key: 'harbour', key: 'map', language: 'en', status: 'published', wrapper: 'The harbour' },
+    })
+    return open({ schema: 'Brando.Pages.Fragment', id, url: `/admin/pages/fragments/update/${id}` }, pages)
+  }
   // `lines` are the pages' connections
   const open = async (entry, pages) => {
     const lines = []
@@ -51,10 +58,20 @@ test.describe('A page that is back from a server that stopped', () => {
     'a variable of a block': { open: openPage, of: page => page.getByLabel('Headline', { exact: true }) },
     'the title': { open: openPage, of: page => page.getByLabel('Title', { exact: true }) },
     'a rich text in a row': { open: openArticle, of: page => editorOf(quoteRows(page).nth(1)) },
+    code: {
+      open: openFragment,
+      of: page => page.locator('.code-editor .cm-content'),
+      enter: async page => {
+        await page.getByRole('button', { name: 'Advanced', exact: true }).click()
+        await page.locator('.code-editor .cm-content').click()
+      },
+    },
   }
   // On the screen, and for a rich text in the input its editor writes to as well
   const textOf = field => field.evaluate(el => {
     const text = el.value ?? el.innerText.trim()
+    const code = el.closest('.code-editor')?.querySelector('textarea').value
+    if (code !== undefined && code !== text) return `${text} (in the input: ${code})`
     const input = el.closest('[phx-hook="Brando.TipTap"]')?.querySelector('.tiptap-text')
     const held = input && new DOMParser().parseFromString(input.value, 'text/html').body.textContent.trim()
     return !input || held === text ? text : `${text} (in the input: ${held})`
@@ -115,7 +132,7 @@ test.describe('A page that is back from a server that stopped', () => {
   }
 
   // LiveView leaves the field one is in as it is, and notes what the server has there
-  for (const name of ['the title', 'a heading in a block']) {
+  for (const name of ['the title', 'a heading in a block', 'code']) {
     test(`${name} keeps the last letters when what came before them was drawn as the server stopped`, async ({ page }) => {
       const field = fields[name]
       const entry = await field.open(page)
@@ -134,6 +151,21 @@ test.describe('A page that is back from a server that stopped', () => {
       expect(await textOf(field.of(page))).toBe(`${saved} [sent] [more]`)
     })
   }
+
+  test('code that is typed while the page waits for the answer stays', async ({ page }) => {
+    const entry = await openFragment(page)
+    const { code } = fields
+    await goTo(page, code)
+    await stop(entry, page)
+    await page.keyboard.type(' [in the gap]')
+    await whileItWaitsFor('b:recovery', page, entry, () => page.keyboard.type(' [waiting]'))
+    await workStored(page)
+    expect(await textOf(code.of(page))).toBe('The harbour [in the gap] [waiting]')
+    await save(page)
+    await page.goto(entry.url)
+    await syncLV(page)
+    await expect.poll(() => textOf(code.of(page))).toBe('The harbour [in the gap] [waiting]')
+  })
 
   const save = async page => {
     const written = entrySaved(page)
@@ -282,6 +314,30 @@ test.describe('A page that is back from a server that stopped', () => {
         await both(bos)
       })
     }
+
+    // The server draws the first choice after the second has gone
+    test('show the last of two quick choices, whatever is drawn on the way', async ({ page }) => {
+      const { lines: [line] } = await openRow(page)
+      const days = { starts_on: day => `2027-02-${day}`, starts_at: day => `2027-02-${day}T10:00:00Z` }
+      const row = rowOf(page)
+      for (const [name, at] of Object.entries(days)) {
+        const input = row.locator(`input[name$="[${name}]"]`)
+        const box = row.locator('.datetime-wrapper').filter({ has: page.locator(`input[name$="[${name}]"]`) })
+        const pick = day => input.evaluate((input, at) => input._flatpickr.setDate(at, true), at(day))
+        const drawn = line.holdFrom(at('05'))
+        await pick('05')
+        await drawn
+        await pick('06')
+        await expect.poll(() => line.holds(at('06'))).toBe(true)
+        line.release(at('06'))
+        await expect(box).toHaveAttribute('data-value', at('05'))
+        expect(new Date(await input.inputValue())).toEqual(new Date(at('06')))
+        line.release()
+        await expect(box).toHaveAttribute('data-value', at('06'))
+        await workStored(page)
+        expect(new Date(await input.inputValue())).toEqual(new Date(at('06')))
+      }
+    })
   })
 
   test("an option's value and label, and the type of its field, show what a colleague has made of them since", async ({ page: ann, secondUserPage: bo }) => {

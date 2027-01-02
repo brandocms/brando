@@ -141,7 +141,7 @@ const routeLiveSocket = async page => {
     live.sockets.add({ ws, server })
     server.onMessage(message => {
       if (hold?.waits && String(message).includes(hold.from)) hold.begin()
-      if (hold && !hold.waits) held.push(() => ws.send(message))
+      if (hold && !hold.waits) held.push({ text: String(message), send: () => ws.send(message) })
       else ws.send(message)
     })
   })
@@ -151,9 +151,12 @@ const routeLiveSocket = async page => {
     holdFrom: from => new Promise(resolve => {
       hold = { from, waits: true, begin() { hold.waits = false; resolve() } }
     }),
-    release: () => {
-      hold = null
-      held.splice(0).forEach(send => send())
+    holds: text => held.some(message => message.text.includes(text)),
+    // All of it, or what came before the first that has `before`
+    release: before => {
+      if (!before) hold = null
+      const first = before ? held.findIndex(({ text }) => text.includes(before)) : held.length
+      held.splice(0, first).forEach(({ send }) => send())
     },
     // What the server sends no longer reaches the page, which goes on sending
     deafen: () => live.sockets.forEach(({ server }) => server.onMessage(() => {})),

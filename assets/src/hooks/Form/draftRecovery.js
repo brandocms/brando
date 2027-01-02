@@ -228,7 +228,7 @@ export default function draftRecovery(hook) {
   window.addEventListener('phx:update', onPatch)
   hook.handleEvent('b:recovery', event => {
     if (!ours(event)) return
-    const unheard = buffer.unheardInputs
+    const { unheardInputs: unheard, inputs: typed } = buffer
     const instead = new Set()
     const show = (input, value) => {
       instead.add(input)
@@ -252,10 +252,12 @@ export default function draftRecovery(hook) {
     onLeave()
     tryAgain()
     showPending()
-    // No reply to a change will come for these. A widget draws what the server has where its
-    // own hasn't gone in (`instead`), and a shared text is asked for (`textSession.js`).
-    for (const input of unheard.filter(input => !buffer.unheard(input))) {
-      pendingInputs.answered(input)
+    // No reply to a change will come for these, and a shared text is asked for
+    // (`textSession.js`). A widget draws what the server has once its own is stored, or at
+    // once where that hasn't gone in (`instead`).
+    const heard = unheard.filter(input => !buffer.unheard(input))
+    heard.forEach(pendingInputs.answered)
+    for (const input of new Set([...heard, ...typed.filter(input => !buffer.keeps(input))])) {
       input.dispatchEvent(new CustomEvent('brando:heard', { bubbles: true, detail: { instead: instead.has(input) } }))
     }
   })

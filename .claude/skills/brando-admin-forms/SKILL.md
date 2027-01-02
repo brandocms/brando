@@ -322,8 +322,10 @@ its changes reach the session as registers or block ops.
    number (`__entry_push`); `b:recovery` says up to which one everything is
    stored. A page that is back is drawn with what was saved first, so until the server
    has answered about an input the page keeps what it has in it, whatever is drawn
-   (`unheard`, asked by `pendingInputs.js` and by the widgets with a face of their own), and
-   a shared text isn't asked for before that (`brando:heard`). Don't decide by the time that
+   (`unheard`, asked by `pendingInputs.js`), and a shared text isn't asked for before that
+   (`brando:heard`). A widget with a face of its own, as a date or code, goes on showing what
+   was done in it until that is stored (`keeps`), and then what is drawn: the form can be drawn
+   with an earlier change after a later one, also on a line that is only slow. Don't decide by the time that
    has gone since the typing. That something is stored is no answer: a colleague can have
    changed it since. Whoever takes the inputs answers in the same diff as taking them
    (`TypedInput.answers/3`): of each only whether it has gone in, and not when it can't tell.

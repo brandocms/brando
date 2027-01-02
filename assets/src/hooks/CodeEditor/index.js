@@ -6,8 +6,7 @@ import { indentWithTab } from '@codemirror/commands'
 import { EditorView, basicSetup } from 'codemirror'
 import { html } from '@codemirror/lang-html'
 import { flushInput } from '../Form/saveForm'
-import { unheard } from '../../Presence/unstored'
-import { trackFieldEdits } from '../TransformerFields'
+import { keeps } from '../../Presence/unstored'
 
 const serverUpdate = Annotation.define()
 
@@ -15,7 +14,6 @@ export default (app) => ({
   mounted() {
     this.serverValue = this.el.dataset.value
     this.initialize()
-    this.edits = trackFieldEdits(this.$input)
     this.el.addEventListener('brando:heard', ({ detail }) => this.updated(detail.instead))
     // A toolbar click leaves CodeMirror, but LiveView's debounced change
     // belongs to the hidden textarea, which never receives a real blur.
@@ -24,19 +22,17 @@ export default (app) => ({
 
   // `instead`: what its editor wrote isn't there, also where that is what it showed before
   updated(instead) {
-    // Until the server has answered a page that is back, it shows what its editor wrote
-    if (unheard(this.$input)) return
-
     const value = this.el.dataset.value ?? ''
-    const echo = !instead && (value === this.serverValue || this.edits?.returned(value))
-    this.serverValue = value
-    if (echo) {
+    // What is drawn can be from before its editor wrote
+    const kept = !instead && (value === this.serverValue || keeps(this.$input))
+    if (kept) {
       // A patch may restore the textarea's server HTML while the editor still
       // has a local edit waiting for its debounce. Keep the submitted value in sync.
       this.$input.value = this.view.state.doc.toString()
       return
     }
 
+    this.serverValue = value
     this.$input.value = value
     if (value !== this.view.state.doc.toString()) {
       this.view.dispatch({
@@ -47,7 +43,6 @@ export default (app) => ({
   },
 
   destroyed() {
-    this.edits?.destroy()
     this.view?.destroy()
   },
 

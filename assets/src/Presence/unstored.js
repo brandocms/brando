@@ -471,6 +471,11 @@ export default function unstored(main, number = counter()) {
 
     holds: input => !!heldOf(input),
 
+    // Whether something was typed in `input` itself that isn't stored. What is drawn there can
+    // be from before it, so a widget goes on showing it until then (`brando:heard`).
+    keeps: input => [...entries.values()].some(entry => entry.input === input),
+    get inputs() { return [...entries.values()].flatMap(({ input }) => input ?? []) },
+
     // The form, the rows and the name an input is by, for `samePlace`
     where: input => input.form ? placeOf(input) : null,
 
@@ -545,6 +550,7 @@ export function unstoredOn(page, main) {
 const some = asks => [...pages.values()].some(({ buffer }) => asks(buffer))
 export const holds = input => some(buffer => buffer.holds(input))
 export const unheard = (input, to) => some(buffer => buffer.unheard(input, to))
+export const keeps = input => some(buffer => buffer.keeps(input))
 export const where = input => {
   for (const { buffer } of pages.values()) {
     const at = buffer.where(input)
