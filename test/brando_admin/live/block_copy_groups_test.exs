@@ -56,31 +56,20 @@ defmodule BrandoAdmin.BlockCopyGroupsTest do
       click(c.view, c.uid, "copy_block")
       ignore_authority_news(c.view)
       Repo.delete_all(from(g in Grant, where: g.group_id == ^c.group.id))
-      Process.flag(:trap_exit, true)
-      catch_exit(click(c.view, c.uid, c.event))
-      assert sent_to() == "/admin/access-denied"
+      press(c.view, c.uid, c.event)
+      assert closed_page(c.view) =~ "closed-notice"
       assert Repo.aggregate(Gallery, :count) == 1
     end
   end
 
-  # The view sends the redirect and stops with it. The test's client reports
-  # whichever it hears of first: the redirect, or the exit.
-  defp sent_to do
-    receive do
-      {_ref, {:redirect, _topic, %{to: to}}} -> to
-      {:EXIT, _view, {:shutdown, {:redirect, %{to: to}}}} -> to
-    after
-      ExUnit.configuration()[:assert_receive_timeout] -> flunk("the view went nowhere")
-    end
-  end
-
-  defp click(view, uid, "paste_block") do
-    view |> element("#base-block-#{uid} > .block-plus-wrapper .block-paste") |> render_click()
-    settle(view)
-  end
-
   defp click(view, uid, event) do
-    view |> element("#block-#{uid}-dropdown button[phx-click=#{event}]") |> render_click()
+    press(view, uid, event)
     settle(view)
   end
+
+  defp press(view, uid, "paste_block"),
+    do: view |> element("#base-block-#{uid} > .block-plus-wrapper .block-paste") |> render_click()
+
+  defp press(view, uid, event),
+    do: view |> element("#block-#{uid}-dropdown button[phx-click=#{event}]") |> render_click()
 end

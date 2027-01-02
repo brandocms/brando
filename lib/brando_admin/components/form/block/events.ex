@@ -22,7 +22,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   end
 
   # A tab that does not edit (`BrandoAdmin.LiveView.Form.Tabs`) changes no
-  # block: its blocks are inert, and an event that comes anyway is dropped.
+  # block: its blocks are closed, and an event that comes anyway is dropped.
   defp guard_block_event(event, params, socket) do
     cond do
       BrandoAdmin.Authorization.Events.component_refused?(__MODULE__, event) ->

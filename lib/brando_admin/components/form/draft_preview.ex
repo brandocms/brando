@@ -55,14 +55,15 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
   def gone_blocks(values) do
     contents =
       for value <- values,
-          content <- [value["inserted"], Enum.map(value["fields"] || [], &field_content(&1["at"], &1["value"]))],
-          content not in [nil, []],
+          content <- [value["inserted"] | Enum.map(value["fields"] || [], &field_content(&1["at"], &1["value"]))],
+          content != nil,
           do: content
 
     lines =
       for content <- contents,
           row <- rows(content, []),
-          line <- [%{text: row.field, key: {row.field, :label}, type: :heading} | value_lines(row.value, row.field)],
+          heading = %{text: row.field, key: {row.field, :label}, type: :heading},
+          line <- if(row.field == "", do: [], else: [heading]) ++ value_lines(row.value, row.field),
           do: line
 
     if lines == [],
@@ -75,8 +76,11 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
 
   defp field_content(address, value), do: %{field_name(address) => value}
 
+  # In an editor's words: an ID is none, and nor is where a ref keeps its text
   defp field_name(address) do
-    Enum.map_join(address, " › ", fn
+    address
+    |> Enum.reject(&(&1 in ~w(data text) or match?([_list, name, _id] when name in ~w(uid sync_uid id), &1)))
+    |> Enum.map_join(" › ", fn
       [_list, _name, value] -> value
       key -> key
     end)

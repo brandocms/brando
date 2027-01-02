@@ -289,7 +289,8 @@ export default app => ({
   },
 
   updateEditable() {
-    const locked = this.locked()
+    // In a closed form it goes on following the text it is bound to
+    const locked = this.locked() || !!this.el.closest('[data-closed]')
     this._preview?.setLocked(locked)
     if (this._editor && !this._editor.isDestroyed && this._editor.isEditable === locked) {
       this._editor.setEditable(!locked, false)
@@ -538,7 +539,7 @@ export default app => ({
     // editor's selection classes and other subtree decorations.
     let ancestor = this.el
     while (ancestor && ancestor !== document.body) {
-      this._lockObserver.observe(ancestor, { attributes: true, attributeFilter: ['class', 'data-presence-locked', 'data-tiptap-readonly'] })
+      this._lockObserver.observe(ancestor, { attributes: true, attributeFilter: ['class', 'data-closed', 'data-presence-locked', 'data-tiptap-readonly'] })
       ancestor = ancestor.parentElement
     }
   },

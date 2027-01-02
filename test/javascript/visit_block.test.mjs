@@ -368,7 +368,7 @@ test('a drawer drawn anew while it opens is asked for again, and one that is gon
 
 test('a region or note in a part of the page that takes no input is left for its owner', async () => {
   const { frame } = collection()
-  frame.closest = selector => selector === '[inert]' ? frame : null
+  frame.closest = selector => selector === '[inert], [data-closed]' ? frame : null
   visitBlock('inside', at => { log.push(at.name) })
   await settle()
   assert.deepEqual(log, ['expand container', 'owner', 'scroll owner start'])
@@ -412,7 +412,7 @@ test("an entry field's note that cannot be opened is visited at its field", asyn
   slot.dataset.slotKind = 'footnote'
   slot.parentElement = new Element('row', form)
   // The other tab edits: this one's form takes no input.
-  form.closest = selector => selector === '[inert]' ? form : form.matches(selector) ? form : null
+  form.closest = selector => selector === '[inert], [data-closed]' ? form : form.matches(selector) ? form : null
   frame.closest = form.closest
   visitBlock('inside', at => { log.push(at?.name) })
   await settle()

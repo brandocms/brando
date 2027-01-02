@@ -13,6 +13,7 @@ defmodule BrandoAdmin.ShownFromStoreTest do
   alias Brando.BlockFixtures
   alias Brando.ProposalFixtures, as: Fixtures
   alias BrandoAdmin.Components.Form.BlockField
+  alias BrandoAdmin.Components.Form.Refused
 
   @text ~w(child_block refs 0 data data text)
   @root_text ~w(entry_block block refs 0 data data text)
@@ -235,6 +236,99 @@ defmodule BrandoAdmin.ShownFromStoreTest do
     end
   end
 
+  describe "the alert of a refused save" do
+    # Who came last has the other's name
+    setup c do
+      roots!(c, [sized(c, "root"), container("box", [html(c, "one"), sized(c, "two")])])
+      c = colleague(c)
+      colleague = open(c)
+      view = open(%{c | conn: c.own_conn})
+      await(fn -> render(view) =~ "data-follow-user" end)
+      {:ok, view: view, colleague: colleague, name: c.name}
+    end
+
+    test "says what is wrong, in which block, and whose doing it is", %{view: view, colleague: colleague} = c do
+      set(colleague, "two", @size, "gone")
+      set(view, "one", ~w(child_block refs 0 data data values price), "abc")
+      set(view, "root", @root_size, "gone")
+      await(fn -> shown(view, "two", @size) == "gone" end)
+
+      assert refused(view) ==
+               {[
+                  "Size in “Sized” (block 1): is not a valid value",
+                  "Price in “HTML” (block 2): Enter a number",
+                  "Size in “Sized” (block 2): is not a valid value (last changed by #{c.name})"
+                ], ["base-block-two"]}
+
+      set(colleague, "two", @size, "full")
+      await(fn -> shown(view, "two", @size) == "full" end)
+      assert {[_, _], []} = refused(view)
+    end
+
+    test "says who emptied a field, until one has written in it oneself", %{view: view} = c do
+      title(c.colleague, "")
+      await(fn -> render(view) |> form_params("#page_form_form") |> get_in(~w(page title)) == "" end)
+      assert refused(view) == {["Title is empty: #{c.name} emptied it."], ["page_title-field-wrapper"]}
+
+      title(view, "Mine")
+      title(view, "")
+      assert refused(view) == {["Title is empty."], []}
+    end
+
+    test "says nothing of who has left, for whom the field is not locked", %{view: view} = c do
+      title(c.colleague, "")
+      await(fn -> render(view) |> form_params("#page_form_form") |> get_in(~w(page title)) == "" end)
+      kill_live(c.colleague)
+      await(fn -> refused(view) == {["Title is empty."], []} end)
+    end
+
+    test "says nothing of who has saved it", %{view: view} = c do
+      title(c.colleague, "Theirs")
+      await(fn -> render(view) |> form_params("#page_form_form") |> get_in(~w(page title)) == "Theirs" end)
+      {[pending], here} = taken(view)
+      assert pending =~ "(last changed by #{c.name})"
+
+      submit(c.colleague)
+      assert_redirect(c.colleague)
+      settle(view)
+      assert {["<b>Title</b>: taken"], _} = taken(view, here)
+    end
+
+    test "names what is wrong with the parameters of an HTML block", %{view: view} do
+      set(view, "one", ~w(child_block refs 0 data data params 0 key), "9")
+      assert {["Price in “HTML” (block 2): must start with" <> _], []} = refused(view)
+    end
+  end
+
+  defp title(view, title) do
+    params = %{"page" => %{"title" => title}, "_target" => ~w(page title)}
+    view |> element("#page_form_form") |> render_change(params)
+  end
+
+  # What is said of a title that is taken, with `here` in the entry, and who is
+  defp taken(view, here \\ nil) do
+    test = self()
+
+    ask = fn assigns ->
+      socket = %{assigns: %{assigns | presences: here || assigns.presences}}
+      changeset = assigns.entry |> Ecto.Changeset.change() |> Ecto.Changeset.add_error(:title, "taken")
+      send(test, {:said, Refused.items(socket, changeset, assigns.form_blueprint, [:title]), assigns.presences})
+      assigns
+    end
+
+    Brando.TwoArticleEditors.in_form(view, ask, "page_form")
+    assert_received {:said, items, presences}
+    {Enum.map(items, & &1.html), presences}
+  end
+
+  # What the alert says, and where the cursor stays out
+  defp refused(view) do
+    submit(view)
+    assert_push_event(view, "b:alert", %{title: "It isn’t saved yet", html: html}, 5_000)
+    assert_push_event(view, "b:scroll_to_first_error", %{theirs: theirs}, 5_000)
+    {for(item <- html |> Floki.parse_fragment!() |> Floki.find("li"), do: Floki.text(item)), theirs}
+  end
+
   # What a save refused is refused until it is mended, wherever the block goes.
   describe "a block that a save refused" do
     test "says why when it is drawn again", c do
@@ -288,6 +382,38 @@ defmodule BrandoAdmin.ShownFromStoreTest do
       save(view)
     end
 
+    # The page says of an input nobody has been in that it is unused, in a name beside it
+    test "says why of a value in its HTML to who types it, after another change in the block", c do
+      roots!(c, [html(c, "root")])
+      view = open(c)
+      values = ~w(entry_block block refs 0 data data values)
+      set(view, "root", values, %{"price" => "1", "_unused_price" => ""})
+      assert shown(view, "root", values) == %{"price" => "1"}
+      set(view, "root", values ++ ["price"], "abc")
+      assert errors(view) == ["root"]
+    end
+
+    # An earlier Brando stored that as a value
+    test "says why of a value in its HTML that was stored with the page's mark, which goes with the next save", c do
+      roots!(c, [html(c, "root")])
+      mark = ~s|jsonb_set(data, '{data,values}', '{"price": "1", "_unused_price": ""}')|
+      Repo.query!("UPDATE content_refs SET data = #{mark} WHERE uid = 'ref-root'")
+
+      view = open(c)
+      price = ~w(entry_block block refs 0 data data values price)
+      set(view, "root", price, "abc")
+      assert errors(view) == ["root"]
+      refuse_save(view)
+      assert errors(view) == ["root"]
+      set(view, "root", price, "2")
+      save(view)
+
+      assert %{data: %{data: %{values: %{"price" => "2"} = values}}} =
+               Repo.get_by!(Brando.Content.Ref, name: "html", uid: "ref-root")
+
+      assert map_size(values) == 1
+    end
+
     test "says why of a value in its HTML", c do
       roots!(c, [container("box", [html(c, "one")]), html(c, "root")])
       view = open(c)
@@ -312,7 +438,10 @@ defmodule BrandoAdmin.ShownFromStoreTest do
 
   defp colleague(c) do
     user = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
-    %{c | conn: log_in_user(Phoenix.ConnTest.build_conn(), user)}
+
+    c
+    |> Map.put(:name, user.name)
+    |> Map.merge(%{own_conn: c.conn, conn: log_in_user(Phoenix.ConnTest.build_conn(), user)})
   end
 
   defp blocks(view) do

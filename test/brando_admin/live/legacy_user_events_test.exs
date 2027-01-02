@@ -511,7 +511,7 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
       assert block_assign(view, :current_focused_block_uid) == nil
     end
 
-    test "an editor demoted in a block enters no other: the view ends", c do
+    test "an editor demoted in a block enters no other: the form closes", c do
       watch_blocks(c.identity)
       uid = c.uid
       view = open_blocks(c.editor_conn, c.identity)
@@ -521,10 +521,8 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
 
       demote(c.editor)
 
-      assert_event_ends_view(view, fn ->
-        render_hook(view, "block_focused", %{"uid" => "another", "field" => "f", "label" => "L"})
-      end)
-
+      render_hook(view, "block_focused", %{"uid" => "another", "field" => "f", "label" => "L"})
+      assert closed_page(view) =~ "closed-notice"
       refute_receive {:block_focus, %{uid: "another"}}, 100
     end
 

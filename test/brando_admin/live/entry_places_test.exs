@@ -316,11 +316,17 @@ defmodule BrandoAdmin.EntryPlacesTest do
 
         assert not_kept(c, :ann, by("Ann")) == []
         assert titles_of_nothing(c) == []
-        a = restore(open(c, :ann))
+        a = open(c, :ann)
 
-        if c.saved,
-          do: agree([a], everywhere(["one", "three"])),
-          else: agree([a], everywhere(["one", by("Ann"), "three"]))
+        # What a save took out has no place to go back to, and no button says it has
+        if c.saved do
+          a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+          assert has_element?(a, "[data-testid=draft-stays]")
+          refute has_element?(a, "[data-testid=draft-panel] button[phx-click=draft_restore]")
+          agree([a], everywhere(["one", "three"]))
+        else
+          agree([restore(a)], everywhere(["one", by("Ann"), "three"]))
+        end
 
         assert not_kept(c, :ann, by("Ann")) == []
       end
