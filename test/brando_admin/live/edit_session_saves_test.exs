@@ -791,8 +791,16 @@ defmodule BrandoAdmin.EditSessionSavesTest do
   # copy must not settle the second rescue, or nothing is inserted and the new
   # work is lost.
   test "a block removed again while its first copy is still there comes back as a second copy", c do
-    [_first, second | _] = c.uids
-    # With so many a map has an order of its own
+    # A map of more than 32 has an order of its own. In this one the second copy comes first.
+    second =
+      Enum.find(Stream.repeatedly(&Brando.Utils.generate_uid/0), fn uid ->
+        copies = [uid <> "-kept", uid <> "-kept-2"]
+        many = Map.new(copies ++ Enum.to_list(1..32), &{&1, true})
+        for({copy, true} <- many, copy in copies, do: copy) == Enum.reverse(copies)
+      end)
+
+    was = Enum.at(c.uids, 1)
+    Repo.update_all(from(b in Brando.Content.Block, where: b.uid == ^was), set: [uid: second, sync_uid: second])
     page = Map.put(c, :work, c.identity)
     for n <- 1..32, do: Brando.ProposalFixtures.root_block!(page, :module, c.text_module, n + 10)
     b = open(c.other_conn, c.identity)
