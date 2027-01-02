@@ -239,6 +239,7 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> assign(:form, form)
     |> assign(:caught_up, nil)
     |> assign(:form_number, msg[:form_number])
+    |> assign(:original_block_identifiers, loaded_block_identifiers(block_cs.data.block_identifiers))
     |> refresh_translated_preview()
     |> assign_selected_identifiers()
     |> assign_hidden_block_fields()

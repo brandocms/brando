@@ -1,0 +1,1 @@
+- When the source of a synchronized translation is saved while the translation is open, the form gets the changes at once, beneath what is unsaved in it, and a line above the form says where the source has changed. There is no button to load them any more, and no save is refused because the form is behind.

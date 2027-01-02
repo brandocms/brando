@@ -78,7 +78,10 @@ rest is in `Form.EntryRows`, `Form.UnsavedRows` and `Form.Rows`.
   `:update_changeset`, `:update_entry`, `:update_entry_hard_reset`,
   `:refresh_entry`, `event: "append_embed"`, subform ops (`action: :update_entries`,
   `SubformHelpers.apply_op`).
-- Translations: `action: :apply_translation`, `apply_restored_changeset`. A block field
+- Translations: `event: "session_version"` (another pending version), `"block_focused"`,
+  `"take_along"` (block fields the form hasn't). How the form is made again: `take_version`,
+  `take_ground`, `rebuild`, `unedited`, `leave_in_hand`, `keep_version` (independent by now),
+  `stand_on` (what is typed here was typed on). A recovery copy: `apply_recovery_copy`. A block field
   without a session: `event: "block_session"`.
 - Asset delivery from the UploadManager: `event: "entry_field_upload_complete"`,
   `deliver_entry_field_asset`, `commit_entry_field_asset`, `commit_selected_asset`,
