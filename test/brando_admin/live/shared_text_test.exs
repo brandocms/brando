@@ -2,7 +2,7 @@ defmodule BrandoAdmin.SharedTextTest do
   use Brando.LiveCase, async: true
 
   import Brando.EditSessionEditors, only: [await: 1, snapshot: 1, with_call_timeout: 2]
-  import Brando.EditSessionRejoin, only: [await_joined: 2, hold: 1, kill_session: 1, release: 1]
+  import Brando.EditSessionRejoin, only: [await_joined: 2, before_it_writes: 4, hold: 1, kill_session: 1, release: 1]
   import Brando.Test.EditSessionFlushes, only: [flush_all: 0, stored_edits: 1]
   import Brando.Test.Support, only: [put_test_env: 2]
 
@@ -3374,16 +3374,16 @@ defmodule BrandoAdmin.SharedTextTest do
     %{uid: uid, refs: [%{name: name} | _]} = hd(EditSessionEditors.rows(page)).block
     [a, b] = for conn <- [conn, other], do: conn |> live_form("/admin/pages/update/#{page.id}") |> elem(0)
     [a_block, b_block] = for view <- [a, b], do: with_target(view, cid_of(view, "#entry_block_form-#{uid}"))
-    settle(b)
+    bind = %{path: EditSessionEditors.text_path(), bind: true}
+    for view <- [a, b], do: settle(view)
 
-    :sys.suspend(b.pid)
-    render_hook(a_block, "reset_ref", %{"id" => name})
-    settle(a)
-    :sys.get_state(EditSession.whereis(EditSession.ref_for(page)))
-    bind = Task.async(fn -> render_hook(b_block, "shared_text", %{path: EditSessionEditors.text_path(), bind: true}) end)
-    await(fn -> match?({:message_queue_len, n} when n > 1, Process.info(b.pid, :message_queue_len)) end)
-    :sys.resume(b.pid)
-    Task.await(bind)
+    before_it_writes(
+      b,
+      page,
+      fn -> render_hook(a_block, "reset_ref", %{"id" => name}) end,
+      fn -> render_hook(b_block, "shared_text", bind) end
+    )
+
     assert_reply(b, reply)
     assert reply == %{error: true}
   end
