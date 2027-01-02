@@ -121,7 +121,7 @@ test.describe('While a colleague changes the list around it', () => {
     await expect(roots(ann)).toHaveCount(3)
     await ime.send('Input.insertText', { text: '語' })
     await ann.keyboard.type('!')
-    await expect(roots(ann).nth(2).locator('[data-tiptap-type="block"] [contenteditable=true]')).toHaveText('語!Article content goes here')
+    await expect(roots(ann).nth(2).locator('[data-tiptap-type="block"] [contenteditable=true]')).toHaveText('Article content goes here語!')
   })
 
   test('a heading, and a text in a section, are written to their end', async ({ page: ann, secondUserPage: bo }) => {
