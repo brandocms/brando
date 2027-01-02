@@ -1189,6 +1189,30 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
     assert Enum.map(sections, & &1.heading) == ["Four by A", "One by A", "Two", "Three"]
   end
 
+  # B wrote in two rows and left, and A has taken one of them out since and saved
+  test "what was written in a row that is gone is there to copy, and the rest goes back", c do
+    {a, b} = editors(c)
+    change(b, heading(0), "One by B")
+    change(b, heading(1), "Two by B")
+    await(fn -> hd(headings(a)) == "One by B" end)
+    close([a, b], c.entry)
+    a = open(c.conns.a, c.entry)
+    remove(a, 0)
+    save(a)
+
+    b = open(c.conns.b, c.entry)
+    look = fn -> b |> element("button", "Have a look") |> render_click() end
+    look.()
+    assert has_element?(b, "[data-testid=draft-stays]", "What some of this was in is gone")
+    b |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+    await(fn -> headings(b) == ["Two by B", "Three"] end)
+    Brando.Test.EditSessionFlushes.flush_all()
+    settle(b)
+
+    # It is on the screen until its editor lets go of it
+    assert has_element?(b, "[data-testid=loose-rows]", "One by B")
+  end
+
   describe "typing offline" do
     test "in a row that has moved since goes into that row", c do
       {a, b} = editors(c)
@@ -1554,12 +1578,10 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
       change(b, heading(0), "One by B")
       await(fn -> hd(headings(a)) == "One by B" end)
 
-      # B's view sends B away with the first message it gets from then on
+      # B's form closes with the first message it gets from then on
       path = ["brochure" | heading(1)]
       typed = b |> params() |> put_in(path, "Two by B") |> Map.put("_target", path) |> with_operation(b)
       form = cid_of(b, "#brochure_form-el")
-      Process.flag(:trap_exit, true)
-      gone = Process.monitor(b.pid)
       ignore_authority_news(b)
 
       queue_last_events(b, fn push ->
@@ -1567,7 +1589,8 @@ defmodule BrandoAdmin.EmbeddedRowSequencesTest do
         push.(form, "hook", "validate", typed)
       end)
 
-      assert_receive {:DOWN, ^gone, _, _, {:shutdown, {:redirect, _}}}
+      send(b.pid, :a_message)
+      assert closed_page(b) =~ "closed-notice"
       settle(a)
       assert headings(a) == ["One by B", "Two", "Three"]
     end

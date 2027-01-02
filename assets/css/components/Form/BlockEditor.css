@@ -169,6 +169,11 @@
     &.is-active {
       display: block;
     }
+
+    /* A closed form has nobody to change them: one under the other */
+    [data-closed] & {
+      display: block;
+    }
   }
 
   /* `.shaded` pads by 16px and `.inner` by up to 28px. That was tolerable when

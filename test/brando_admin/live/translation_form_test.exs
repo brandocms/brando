@@ -907,6 +907,63 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert {saved.year, texts(saved)} == {2030, ["Nytt avsnitt"]}
     end
 
+    # It goes under their hands. Their work after a colleague's save is in another draft
+    # than before it, which is as much their own.
+    for saved? <- [false, true] do
+      @tag saved: saved?
+      test "who was writing in it is told so there, once, a colleague's save before: #{saved?}", %{conn: conn} = c do
+        uid = first_block_uid(c)
+        view = open(conn, c.target.id)
+        Brando.EditSessionEditors.type(view, uid, "<p>Translated by hand</p>")
+
+        if c.saved do
+          {_user, conn} = other_conn()
+          colleague = open(conn, c.target.id)
+          await(fn -> Brando.EditSessionEditors.shown_text(colleague, uid) =~ "by hand" end)
+          save_and_stay(colleague)
+          await(fn -> texts(load(c.target.id)) == ["<p>Translated by hand</p>"] end)
+          Brando.EditSessionEditors.type(view, uid, "<p>Translated again</p>")
+        end
+
+        page = settle(view)
+        Brando.endpoint().subscribe("user:#{c.current_user.id}")
+        [join] = load(c.source.id).entry_blocks
+        drop_block(join)
+        change_year(c, 2030)
+        notice = "[data-testid=taken-out]"
+        text = "The block you were writing in was removed from the original"
+        await(fn -> has_element?(view, notice, text) and has_element?(view, "#{notice} button", "Have a look") end)
+        refute has_element?(view, "#{notice} button", "Put it back")
+        refute has_element?(view, "[data-testid=draft-notice]")
+
+        # With the last letters, which were on their way as it went
+        path = ~w(entry_block block refs 0 data data text)
+        typed = typed_in_block(page, uid, "blocks", path, "<p>Translated, to the last letter</p>")
+        hand_typing(view, "article_form", [typed])
+        settle(view)
+        refute has_element?(view, "[data-testid=draft-notice]")
+        view |> element("#{notice} button", "Have a look") |> render_click()
+        assert view |> element("[data-testid=draft-panel]") |> render() =~ "to the last letter"
+        refute_received %Phoenix.Socket.Broadcast{event: "toast"}
+
+        kill_live(view)
+        view = open(conn, c.target.id)
+
+        notices = fn ->
+          view |> render() |> Floki.parse_document!() |> Floki.find("#{notice}, [data-testid=draft-notice]")
+        end
+
+        await(fn -> notices.() != [] end)
+        settle(view)
+        assert [_] = notices.()
+
+        if c.saved do
+          view |> element("#{notice} button", "Discard") |> render_click()
+          assert notices.() == []
+        end
+      end
+    end
+
     # The source moves a container's child into another container.
     defp move_child(c) do
       c =
@@ -2427,7 +2484,7 @@ defmodule BrandoAdmin.TranslationFormTest do
         view |> element(line) |> render() |> LazyHTML.from_fragment() |> LazyHTML.query("a") |> Enum.map(&LazyHTML.text/1)
       end
 
-      assert [_, _, "Title", "and 1 more"] = names.()
+      assert ["Block 1 › " <> text, "Block 2 › " <> text, "Title", "and 1 more"] = names.()
       assert view |> element(line) |> render() =~ "added, moved or removed"
 
       for join <- [second, third],

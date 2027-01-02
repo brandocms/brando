@@ -1547,6 +1547,19 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
     {:halt, socket}
   end
 
+  # The entry is in the trash, or back from there
+  defp handle_hooks_block_sync_info({:entry_deleted, deleted}, socket) do
+    if schema = socket.assigns[:schema],
+      do:
+        send_update(BrandoAdmin.Components.Form,
+          id: "#{schema.__naming__().singular}_form",
+          event: "entry_deleted",
+          deleted: deleted
+        )
+
+    {:halt, socket}
+  end
+
   # Another tab saved the entry: the form takes the saved values in the
   # fields this tab has not edited ("Saves by other editors" in Form).
   defp handle_hooks_block_sync_info({:entry_saved, %{tab: from} = saved}, socket) do

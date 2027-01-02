@@ -123,7 +123,7 @@ export default app => ({
     if (typeof uid !== 'string' || !uid) return
     const block = document.getElementById(`block-${uid}`)
     if (block && (!block.matches(BLOCK) || !this.$form?.contains(block))) return
-    if (block?.closest('[inert], .base-block.deleted, .base-block.disabled')) return
+    if (block?.closest('[inert], [data-closed], .base-block.deleted, .base-block.disabled')) return
     this.focusedUid = uid
     this.endVisit = visitBlock(uid, base => {
       const field = base && this.firstField(base)

@@ -59,6 +59,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     # went with it. One can be put back until the deletion is saved (`:here`), and says after
     # that (`:saved`) whose doing it was that the text in it is on offer.
     deleted: [],
+    # who has unsaved work in the entry now, as `{id, name}`
+    unsaved_by: [],
     open?: false,
     selected: nil,
     preview: [],
@@ -134,7 +136,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   # A tab that does not edit (another of the editor's tabs does, see
   # `LiveView.Form.Tabs`) offers nothing back: the editing tab does. What it
-  # shows is that tab's work, so its status is the entry's: when it was saved.
+  # shows is that tab's work, and it says so.
   defp shown(socket, %{} = draft) do
     if socket.assigns[:tab_editing?] != false,
       do:
@@ -143,12 +145,22 @@ defmodule BrandoAdmin.Components.Form.Drafts do
           notice: notice(socket, draft),
           in_review: in_review(draft),
           new_type: new_type(socket.assigns),
-          taken_out: taken_out(draft)
+          taken_out: taken_out(draft),
+          theirs: theirs(List.keydelete(draft.unsaved_by, socket.assigns.current_user.id, 0))
         }),
-      else: %{draft | offers: [], open?: false, status: :ready, unsaved?: false}
+      else:
+        Map.put(%{draft | offers: [], open?: false, status: :ready, unsaved?: false}, :theirs, shown_work(socket, draft))
   end
 
   defp shown(_socket, nil), do: nil
+
+  # Whose unsaved work is on the screen beside this editor's own
+  defp theirs([]), do: nil
+  defp theirs([{_id, name}]), do: name || :somebody
+  defp theirs(_several), do: :several
+
+  defp shown_work(%{assigns: %{current_user: %{id: id}}}, %{unsaved_by: by}),
+    do: if(List.keymember?(by, id, 0), do: :other_tab, else: theirs(by))
 
   # What is begun on, in a form for a new one
   defp new_type(%{entry: %{id: nil}, schema: schema}), do: schema |> Brando.Blueprint.get_singular() |> String.downcase()
@@ -223,9 +235,10 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     end
   end
 
-  defp name(_socket, nil), do: nil
+  @doc "What the account `id` is called, when it is here."
+  def name(_socket, nil), do: nil
 
-  defp name(%{assigns: assigns}, id),
+  def name(%{assigns: assigns}, id),
     do: Enum.find_value(assigns[:presences] || %{}, fn {_key, user} -> user.id == id && user.name end)
 
   ## Storing
@@ -406,11 +419,17 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     socket |> let_go(number) |> stored(%{event | number: nil})
   end
 
+  def stored(%{assigns: %{draft: %{} = draft}} = socket, %{status: :unsaved, by: ids}) do
+    before = Map.new(draft.unsaved_by)
+    put_draft(socket, %{draft | unsaved_by: for(id <- ids, do: {id, name(socket, id) || before[id]})})
+  end
+
   def stored(%{assigns: %{draft: %{} = draft}} = socket, event) do
     case event do
       %{status: :stored, unsaved?: unsaved?, moving: moving} ->
         status = if unsaved?, do: :saved, else: :ready
         saved_at = if unsaved?, do: DateTime.utc_now()
+        socket = goes_to(socket, event[:draft])
         socket = put_draft(socket, %{draft | status: status, unsaved?: unsaved?, saved_at: saved_at})
         socket = if draft.late == [], do: socket, else: keep_late(socket, [])
         socket |> copy_changed(unsaved?) |> offer_kept(event[:kept?] == true) |> moved(moving)
@@ -419,8 +438,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         restored(socket, source, moving)
 
       %{status: :another, draft: id} ->
-        SharedText.goes_to(socket, id)
-        assign(socket, :draft_token, token(socket))
+        goes_to(socket, id)
 
       %{status: :failed} ->
         put_draft(socket, %{draft | status: :error})
@@ -432,6 +450,15 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   end
 
   def stored(socket, _event), do: socket
+
+  defp goes_to(socket, id) do
+    if id in [nil, held(socket)] do
+      socket
+    else
+      SharedText.goes_to(socket, id)
+      assign(socket, :draft_token, token(socket))
+    end
+  end
 
   @doc """
   What a block field says of the blocks a colleague has deleted under this editor's hands:
@@ -463,7 +490,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   end
 
   def deleted(%{assigns: %{draft: draft}} = socket, %{by: by, uids: uids} = block) do
-    block = Map.merge(block, %{name: name(socket, by), state: :here})
+    block = Map.merge(%{name: name(socket, by), state: :here}, block)
     put_draft(socket, %{draft | deleted: [block | without(draft.deleted, uids)]})
   end
 
@@ -733,9 +760,13 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     copies = if socket.assigns[:copy], do: [], else: copies
     copies = if copies == [], do: [], else: Drafts.choices(identity(socket), copies, baseline(socket), version(socket))
 
-    (Enum.map(drafts, &settle_saved(socket, &1, saved?)) ++ Enum.map(copies, &{&1, []}))
+    {letters, drafts} = drafts |> Enum.map(&settle_saved(socket, &1, saved?)) |> last_letters(mine[:id])
+
+    (drafts ++ Enum.map(copies, &{&1, []}))
     |> Enum.reject(fn {original, _same} -> is_map_key(draft.taken, original.id) end)
-    |> Enum.flat_map(fn {original, same} -> DraftOffer.new(socket, original, same) end)
+    |> Enum.flat_map(fn {%{id: id} = original, same} ->
+      DraftOffer.new(socket, original, same, if(id == mine[:id], do: letters, else: []))
+    end)
     |> Enum.map(&asked(socket, &1, mine, draft.put_away))
     |> Enum.sort_by(& &1.updated_at, {:desc, DateTime})
   rescue
@@ -744,14 +775,30 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       []
   end
 
+  # What was typed beside this session's own draft `id` (`store_draft/4`), in the places
+  # that it has work in, just as those went
+  defp last_letters(drafts, id) do
+    places = for {%{id: ^id, edits: edits}, _same} <- drafts, edit <- edits, do: edit.address
+
+    {letters, drafts} =
+      Enum.split_with(drafts, fn {%{payload: payload, edits: edits}, _same} ->
+        places != [] and payload["from"] == id and payload["over"] != true and Enum.all?(edits, &(&1.address in places))
+      end)
+
+    {Enum.map(letters, &elem(&1, 0)), drafts}
+  end
+
   # On the page of a working copy, what is left of that. Another copy's has a page of
   # its own, which the entry's leads to (`restore/3`).
   defp belongs?(%{assigns: %{copy: %{id: id}}}, draft), do: draft.copy_id == id
   defp belongs?(_socket, _draft), do: true
 
   # The session's own draft is written on in this form. What it goes on having is
-  # asked about once here.
-  defp asked(socket, %{id: id, edits: edits, dismissed_at: nil} = offer, %{id: id}, put_away) do
+  # asked about once here, and again with the letters that came after the answer.
+  defp asked(socket, %{id: id, edits: edits, letters: letters, dismissed_at: nil} = offer, %{id: id}, put_away) do
+    since = for draft <- letters, edit <- draft.edits, do: edit.address
+    put_away = Enum.reject(put_away, &(&1 in since))
+
     if Enum.all?(edits, &(put_away(&1) in put_away or &1.address in put_away)),
       do: dismiss_one(socket, offer),
       else: offer
@@ -863,8 +910,9 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   # The notice above the form answers for what it stands for. What a colleague has done to
   # this editor's work is asked about by itself, unless they have all of it open.
-  defp dismiss_all(%{assigns: %{draft: %{open?: open?} = draft}} = socket) do
-    offered = for offer <- offered(draft), open? or not (offer.over? or offer.id == draft.held), do: offer
+  defp dismiss_all(%{assigns: %{draft: %{open?: open?} = draft}} = socket, but \\ nil) do
+    offered =
+      for offer <- offered(draft), offer.id != but, open? or not (offer.over? or offer.id == draft.held), do: offer
 
     offers =
       for offer <- draft.offers do
@@ -873,11 +921,15 @@ defmodule BrandoAdmin.Components.Form.Drafts do
           else: offer
       end
 
-    own = for %{id: id, edits: edits} <- draft.offers, open?, id == draft.held, edit <- edits, do: put_away(edit)
+    own =
+      for %{id: id, edits: edits} <- draft.offers, open?, id != but, id == draft.held, edit <- edits, do: put_away(edit)
+
     put_draft(socket, %{draft | offers: offers, put_away: own ++ draft.put_away})
   end
 
   defp dismiss_one(socket, offer) do
+    Enum.each(offer.letters, &Drafts.dismiss/1)
+
     case offer.original do
       %RecoveryDraft{} = draft -> Drafts.dismiss(draft)
       copy -> Drafts.dismiss(identity(socket), copy.id)
@@ -890,6 +942,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     offer = Enum.find(draft.offers, &(&1.id == id))
 
     if offer && permitted?(socket, offer) && not worked_on?(socket, offer) do
+      Enum.each(offer.letters, &Drafts.discard/1)
+
       case offer.original do
         %RecoveryDraft{} = draft -> Drafts.discard(draft)
         copy -> Drafts.discard(identity(socket), copy.id)
@@ -961,7 +1015,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   # What was typed where a colleague's change stays says nothing of the others
   defp settle_others(socket, %{over?: true}), do: socket
-  defp settle_others(socket, _offer), do: dismiss_all(socket)
+  # Of the one itself what has no place any more stays on offer (`moved/2`)
+  defp settle_others(socket, %{id: id}), do: dismiss_all(socket, id)
 
   # Of what was kept apart an editor takes what the review shows, and of what they typed
   # over a colleague's what they were asked about, as that was `watched`
@@ -1241,6 +1296,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       # Not of the working copy the form shows: nothing goes on in it from there
       header = %{header_of(header, of) | copy_id: nil}
       id = Ecto.UUID.generate()
+      # The session's own, which it is the last letters of when that has the same places
+      payload = Map.put(payload, "from", held(socket))
       owner = socket.assigns.current_user.id
       form = to_string(socket.assigns.form_blueprint.name)
 

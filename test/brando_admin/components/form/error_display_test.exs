@@ -164,6 +164,28 @@ defmodule BrandoAdmin.Components.Form.ErrorDisplayTest do
       assert :title in consumed
     end
 
+    test "the form goes to the tab a set is in" do
+      opts = [validation: :one_of, one_of: [:css_classes, :template]]
+      form = untouched_form(for(name <- opts[:one_of], do: {name, "m", opts}))
+      {:ok, socket} = Form.mount(%Phoenix.LiveView.Socket{})
+
+      socket =
+        Phoenix.Component.assign(socket,
+          id: "page_form",
+          schema: Brando.Pages.Page,
+          current_user: %{id: 1},
+          form_blueprint: Brando.Pages.Page.__form__(:default),
+          form: form,
+          has_blocks?: false,
+          block_map: []
+        )
+
+      {:noreply, socket} = Form.handle_event("open_live_preview", %{}, socket)
+      [%{continue: goes_on}] = Map.values(socket.assigns.collections)
+      {socket, _log} = with_log(fn -> goes_on.(socket, %{}) end)
+      assert socket.assigns.active_tab == "Advanced"
+    end
+
     test "collapses exactly_one_of the same way" do
       {{items, _consumed}, log} =
         with_log(fn ->

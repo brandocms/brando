@@ -24,7 +24,13 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
 
   def render(%{part: part} = assigns) when part in [:status, :toolbar] do
     ~H"""
-    <div id={@id} class="draft-save-state" data-state={save_state(@state, @saved_at)} data-tooltip={status(@state)}>
+    <div
+      id={@id}
+      class="draft-save-state"
+      data-state={save_state(@state, @saved_at)}
+      data-theirs={theirs(@state) != nil}
+      data-tooltip={status(@state)}
+    >
       <.save_status state={@state} saved_at={@saved_at} target={@target} compact={@part == :toolbar} />
     </div>
     """
@@ -69,7 +75,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
           <span class="draft-heading-icon"><Brando.HTML.Icon.icon name="rotate-ccw-clock" class="draft-icon" /></span>
           <div class="draft-heading">
             <h2>{gettext("Recover unsaved changes")}</h2>
-            <p>
+            <p :if={!gone?(@state.selected)}>
               {gettext(
                 "Review your changes, then bring them back into the editor. Your saved entry changes only when you save."
               )}
@@ -175,6 +181,14 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
                 />
               </div>
             </div>
+            <div :if={@state.selected.stays} class="draft-error" role="status" data-testid="draft-stays">
+              <Brando.HTML.Icon.icon name="triangle-alert" class="draft-icon" />
+              <div>
+                <h3 :if={@state.selected.stays == :all}>{gettext("What this was in is gone")}</h3>
+                <h3 :if={@state.selected.stays == :some}>{gettext("What some of this was in is gone")}</h3>
+                <p>{gettext("It can’t go back by itself. Copy what you need.")}</p>
+              </div>
+            </div>
             <div :if={@state.selected.review_only?} class="draft-error" role="status" data-testid="draft-review-only">
               <Brando.HTML.Icon.icon name="triangle-alert" class="draft-icon" />
               <div :if={@state.selected.made_in}>
@@ -259,7 +273,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
               </details>
             </article>
 
-            <p class="draft-retention-note">
+            <p :if={!gone?(@state.selected)} class="draft-retention-note">
               <Brando.HTML.Icon.icon name="shield-check" class="draft-icon" />
               {gettext("What you had written stays here if this fails, or if you start fresh.")}
             </p>
@@ -293,7 +307,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
               {gettext("Restore compatible content")}
             </button>
             <button
-              :if={@state.selected && !@state.selected.review_only?}
+              :if={@state.selected && !@state.selected.review_only? && !gone?(@state.selected)}
               type="button"
               class="btn btn--primary"
               phx-click="draft_restore"
@@ -419,6 +433,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
     """
   end
 
+  defp taken_out_by(%{source?: true}), do: gettext("The block you were writing in was removed from the original")
   defp taken_out_by(%{name: nil}), do: gettext("The block you were writing in was deleted")
   defp taken_out_by(%{name: name}), do: gettext("%{name} deleted the block you were writing in", name: name)
   defp taken_out_by(_rows), do: gettext("Somebody else took out what you were writing in")
@@ -467,7 +482,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
         <button
           type="button"
           class={["btn", length(@notice.items) == 1 && "btn--quiet"]}
-          phx-click="draft_review"
+          phx-click="draft_open"
           phx-value-id={hd(@notice.items).offer}
           phx-target={@target}
           data-action="compare"
@@ -781,14 +796,27 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
   def save_state(%{}), do: "clean"
   def save_state(nil), do: "clean"
 
-  @doc "The draft badge's label: the error, \"Unsaved changes\", or when the entry was saved."
+  @doc "The draft badge's label: the error, \"Unsaved changes\", whose there are beside that, or when the entry was saved."
   def save_label(%{status: status} = state, _saved_at) when status in [:error, :refused], do: status(state)
 
   def save_label(state, saved_at) do
-    if save_state(state) == "clean",
-      do: saved_label(saved_at),
-      else: gettext("Unsaved changes")
+    cond do
+      save_state(state) != "clean" -> gettext("Unsaved changes")
+      theirs = theirs(state) -> theirs_label(theirs)
+      true -> saved_label(saved_at)
+    end
   end
+
+  # Nothing of it can be brought back
+  defp gone?(offer), do: match?(%{stays: :all}, offer)
+
+  # With none of this editor's own, the unsaved work that is on their screen all the same
+  defp theirs(state), do: if(save_state(state) == "clean", do: state && state[:theirs])
+
+  defp theirs_label(:other_tab), do: gettext("Unsaved changes in the other tab")
+  defp theirs_label(:several), do: gettext("Others have unsaved changes")
+  defp theirs_label(:somebody), do: gettext("Somebody else has unsaved changes")
+  defp theirs_label(name), do: gettext("%{name} has unsaved changes", name: name)
 
   defp saved_label(nil), do: gettext("Not saved yet")
   defp saved_label(at), do: gettext("Saved %{time}", time: BrandoAdmin.Dates.clock(at))
@@ -807,7 +835,8 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
   defp status(%{unsaved?: false, notice: %{}}),
     do: gettext("What you typed isn’t saved in the entry, but it is kept as a recovery copy")
 
-  defp status(%{unsaved?: false}), do: gettext("No unsaved changes in this editor")
+  defp status(%{unsaved?: false} = state),
+    do: if(theirs = theirs(state), do: theirs_label(theirs), else: gettext("No unsaved changes in this editor"))
 
   defp status(%{saved_at: %DateTime{} = at}),
     do:

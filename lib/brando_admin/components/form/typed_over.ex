@@ -219,7 +219,9 @@ defmodule BrandoAdmin.Components.Form.TypedOver do
     if out == [], do: [above ++ [key]], else: for(row <- out, do: above ++ [{key, Ops.row_key(row, key)}])
   end
 
-  defp place(now, uid) do
+  @doc "Where the block `uid` is, by the one at the top of it."
+  @spec place(Ops.t(), Ops.uid()) :: String.t() | nil
+  def place(%Ops{} = now, uid) do
     index = Enum.find_index(now.order, &(&1 == Ops.root_of(now, uid)))
     index && gettext("Block %{number}", number: index + 1)
   end
