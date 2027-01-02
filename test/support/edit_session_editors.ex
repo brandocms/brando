@@ -28,7 +28,12 @@ defmodule Brando.EditSessionEditors do
       for call <- calls do
         waiting = edits(pid)
         task = Task.async(call)
-        await(fn -> edits(pid) > waiting end)
+
+        await(fn ->
+          answer_questions(pid)
+          edits(pid) > waiting
+        end)
+
         task
       end
 
@@ -39,12 +44,33 @@ defmodule Brando.EditSessionEditors do
   # What a page sends ahead of an edit, as the saved parts of a block, isn't it yet
   defp edits(pid) do
     {:messages, messages} = Process.info(pid, :messages)
+    Enum.count(messages, &edit?/1)
+  end
 
-    Enum.count(messages, fn
-      {:"$gen_cast", request} when is_tuple(request) -> elem(request, 0) == :op
-      {:"$gen_call", _from, request} when is_tuple(request) -> elem(request, 0) in [:text, :late]
-      _message -> false
+  defp edit?({:"$gen_cast", request}) when is_tuple(request), do: elem(request, 0) == :op
+  defp edit?({:"$gen_call", _from, {:text, _page, request}}), do: is_tuple(request)
+  defp edit?({:"$gen_call", _from, request}) when is_tuple(request), do: elem(request, 0) == :late
+  defp edit?(_message), do: false
+
+  # A page can have something to ask before its edit, and waits for the answer: what there
+  # is on offer, the last thing it does as it opens, or whether its editor may still be
+  # there, as it does when a test that runs beside this one changes anybody's rights
+  defp answer_questions(pid) do
+    :sys.replace_state(pid, fn session ->
+      {:messages, messages} = Process.info(self(), :messages)
+      asked = for {:"$gen_call", from, _request} = message <- messages, not edit?(message), do: from
+      Enum.reduce(asked, session, &answer_question/2)
     end)
+  end
+
+  defp answer_question(from, session) do
+    receive do
+      {:"$gen_call", ^from, request} ->
+        case EditSession.handle_call(request, from, session) do
+          {:reply, reply, session} -> tap(session, fn _ -> GenServer.reply(from, reply) end)
+          {:noreply, session} -> session
+        end
+    end
   end
 
   @doc """

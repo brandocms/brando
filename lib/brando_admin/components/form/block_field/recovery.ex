@@ -193,13 +193,17 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       {{value, nil, nil}, {%{"fields" => taken}, nil, nil}} = {first.read.(), row.read.()}
       fields = List.wrap(value["fields"])
       typed = Enum.map(fields, & &1["at"])
-      taken = for field <- taken, field["at"] not in typed, do: without_newer(field, value)
+      taken = for field <- taken, out_of_pick(field["at"]) not in typed, do: without_newer(field, value)
       {Map.put(value, "fields", Enum.reduce(taken, fields, &add_taken/2)), nil, nil}
     end
 
     [gone?, left?] = for flag <- [:gone?, :left?], do: Map.get(first, flag, false) and row[flag]
     Map.merge(first, %{mark: {first.mark, row.mark}, read: read, gone?: gone?, left?: left?})
   end
+
+  # The metas of an entry that is picked again are no longer in the row that was taken out
+  defp out_of_pick([["block_identifiers" | _], "identifier_metas" | _] = at), do: tl(at)
+  defp out_of_pick(at), do: at
 
   # What was typed in a ref that was taken out goes in the one the block has of its
   # name, unless its author has typed there since. The name and the type of a ref

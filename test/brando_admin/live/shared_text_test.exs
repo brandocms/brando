@@ -3364,6 +3364,30 @@ defmodule BrandoAdmin.SharedTextTest do
     assert hd(hd(EditSessionEditors.rows(page)).block.refs).data.data.text == expected
   end
 
+  # Its editor comes to it before their page has heard
+  test "a rich text that a colleague has just reset isn't said to hold what can't be kept", %{
+    conn: conn,
+    other_conn: other
+  } do
+    alias Brando.EditSessionEditors
+    page = Brando.ProposalFixtures.context().identity
+    %{uid: uid, refs: [%{name: name} | _]} = hd(EditSessionEditors.rows(page)).block
+    [a, b] = for conn <- [conn, other], do: conn |> live_form("/admin/pages/update/#{page.id}") |> elem(0)
+    [a_block, b_block] = for view <- [a, b], do: with_target(view, cid_of(view, "#entry_block_form-#{uid}"))
+    settle(b)
+
+    :sys.suspend(b.pid)
+    render_hook(a_block, "reset_ref", %{"id" => name})
+    settle(a)
+    :sys.get_state(EditSession.whereis(EditSession.ref_for(page)))
+    bind = Task.async(fn -> render_hook(b_block, "shared_text", %{path: EditSessionEditors.text_path(), bind: true}) end)
+    await(fn -> match?({:message_queue_len, n} when n > 1, Process.info(b.pid, :message_queue_len)) end)
+    :sys.resume(b.pid)
+    Task.await(bind)
+    assert_reply(b, reply)
+    assert reply == %{error: true}
+  end
+
   test "restoring a recovery copy replaces a peer's already bound rich field", c do
     note = Repo.insert!(%Brando.RichTextDefaultFormTest.Note{title: "Note", subtitle: "<p>Before</p>"})
     url = "/admin/rich-notes/update/#{note.id}"

@@ -1992,13 +1992,24 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   @doc """
   Resolve a text input on the server's form to its field op and its stable
-  name. The index only looks up the current row. The name survives a save
-  giving new rows database ids and a move changing all their indices.
+  name. The name survives a save giving new rows database ids and a move
+  changing all their indices.
+
+  `rows` has the names the page has for each row the input is in
+  (`page_names/1`), by which the row is found: others can have moved it since
+  the page was drawn. Without them it is the one at the index.
   """
-  def text_field(changeset, raw) do
+  def text_field(changeset, raw, rows \\ []) do
     snapshot = fields_snapshot(changeset)
-    text_path(snapshot, raw, [], [])
+    text_path(snapshot, by_names(raw, List.wrap(rows)), [], [])
   end
+
+  # Each index as the names of its row
+  defp by_names([key, _index | rest], [%{} = names | rows]) when key in ~w(refs vars table_rows),
+    do: [key, names | by_names(rest, rows)]
+
+  defp by_names([step | rest], rows), do: [step | by_names(rest, rows)]
+  defp by_names([], _rows), do: []
 
   defp text_path(%{"block" => block}, ["block" | rest], [], []) do
     text_path(block, rest, ["block"], [])
@@ -2008,10 +2019,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     {:ok, [key], :plain, block[key], path ++ [key]}
   end
 
-  defp text_path(map, [key, index | rest], path, stable) when key in ~w(refs vars table_rows) and is_binary(index) do
+  defp text_path(map, [key, at | rest], path, stable) when key in ~w(refs vars table_rows) do
     with rows when is_list(rows) <- map[key],
-         {i, ""} when i >= 0 <- Integer.parse(index),
-         %{} = row <- Enum.at(rows, i),
+         %{} = row <- row_at(rows, at),
          false <- row["placement"] in [:hidden, "hidden"],
          {_, field} <- List.keyfind(@row_lists, key, 0),
          name when name not in [nil, ""] <- row[to_string(field)],
@@ -2041,6 +2051,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   end
 
   defp text_path(_, _, _, _), do: :error
+
+  defp row_at(rows, %{} = names), do: named_by_page(rows, names)
+  defp row_at(rows, index), do: with({i, ""} when i >= 0 <- Integer.parse(index), do: Enum.at(rows, i))
 
   # Only rendered, editable leaves. In particular, HTML templates and
   # Markdown are code fields, even though the stored attribute is :text.
@@ -2107,27 +2120,44 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     end)
   end
 
-  def text_value(state, uid, stable) do
+  @doc """
+  What `state` has at `stable` (`text_field/3`) in the block `uid`: `{:ok, value}`, or
+  `:error` when it has no change to it.
+
+  `:removed` is for a text whose row isn't there. The diff says which rows there are, and
+  where it has nothing of the list, as after a save, the rows as they are stored do: `base`
+  has their names for every block (`keep_rows/2`). When neither says anything it is `:error`.
+  """
+  @spec text_value(t(), uid(), [term()], t()) :: {:ok, term()} | :error | :removed
+  def text_value(state, uid, stable, base \\ %__MODULE__{}) do
     if known?(state, uid) do
       diff = Map.get(state.diffs, uid, %{})
-      read_leaf(Map.get(diff, "block", diff), stable)
+      stored = Map.merge(saved_row_lists(base, uid), saved_row_lists(state, uid))
+      read_leaf(Map.get(diff, "block", diff), stable, stored)
     else
       :removed
     end
   end
 
-  defp read_leaf(map, [{key, name} | rest]) when is_map_key(map, key) do
-    {_, field} = List.keyfind(@row_lists, key, 0)
-
-    case Enum.find(List.wrap(map[key]), &(&1[to_string(field)] == name)) do
+  defp read_leaf(map, [{key, name} | rest], _stored) when is_map_key(map, key) do
+    case find_named(List.wrap(map[key]), key, name) do
       nil -> :removed
-      row -> read_leaf(row, rest)
+      # The names are of the block's own lists, and not of the cells in a row
+      row -> read_leaf(row, rest, %{})
     end
   end
 
-  defp read_leaf(%{"data" => %{"data" => data}}, [key]), do: Map.fetch(data, key)
-  defp read_leaf(map, [key]), do: Map.fetch(map, key)
-  defp read_leaf(_, _), do: :error
+  defp read_leaf(_map, [{key, name} | _], stored) when is_map_key(stored, key),
+    do: if(find_named(stored[key], key, name), do: :error, else: :removed)
+
+  defp read_leaf(%{"data" => %{"data" => data}}, [key], _stored), do: Map.fetch(data, key)
+  defp read_leaf(map, [key], _stored), do: Map.fetch(map, key)
+  defp read_leaf(_, _, _stored), do: :error
+
+  defp find_named(rows, key, name) do
+    {_, field} = List.keyfind(@row_lists, key, 0)
+    Enum.find(rows, &(&1[to_string(field)] == name))
+  end
 
   @doc "Keep a delayed whole-block validate from writing an older text value over a merged edit."
   def overlay_text(params, edits, source \\ nil) do
@@ -2530,13 +2560,24 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     end
   end
 
-  @doc "The same for the rows at the addresses `gone` in the block `uid`, with `marks` in them."
+  @doc """
+  The same for the rows at the addresses `gone` in the block `uid`, with `marks` in them. One
+  that `was` doesn't have either, as its list has been set whole since, has nothing to keep: what
+  there was in it is in the list as it is.
+  """
   @spec put_rows_out(t(), t(), uid(), [[Authors.step()]], Authors.marks()) :: t()
   def put_rows_out(state, was, uid, gone, marks) do
     had = Authors.from_block(marks)
     before = Map.get(state.row_bins, uid, %{})
-    gone = for address <- gone, had_in(had, address, false) != %{}, do: {address, false}
-    bins = Enum.reduce(gone, before, &bin_row(&2, &1, own_diff(was, uid), had, %{author_id: nil}))
+    was = own_diff(was, uid)
+
+    gone =
+      for address <- gone,
+          had_in(had, address, false) != %{},
+          {:ok, _} <- [fetch_part(was, address)],
+          do: {address, false}
+
+    bins = Enum.reduce(gone, before, &bin_row(&2, &1, was, had, %{author_id: nil}))
     # What another operation of theirs had in the same row
     had = fn {key, bin} ->
       {key, if(old = before[key], do: %{bin | marks: Map.merge(old.marks, bin.marks)}, else: bin)}
@@ -2644,15 +2685,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # A value that is set in a row that is gone is set nowhere
   defp put_there({diff, removed} = before, path, value, root?, saved) do
     own = if root?, do: as_map(diff["block"]), else: diff
-    address = if path != :gone, do: List.delete(Authors.address(path), "block")
+    address = if path == :gone, do: [], else: List.delete(Authors.address(path), "block")
     if in_gone_row?(address, own, removed, saved), do: before, else: put_field(before, path, value, root?, saved)
   end
 
   # Whether what is at an address is in a row of a table that is gone, or for a picture or a
   # picked entry
-  defp in_gone_row?([{"table_rows", name}, _in_row | _below], diff, removed, saved) do
+  defp in_gone_row?([{"table_rows", name}, _in_row | _below] = address, diff, removed, saved) do
     rows = diff["table_rows"] || saved["table_rows"]
-    name in (removed || []) or (rows != nil and find_item(rows, name) == nil)
+    name in (removed || []) or (rows != nil and find_item(rows, name) == nil) or unnamed?(address, diff)
   end
 
   defp in_gone_row?([{"refs", _}, "data", "data", {"gallery_object_overrides", name}, _in_row | _] = address, diff, _, _) do
@@ -2666,7 +2707,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp in_gone_row?(["identifier_metas", entry, _field | _], diff, _removed, _saved),
     do: match?({:merge, %{^entry => change}} when change == :removed, diff["identifier_metas"])
 
-  defp in_gone_row?(_address, _diff, _removed, _saved), do: false
+  defp in_gone_row?(address, diff, _removed, _saved), do: unnamed?(address, diff)
+
+  # One of two variables with one key, in a list that has been set whole since their block
+  # moved: none there has its name
+  defp unnamed?(address, diff) do
+    with {above, [var, _in_var | _]} <- Enum.split_while(address, &(not match?({"vars", {"twin_id", _id}}, &1))),
+         {:ok, [_ | _]} <- fetch_part(diff, above ++ ["vars"]) do
+      fetch_part(diff, above ++ [var]) == :error
+    else
+      _ -> false
+    end
+  end
 
   # The entry that a change takes out of a selection, by its identifier
   defp unpicked(changes) do
@@ -3536,6 +3588,39 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   @doc "The first of the rows `named/2`, nil when there is none."
   @spec find_item([term()], {String.t(), term()} | :none) :: term() | nil
   def find_item(rows, identity), do: rows |> named(identity) |> List.first()
+
+  @doc "What a page has for a row (`blockItems` in `unstored.js`), the names that are never another's first."
+  @spec page_names(term()) :: [{String.t(), String.t() | number()}]
+  def page_names(%{} = names) do
+    for name <- ~w(uid sync_uid id key),
+        value = names[name],
+        (is_binary(value) and value != "") or is_number(value),
+        do: {name, value}
+  end
+
+  def page_names(_none), do: []
+
+  @doc """
+  The one of `rows` that a page has `names` for; nil when it is gone. Another can have its
+  key, or its sync uid in old data: what has another ID isn't it, nor what has another
+  lasting name, where one side has no ID yet.
+  """
+  @spec named_by_page([params()], term()) :: map() | nil
+  def named_by_page(rows, names) do
+    names = page_names(names)
+    rows = Enum.reject(rows, &another?(&1, names))
+    Enum.find_value(names, &only_one(named(rows, &1)))
+  end
+
+  # Of two alike in a table each has its ID for a sync uid here (`mark_twins/2`), and not on
+  # the page: an ID says it alone
+  defp another?(row, names) do
+    same = for {name, _} = its <- names, row[name] not in [nil, ""], into: %{}, do: {name, same_item?(row, its)}
+    if is_map_key(same, "id"), do: not same["id"], else: false in Map.values(Map.delete(same, "key"))
+  end
+
+  defp only_one([row]), do: row
+  defp only_one(_none_or_more), do: nil
 
   @doc "Where in `rows` that is."
   @spec item_index([term()], {String.t(), term()} | :none) :: non_neg_integer() | nil
