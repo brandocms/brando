@@ -400,12 +400,14 @@ test.describe('Ordered entry fields', () => {
       await expect(warning).toBeVisible()
       await expect(title(peer)).toHaveAttribute('aria-invalid', 'true')
       expect(await stored(peer, url)).toEqual({ title: 'Coastal gardens', uri: 'coastal-gardens' })
+      await expect(warning).toContainText('emptied it')
       await warning.getByRole('button', { name: 'OK', exact: true }).click()
-      await expect(title(peer)).toBeFocused()
+      await expect(title(peer)).toBeInViewport()
       await title(page).fill('New title')
       await expect(title(page)).toBeFocused()
       await expect(title(peer)).toHaveValue('New title')
-      await expect(title(peer)).toBeFocused()
+      // It is for the one who emptied it to fill in
+      await expect(title(peer)).not.toBeFocused()
       await expect(uri(page)).toHaveValue('manual-URL')
       await expect(uri(peer)).toHaveValue('manual-URL')
       await peer.getByTestId('submit').click()
@@ -429,7 +431,7 @@ test.describe('Ordered entry fields', () => {
       const visit = async p => {
         await p.goto(url)
         await syncLV(p)
-        await expect(p.locator('form.main-form')).not.toHaveAttribute('inert')
+        await expect(p.locator('form.main-form')).not.toHaveAttribute('data-closed')
         if (entry === 'page') await expect(p.locator('.entry-block')).toHaveCount(1)
       }
       await Promise.all([visit(page), visit(peer)])
@@ -439,7 +441,7 @@ test.describe('Ordered entry fields', () => {
       await expect(title(peer)).toHaveValue(changed)
       await expect(title(page)).toBeFocused()
       expect((await stored(page, url, entry)).title).toBe('Coastal gardens')
-      await expect(peer.getByTestId('draft-status')).toHaveText('No unsaved changes in this editor')
+      await expect(peer.getByTestId('draft-status')).toHaveText(/has unsaved changes/)
       if (entry === 'page' && mode === 'off') {
         const memory = await page.request.post('/e2e/collaborative-text/memory', { data: { id } })
         expect(await memory.json()).toMatchObject({ document: false, snapshots: 0 })

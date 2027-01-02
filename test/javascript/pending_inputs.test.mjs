@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import pendingInputs from '../../assets/src/Presence/pendingInputs.js'
 import { agree, draw, write } from '../../assets/src/Presence/drawn.js'
+import unstored, { samePlace } from '../../assets/src/Presence/unstored.js'
 
 // What a block input does while another editor's changes arrive
 // (`assets/src/Presence/pendingInputs.js`, #2992).
@@ -14,6 +15,7 @@ function input(value, { richText = false, entry = false } = {}) {
   const editor = { contains: el => el === editor.focus, dispatchEvent() {}, dataset: { tiptapType: entry ? 'rich_text' : 'block' } }
   return {
     tagName: 'INPUT',
+    type: richText ? 'hidden' : 'text',
     value,
     editor,
     classList: { contains: name => richText && name === 'tiptap-text' },
@@ -23,9 +25,10 @@ function input(value, { richText = false, entry = false } = {}) {
   }
 }
 
+// `holds`: whether the page still holds what was typed in an input (`unstored.js`)
 function setup() {
-  const clock = { now: 1000, active: null }
-  const inputs = pendingInputs({ now: () => clock.now, activeElement: () => clock.active })
+  const clock = { now: 1000, active: null, holds: () => true }
+  const inputs = pendingInputs({ now: () => clock.now, activeElement: () => clock.active, holds: input => clock.holds(input) })
   return { clock, inputs }
 }
 
@@ -296,7 +299,7 @@ test("a rich text input keeps what was typed against an older own value, and not
   el.value = '<p>Hello world</p>'
   inputs.typed(el)
 
-  // well past the typing window: an own answer still never replaces it
+  // however late, an own answer never replaces it
   clock.now = 5000
   const own = patch(inputs, el, '<p>Hello</p>')
   assert.equal(own.value, '<p>Hello world</p>')
@@ -314,6 +317,127 @@ test("a rich text input keeps what was typed against an older own value, and not
   clock.now = 5300
   inputs.left(el)
   assert.equal(el.value, '<p>Theirs</p>')
+})
+
+test('a page that is back takes what it had stored before the connection went, and no echo from before typing again', () => {
+  const { clock, inputs } = setup()
+  const el = input('<p>Saved</p>', { richText: true })
+  clock.active = el.editor.focus = {}
+  const type = value => { clock.now += 10; el.value = value; inputs.typed(el) }
+  type('<p>Saved and more</p>')
+  inputs.sent(el, { then: done => done() })
+
+  clock.now += 10
+  inputs.lost()
+  // The saved entry first, then what the session has
+  for (const value of ['<p>Saved</p>', '<p>Saved and more</p>']) {
+    assert.equal(patch(inputs, el, value).value, value)
+    el.value = value
+  }
+
+  type('<p>Saved and more here</p>')
+  assert.equal(patch(inputs, el, '<p>Saved and more</p>').value, '<p>Saved and more here</p>')
+})
+
+// LiveView draws into a copy of a form or an input that waits for an answer, and the one on
+// the page gets it after that
+test('what the page holds goes in the copy that is drawn in while an answer is waited for', () => {
+  const main = new EventTarget()
+  const field = Object.assign(input('Saved, and in the gap'), { id: 'title', isConnected: true, form: main, dataset: { entryObserved: 'saved', ownText: '' } })
+  const copy = Object.assign(input('Saved'), { id: 'title', isConnected: false, form: new EventTarget(), dataset: { entryObserved: 'saved' } })
+  let waits = true
+  const inputs = pendingInputs({ activeElement: () => null, onPage: id => id === 'title' ? field : null, unheard: el => waits && el === field })
+  const to = { value: 'Saved', dataset: { entryObserved: 'another' }, setAttribute() {} }
+  inputs.patching(copy, to)
+  assert.equal(to.value, 'Saved, and in the gap')
+  assert.equal(to.dataset.entryRetained, 'saved')
+  assert.ok(main.brandoRetained, 'the form on the page sends what it was typed over')
+  assert.ok('ownText' in to.dataset)
+  waits = false
+  assert.equal(patch(inputs, copy, "A colleague's").value, "A colleague's")
+})
+
+test('what the page was drawn with when it was back is nobody\'s change when it is drawn again', () => {
+  const clock = { now: 1000, active: null }
+  let waits = true
+  const inputs = pendingInputs({ now: () => clock.now, activeElement: () => clock.active, unheard: () => waits })
+  const el = Object.assign(input('Before'), { defaultValue: 'Before' })
+  clock.active = el
+  const draws = value => inputs.patching(el, { value, dataset: {}, setAttribute() {} })
+  inputs.lost()
+  clock.now += 10
+  el.value = 'Hers'
+  inputs.typed(el)
+  draws('Saved')
+  waits = false
+  clock.now += 10
+  // The answer to what was typed elsewhere in the block
+  draws('Saved')
+  clock.active = null
+  inputs.left(el)
+  assert.equal(el.value, 'Hers')
+})
+
+test('what was typed before the connection was lost is no echo of what is typed after it', () => {
+  const { clock, inputs } = setup()
+  const el = input('')
+  clock.active = el
+  const type = value => { clock.now += 10; el.value = value; inputs.typed(el) }
+  for (const value of ['A', 'AB']) type(value)
+  clock.now += 10
+  inputs.lost()
+  type('ABC')
+  clock.now += 10
+  patch(inputs, el, 'A')
+  clock.active = null
+  inputs.left(el)
+  assert.equal(el.value, 'A', 'a colleague has set it back to that')
+})
+
+test('what was noted in a field before the connection was lost is not put in it after that', () => {
+  const { clock, inputs } = setup()
+  const el = input('')
+  clock.active = el
+  el.value = 'Mine'
+  inputs.typed(el)
+  clock.now += 10
+  patch(inputs, el, 'Theirs')
+  inputs.lost()
+  clock.active = null
+  inputs.left(el)
+  assert.equal(el.value, 'Mine')
+})
+
+// A colleague has taken it out of the list
+test('a choice that is not among the options any more leaves the server\'s', () => {
+  const inputs = pendingInputs({ activeElement: () => null, unheard: () => true })
+  const select = (values, ...chosen) => {
+    const options = values.map(value => ({
+      value, selected: chosen.includes(value), toggleAttribute(_name, on) { this.selected = on },
+    }))
+    return { tagName: 'SELECT', options, dataset: {}, get selectedOptions() { return options.filter(({ selected }) => selected) } }
+  }
+  const drawn = (from, to) => { inputs.patching(from, to); return to.selectedOptions.map(({ value }) => value) }
+  assert.deepEqual(drawn(select(['a', 'b', 'c'], 'b'), select(['a', 'b', 'c'], 'c')), ['b'])
+  assert.deepEqual(drawn(select(['a', 'b', 'c'], 'b'), select(['a', 'c'], 'c')), ['c'])
+  assert.deepEqual(drawn(select(['a', 'b', 'c']), select(['a', 'b'], 'b')), [], 'none is a choice too')
+})
+
+test('what was noted in a field is no news once LiveView has drawn another value there itself', () => {
+  const { clock, inputs } = setup()
+  const el = input('')
+  clock.active = el
+  el.value = 'Typed'
+  inputs.typed(el)
+  // The answer to a change that was made before the typing
+  clock.now += 10
+  patch(inputs, el, '')
+  // Its editor is elsewhere, and the answer to the typing is drawn before the page sees to that
+  clock.active = null
+  clock.now += 10
+  patch(inputs, el, 'Typed')
+  inputs.left(el)
+  assert.equal(el.value, 'Typed')
 })
 
 test('inputs outside blocks and without the focus are left to LiveView', () => {
@@ -382,34 +506,6 @@ test("an entry's rich text waits for the latest change reply even when an earlie
   assert.equal(patch(inputs, el, '<p>Other</p>').value, '<p>Other</p>')
 })
 
-test('a form recovery reply covers only the offline typing in its snapshot', async () => {
-  const { clock, inputs } = setup()
-  const el = input('<p>AB</p>', { entry: true })
-  const form = { querySelectorAll: () => [el] }
-  clock.active = el.editor
-  el.editor.focus = el.editor
-  inputs.typed(el)
-  inputs.offline(el, 2)
-  el.value = '<p>ABC</p>'
-  inputs.typed(el)
-  inputs.offline(el, 3)
-
-  clock.now = 60000
-  inputs.recovered(form, 2)
-  assert.equal(patch(inputs, el, '<p>Other</p>').value, '<p>ABC</p>')
-  // Another field was the target of the recovered form.
-  inputs.recovered(form, 4)
-  assert.equal(patch(inputs, el, '<p>AB</p>').value, '<p>AB</p>')
-
-  el.value = '<p>New</p>'
-  inputs.typed(el)
-  const reply = pushChange(inputs, el)
-  inputs.recovered(form, 4)
-  assert.equal(patch(inputs, el, '<p>Other</p>').value, '<p>New</p>')
-  await reply()
-  assert.equal(patch(inputs, el, '<p>Other</p>').value, '<p>Other</p>')
-})
-
 test("an entry's rich text takes a value the server has from elsewhere", async () => {
   const { clock, inputs } = setup()
   const el = input('', { entry: true })
@@ -422,7 +518,7 @@ test("an entry's rich text takes a value the server has from elsewhere", async (
   patch(inputs, el, '<p>Typed</p>')
   await reply()
 
-  // The server agreed, so even a restore within the typing window wins.
+  // The server has answered, so a restore wins, however soon it comes.
   clock.now = 1150
   assert.equal(patch(inputs, el, '<p>Restored</p>').value, '<p>Restored</p>')
 
@@ -533,22 +629,36 @@ test('an input that lost the focus as its block went gets it back in the new blo
   assert.equal(newName.focused, true)
 })
 
-test('nothing is carried from typing long before, or to another block', () => {
+test('what the server has is not carried, nor anything to another block', () => {
   const { clock, inputs } = setup()
-  const name = textInput('child_block[vars][0][value]', 'Bob')
-  name.value = 'Bobby'
-  inputs.typed(name)
-  clock.now = 5000
-  inputs.went(blockElement([name]), 'uid')
-  const later = textInput('child_block[vars][0][value]', 'Bob')
-  inputs.came(blockElement([later]), 'uid')
-  assert.equal(later.value, 'Bob')
+  const typedIn = () => {
+    const name = textInput('child_block[vars][0][value]', 'Bob')
+    name.value = 'Bobby'
+    inputs.typed(name)
+    return name
+  }
+  const shown = uid => {
+    const name = textInput('child_block[vars][0][value]', 'Bob')
+    inputs.came(blockElement([name]), uid)
+    return name.value
+  }
 
-  inputs.typed(name)
-  inputs.went(blockElement([name]), 'uid')
-  const other = textInput('child_block[vars][0][value]', 'Bob')
-  inputs.came(blockElement([other]), 'other')
-  assert.equal(other.value, 'Bob')
+  // However long ago it was typed
+  const kept = typedIn()
+  clock.now = 60000
+  inputs.went(blockElement([kept]), 'uid')
+  assert.equal(shown('other'), 'Bob')
+  assert.equal(shown('uid'), 'Bobby')
+
+  clock.holds = () => false
+  inputs.went(blockElement([typedIn()]), 'uid')
+  assert.equal(shown('uid'), 'Bob')
+
+  // The server has it by the time the block is back, as after an undo
+  clock.holds = () => true
+  inputs.went(blockElement([typedIn()]), 'uid')
+  clock.holds = () => false
+  assert.equal(shown('uid'), 'Bob')
 })
 
 // A multi block's children render inside its element, under the same input
@@ -631,6 +741,99 @@ test("a render of an earlier keystroke of this editor's is replaced", () => {
   const newName = textInput('child_block[vars][0][value]', 'Bobb')
   inputs.came(blockElement([newName]), 'uid')
   assert.equal(newName.value, 'Bobby')
+})
+
+test('the focus goes along however long ago it was typed in, and with nothing typed', () => {
+  const { clock, inputs } = setup()
+  clock.holds = () => false
+  const name = textInput('child_block[vars][0][value]', 'Bob')
+  inputs.focused(name)
+  clock.now = 60000
+  inputs.went(blockElement([name]), 'uid')
+  const newName = textInput('child_block[vars][0][value]', 'Robert')
+  inputs.came(blockElement([newName]), 'uid')
+  assert.equal(newName.focused, true)
+  assert.equal(newName.value, 'Robert')
+  assert.deepEqual(newName.sent, [])
+})
+
+test('the focus stays where it is when a block comes back later, as when a colleague puts it back', () => {
+  for (const [later, focused] of [[300, true], [2000, undefined]]) {
+    const { clock, inputs } = setup()
+    const name = textInput('child_block[vars][0][value]', 'Bob')
+    inputs.focused(name)
+    inputs.went(blockElement([name]), 'uid')
+    clock.now += later
+    const newName = textInput('child_block[vars][0][value]', 'Bob')
+    inputs.came(blockElement([newName]), 'uid')
+    assert.equal(newName.focused, focused)
+  }
+})
+
+test('what was typed in a row goes to that row, wherever it is in the block that is drawn anew', () => {
+  const buffer = unstored(() => null)
+  const clock = { active: null }
+  const inputs = pendingInputs({
+    now: () => 1000, activeElement: () => clock.active, holds: buffer.holds, where: buffer.where, samePlace,
+  })
+  // A table of two rows with a cell each, in the order `uids`
+  const table = uids => {
+    const form = { elements: [], getAttribute: name => ({ 'phx-change': 'validate_block', id: 'child_block_form-b1' })[name] }
+    form.elements.namedItem = name => form.elements.find(el => el.name === name) ?? null
+    const cells = uids.map((uid, i) => {
+      const row = `child_block[table_rows][${i}]`
+      const cell = Object.assign(textInput(`${row}[vars][0][value]`, 'Saved'), { form, hasAttribute: () => false })
+      form.elements.push({ name: `${row}[sync_uid]`, value: uid, form }, { name: `${row}[vars][0][key]`, value: 'name', form }, cell)
+      return cell
+    })
+    return { cells, block: blockElement(cells) }
+  }
+  const type = (cell, value, stamp) => {
+    cell.value = value
+    inputs.typed(cell)
+    buffer.typed(cell, stamp)
+  }
+
+  const before = table(['one', 'two', 'gone'])
+  type(before.cells[0], 'In one', 's:1')
+  inputs.focused(before.cells[1])
+  type(before.cells[1], 'In two', 's:2')
+  type(before.cells[2], 'In one that is gone', 's:3')
+  inputs.went(before.block, 'b1')
+
+  const after = table(['two', 'one', 'new'])
+  inputs.came(after.block, 'b1')
+  assert.deepEqual(after.cells.map(({ value }) => value), ['In two', 'In one', 'Saved'])
+  assert.deepEqual(after.cells.map(({ sent }) => sent.length), [1, 1, 0])
+  assert.deepEqual(after.cells.map(({ focused }) => focused), [true, undefined, undefined])
+})
+
+test('what was typed in one of two variables with the same key is put in neither, and goes by itself', () => {
+  const buffer = unstored(() => null)
+  const inputs = pendingInputs({ now: () => 1000, activeElement: () => null, holds: buffer.holds, where: buffer.where, samePlace })
+  // In a block that has moved they have no ids
+  const variables = ids => {
+    const form = { elements: [], getAttribute: name => ({ 'phx-change': 'validate_block', id: 'child_block_form-b1' })[name] }
+    form.elements.namedItem = name => form.elements.find(el => el.name === name) ?? null
+    return [0, 1].map(i => {
+      const row = `child_block[vars][${i}]`
+      const value = Object.assign(textInput(`${row}[value]`, 'Saved'), { form, hasAttribute: () => false })
+      form.elements.push({ name: `${row}[key]`, value: 'name', form }, value)
+      if (ids) form.elements.push({ name: `${row}[id]`, value: ids[i], form })
+      return value
+    })
+  }
+  const before = variables(['7', '8'])
+  before[1].value = 'Hers'
+  inputs.typed(before[1])
+  buffer.typed(before[1], 's:1')
+  inputs.went(blockElement(before), 'b1')
+  before[1].isConnected = false
+
+  const after = variables()
+  inputs.came(blockElement(after), 'b1')
+  assert.deepEqual(after.map(({ value, sent }) => [value, sent.length]), [['Saved', 0], ['Saved', 0]])
+  assert.deepEqual(buffer.left().inputs.map(({ value }) => value), ['Hers'])
 })
 
 test('the focus goes back to a carried number field, which has no caret to set', () => {
@@ -760,31 +963,14 @@ test('what was typed in a block of the entry is not carried to that block of a w
   assert.equal(block().name.value, 'Bobby')
 })
 
-test('a carry expires without a remount, and replacing it starts a new window', t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
+test('nothing is carried to the next page', () => {
   const { inputs } = setup()
-  const carry = (uid, value) => {
-    const field = textInput('name', '')
-    field.value = value
-    inputs.typed(field)
-    inputs.went(blockElement([field]), uid)
-  }
-  const recover = uid => {
-    const field = textInput('name', '')
-    inputs.came(blockElement([field]), uid)
-    return field.value
-  }
-
-  // The injected wall clock stays still. Only timer-driven removal can
-  // release the deleted block before came() reads its timestamp.
-  carry('deleted', 'one')
-  carry('moved', 'old')
-  t.mock.timers.tick(1000)
-  carry('moved', 'new')
-  t.mock.timers.tick(1000)
-  assert.equal(recover('deleted'), '')
-  assert.equal(recover('moved'), 'new')
-  carry('leaving-page', 'pending')
+  const field = textInput('name', '')
+  field.value = 'one'
+  inputs.typed(field)
+  inputs.went(blockElement([field]), 'uid')
   inputs.clear()
-  assert.equal(recover('leaving-page'), '')
+  const again = textInput('name', '')
+  inputs.came(blockElement([again]), 'uid')
+  assert.equal(again.value, '')
 })

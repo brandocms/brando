@@ -16,7 +16,7 @@
 //
 // It runs in Node too (`test/javascript/unstored.test.mjs`).
 
-import { agree, cardOf, drawn, valueOf } from './drawn.js'
+import { agree, cardOf, drawn, named, valueOf } from './drawn.js'
 
 // What names a list item in a block, as the server has it
 const NAMES = ['id', 'uid', 'key', 'sync_uid']
@@ -28,6 +28,23 @@ const segments = name => name.match(/[^[\]]+/g) || []
 // another's.
 const sameRows = (a, b) => a.length === b.length &&
   a.every((item, i) => item.id || item.uid || item.sync_uid || item.key === b[i].key)
+
+const withoutPlaces = name => name.replace(/\[\d+\]/g, '[]')
+
+// Whether two elements are of the same input in a block: of two, only the names of their
+// rows can tell. A block that has moved has no ids, and a row that is saved has more. A
+// variable can have no name in both: nobody moves those, and their places tell.
+const LASTING = ['id', 'uid', 'sync_uid']
+const sameItem = (a, b) => LASTING.every(name => !a[name] || !b[name] || a[name] === b[name]) &&
+  NAMES.some(name => a[name] && a[name] === b[name])
+const listsOf = name => name.match(/[^[\]]+\]\[\d+/g) || []
+const sameVariable = (a, b, at, other) => at === other && at.startsWith('vars]') && !NAMES.some(name => a[name] && b[name])
+const sameInBlock = (a, b) => !!a.items && a.items.length === b.items?.length &&
+  withoutPlaces(a.name) === withoutPlaces(b.name) && a.items.every((item, i) =>
+    sameItem(item, b.items[i]) || sameVariable(item, b.items[i], listsOf(a.name)[i], listsOf(b.name)[i]))
+
+// Two places as `where` gives them
+export const samePlace = (a, b) => !!a && !!b && a.form === b.form && (a.key === b.key || sameInBlock(a, b))
 
 // The keys of the rows an input is in, from the outside in, but for the `own`
 // innermost ones. Null when one of them has no key (`data-row-key`).
@@ -56,7 +73,7 @@ const control = (form, name) => {
 }
 
 // The list items a block's input is in, each by every name it has
-export function blockItems(input) {
+export function blockItems(input, form = input.form) {
   const items = []
   const [root, ...path] = segments(input.name)
   let name = root
@@ -65,7 +82,7 @@ export function blockItems(input) {
     if (!/^\d+$/.test(step)) continue
     const item = {}
     for (const key of NAMES) {
-      const value = control(input.form, `${name}[${key}]`)?.value
+      const value = control(form, `${name}[${key}]`)?.value
       if (value) item[key] = value
     }
     items.push(item)
@@ -132,8 +149,8 @@ const keyOf = ({ dataset }) => dataset.rowKey ?? dataset.tableRowKey ?? dataset.
 const blockOf = form => form.getAttribute('phx-change') === 'validate_block'
   ? form.getAttribute('id').match(/_block_form-(.+)$/)?.[1] : null
 
-function place(input, main) {
-  const { form, name, type } = input
+function place(input, main, form = input.form) {
+  const { name, type } = input
   if (!form || !name || type === 'file' || type === 'password' || /password/i.test(name)) return null
   // LiveView's and the form's own inputs, and one with an event of its own
   if (/(^|\[)_/.test(name) || input.hasAttribute('phx-change')) return null
@@ -161,7 +178,7 @@ function place(input, main) {
   const change = listChange(input, BLOCK_ROWS)
   // Rows without names, as above
   if (!change && LIST_CHANGE.test(name)) return null
-  const rows = blockItems(input)
+  const rows = blockItems(input, form)
   // Two variables of a block can have one key
   const at = name.match(/\[\d+\]/g) || []
   const names = rows.map((item, i) => item.uid ?? item.sync_uid ?? item.id ?? `${item.key} ${at[i]}`)
@@ -196,6 +213,10 @@ export default function unstored(main, number = counter()) {
   const places = new WeakMap()
   // The last push the server said is stored
   let last = 0
+  // From a lost connection until everything held is sent again
+  let away = false
+  // Who waits for an answer: LiveView can have drawn an input anew since it was typed in
+  const asked = new Set()
 
   // What every input of the row that `input` takes out had shown: a colleague can have
   // typed in one since. A hidden one that isn't held has what the server drew, and one
@@ -242,6 +263,17 @@ export default function unstored(main, number = counter()) {
     return at
   }
 
+  const heldOf = input => {
+    const at = entries.size && input.form ? placeOf(input) : null
+    return at && (entries.get(at.key) ?? [...entries.values()].find(({ form, list, name, rows }) =>
+      !list && samePlace({ form, name, items: rows }, at)))
+  }
+
+  const waits = () => {
+    for (const { unheard } of entries.values()) if (unheard) return true
+    return false
+  }
+
   const drop = condition => {
     for (const [key, entry] of entries) if (condition(entry, key)) entries.delete(key)
   }
@@ -254,12 +286,24 @@ export default function unstored(main, number = counter()) {
     return held && (known || now === undefined) ? held.was : now
   }
 
+  // What is there where the page still shows what it sent. In a page that is back LiveView
+  // has drawn that: last over what it holds (`drew`), or in an input that was new then.
+  const showInstead = (key, { input, value, unheard, drew }, show, shows) => {
+    if (!input?.form || placeOf(input)?.key !== key || !same(valueOf(input), value)) return
+    const there = unheard ? drew ?? shows ?? drawn(input) : shows
+    if (there != null) show(input, there)
+  }
+
+  // The answer has come about the input that was sent as `stamp`
+  const heard = (entry, stamp) => { if (entry.unheard?.stamp === stamp) entry.unheard = false }
+
   // `held` in a push of its own
   const carry = held => {
     const push = number()
     const inputs = held.map(([key, entry]) => {
-      const { input, sent, refused, inForm, pushed, ...typed } = entry
+      const { input, sent, refused, inForm, pushed, unheard, drew, ...typed } = entry
       const its = { key, ...typed, ...sentOf(entry) }
+      if (unheard) entry.unheard = { stamp: entry.stamp, push }
       goes(entry, push)
       return its
     })
@@ -294,7 +338,10 @@ export default function unstored(main, number = counter()) {
         ...(change === 'drop' && takesOut && { holds: was?.holds ?? rowOf(input) }),
       }
       const pushed = (list ? was : sentSince(was, before))?.pushed ?? []
-      entries.set(key, { input, form, field, rows, name, value, stamp, ...rest, sent: null, pushed })
+      // Until the answer about what was sent before this, if it hasn't come
+      const unheard = away || was?.unheard || false
+      const drew = was?.input === input ? was.drew : undefined
+      entries.set(key, { input, form, field, rows, name, value, stamp, ...rest, sent: null, pushed, unheard, drew })
     },
 
     // The page made the value of `name`, a slug beside it, from `input`
@@ -319,6 +366,12 @@ export default function unstored(main, number = counter()) {
       for (const entry of inPush) if (entry) goes(entry, push)
     },
 
+    // What was typed in `input` was taken out again before any push had it
+    takenBack(input) {
+      const at = placeOf(input)
+      if (entries.get(at?.key)?.sent === null) entries.delete(at.key)
+    },
+
     // What was sent up to `push` is stored, but for the inputs in `keep`,
     // whose value the server stores nowhere: a secret, or markup it refuses.
     // Without a number the entry has been saved, and none is kept. The form has those
@@ -335,13 +388,18 @@ export default function unstored(main, number = counter()) {
         if (input?.form && !list && placeOf(input)?.key === key && same(valueOf(input), value)) agree(input, value)
         return true
       })
-      for (const entry of entries.values()) if (had(entry)) Object.assign(entry, { refused: false, inForm: true })
+      for (const entry of entries.values()) {
+        if (had(entry)) Object.assign(entry, { refused: false, inForm: true })
+        // Also from a server that gives no answers
+        if (entry.unheard?.push <= last) entry.unheard = false
+      }
     },
 
     // Everything typed, for a page that is back: the numbers so far were a
     // process's that is gone
     again() {
       last = 0
+      away = false
       return carry([...entries])
     },
 
@@ -367,9 +425,64 @@ export default function unstored(main, number = counter()) {
       return { ...carry([...entries].filter(([, { refused }]) => refused)), part: true }
     },
 
-    // Without a connection nothing is on its way
+    // Without a connection nothing is on its way, and a server that is back has heard
+    // of none of it
     lost() {
-      for (const entry of entries.values()) entry.sent = null
+      away = true
+      for (const entry of entries.values()) Object.assign(entry, { sent: null, unheard: true, drew: undefined })
+    },
+
+    // The server has taken what the page sent when it was back, and says of each, by its stamp,
+    // whether it has gone in. Where it hasn't, `show(input, value)` shows what LiveView has
+    // drawn there. What is typed by then stays, and goes as it does in any page. Of what
+    // goes to a draft nothing is said here (`release`).
+    answered(answers, show = () => {}) {
+      for (const [key, stamp, wentIn] of answers) {
+        const entry = entries.get(key)
+        if (entry?.unheard?.stamp !== stamp) continue
+        if (!wentIn && entry.stamp === stamp) showInstead(key, entry, show)
+        heard(entry, stamp)
+      }
+    },
+
+    // The server hasn't answered about what is held of `input` since the connection was
+    // lost. With `to`, LiveView is about to draw that in it, made without what was typed:
+    // not when it is another row's, or the input has something else by now.
+    // Asked of every input in every patch, so it costs nothing in a page that waits for none.
+    unheard(input, to) {
+      if (!waits()) return false
+      const held = heldOf(input)
+      if (!held?.unheard || held.list) return false
+      if (!to) {
+        asked.add(input)
+        return true
+      }
+      if (!same(valueOf(input), held.value)) return false
+      // A component that LiveView draws by itself is in no form there
+      const form = to.form ?? input.form
+      const next = place(to, form.id === main()?.id ? form : main(), form)
+      if (!next || !samePlace({ ...next, name: to.name, key: JSON.stringify(next.key) }, placeOf(input))) return false
+      // What has the mark is a copy with what was typed (`pendingInputs.js`), and one radio of
+      // a group has it before the next
+      const group = input.type === held.input?.type ? named(to).filter(({ type }) => type === to.type) : []
+      if (group.length && !group.some(({ dataset }) => 'ownText' in dataset)) held.drew = valueOf(to)
+      return true
+    },
+
+    holds: input => !!heldOf(input),
+
+    // Whether something was typed in `input` itself that isn't stored. What is drawn there can
+    // be from before it, so a widget goes on showing it until then (`brando:heard`).
+    keeps: input => [...entries.values()].some(entry => entry.input === input),
+    get inputs() { return [...entries.values()].flatMap(({ input }) => input ?? []) },
+
+    // The form, the rows and the name an input is by, for `samePlace`
+    where: input => input.form ? placeOf(input) : null,
+
+    get unheardInputs() {
+      for (const { input, unheard } of entries.values()) if (input && unheard) asked.add(input)
+      for (const input of asked) if (!this.unheard(input)) asked.delete(input)
+      return [...asked]
     },
 
     // These could go nowhere, this page's or what another tab handed over. The
@@ -380,7 +493,7 @@ export default function unstored(main, number = counter()) {
         const held = entries.get(sent.key)
         if (!held || held.stamp === sent.stamp) {
           entries.set(sent.key, { pushed: [], ...sent, ...held, sent: null, refused: true })
-        }
+        } else heard(held, sent.stamp)
       }
     },
 
@@ -390,10 +503,14 @@ export default function unstored(main, number = counter()) {
     // leaves the one with the focus as it is.
     release(keys, stamps = [], shows = [], show = () => {}) {
       const kept = new Map(keys.map((key, i) => [key, { stamp: stamps[i], shows: shows[i] }]))
-      drop(({ input, stamp, value }, key) => {
+      drop((entry, key) => {
         const its = kept.get(key)
-        if (!its || (its.stamp ?? stamp) !== stamp) return false
-        if (typeof its.shows === 'string' && input && input.value === value && placeOf(input)?.key === key) show(input, its.shows)
+        if (!its) return false
+        if ((its.stamp ?? entry.stamp) !== entry.stamp) {
+          heard(entry, its.stamp)
+          return false
+        }
+        showInstead(key, entry, show, its.shows)
         return true
       })
     },
@@ -428,6 +545,18 @@ export function unstoredOn(page, main) {
   entry.buffer = unstored(() => entry.main(), nextNumber)
   pages.set(page, entry)
   return entry.buffer
+}
+
+const some = asks => [...pages.values()].some(({ buffer }) => asks(buffer))
+export const holds = input => some(buffer => buffer.holds(input))
+export const unheard = (input, to) => some(buffer => buffer.unheard(input, to))
+export const keeps = input => some(buffer => buffer.keeps(input))
+export const where = input => {
+  for (const { buffer } of pages.values()) {
+    const at = buffer.where(input)
+    if (at) return at
+  }
+  return null
 }
 
 // The same form is at another address from here on

@@ -1,11 +1,18 @@
 import { draw } from './drawn.js'
 import { plainText, TEXTS } from './plainText.js'
-import { blockItems, rowKeys } from './unstored.js'
+import { blockItems, rowKeys, unheard } from './unstored.js'
 import saveForm, { flushInput } from '../hooks/Form/saveForm.js'
 import { beside } from '../hooks/PushSource/index.js'
 
 const plain = input => input.matches?.(TEXTS) &&
   !input.readOnly && !input.disabled && !input.closest('.cm-editor, .code-editor')
+
+// What is being composed in, also since before a session began, as when the page is back
+let writing = null
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('compositionstart', ({ target }) => { writing = target }, true)
+  document.addEventListener('compositionend', () => { writing = null }, true)
+}
 
 // Start tracking inputs synchronously. Only the Yjs implementation needs
 // the lazy chunk: focus, typing, patches and blur can all precede it.
@@ -39,7 +46,8 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
     })
   }
 
-  const unsent = field => (field.pending && field.changed) || field.pendingClear
+  // Until it is joined, what is typed in a text is in nobody's but the page's
+  const unsent = field => (!field.joined && field.changed) || field.pendingClear
   const waiting = () => composing || selections.size || (epoch && (!library ||
     [...bindings.values()].some(field => unsent(field) && field.reconcile())))
   function resume() {
@@ -101,6 +109,8 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
       current: () => input.isConnected && root.contains(input) && input.form === form && identity(input) === key,
     }
     if (!tiptap) field.pending = plainText(input)
+    // It can tell a composition that begins from here on
+    field.composed = !tiptap && composing?.target === input
     // A plain input cannot merge typing into a rich document. Wait only
     // when another form can bind this same column as rich text.
     if (!tiptap && form === hook.$form && path().length === 2 && mixed.has(path()[1])) {
@@ -120,7 +130,7 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
       // Let morphdom install the new row's value before binding again.
       queueMicrotask(() => {
         if (!input.isConnected || !current() || bindings.has(input)) return
-        if (tiptap) tiptap.restartEditor()
+        if (tiptap) tiptap.restartEditor({ afresh: true })
         else if (input === document.activeElement) bind(input)
       })
       return false
@@ -164,19 +174,27 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
 
     // The callback form of pushEventTo never calls back on a dropped push.
     // Its promise also reports a missing target or a rejected request.
+    // A page that is back asks when the server has answered what it sent (`brando:heard`):
+    // the text has nothing of that before. What is typed meanwhile, and until this is
+    // answered, goes in the shared text then.
     field.connect = () => {
+      if (!library || field.asked || field.composed || unheard(input)) return
       if (!field.reconcile()) return
+      field.asked = true
       push({ bind: true }).then(([result]) => {
         if (bindings.get(input) !== field || !field.reconcile()) return
         const reply = result?.value?.reply
         if (reply?.unsupported && reply.name) {
           // The saved patch arrived while the old binding owned the input.
           // Keep only the replacement's identity to follow its next reset.
-          input.value = reply.value
-          if (field.pendingClear) {
+          if (unsent(field)) {
+            field.changed = false
             field.pendingClear = null
             cancel()
+            // It goes as typing, and is on offer where the text has another
+            hook.draftRecovery?.sentBack(input, null)
           }
+          input.value = reply.value
           if (tiptap) {
             field.name = reply.name
             tiptap.startEditor(null, reply.unsupported)
@@ -187,11 +205,19 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
           return
         }
         if (!reply?.snapshot || !reply.name || reply.kind !== (tiptap ? 'rich' : 'plain')) return fallback(reply?.unsupported)
-        if (!library.attach(field, reply, push, () => resetField(field))) return fallback()
-        resume()
+        // What was typed before this is in the text, or was taken back. Where a colleague has
+        // changed the same of it (`carried`), it goes as typing.
+        const joined = (carried = true) => {
+          if (bindings.get(input) !== field) return
+          field.joined = true
+          if (!carried) hook.draftRecovery?.sentBack(input, null)
+          else if (field.changed && !field.pushed && composing?.target !== input) hook.draftRecovery?.takenBack(input)
+          resume()
+        }
+        if (!library.attach(field, reply, push, () => resetField(field), joined)) return fallback()
       })
     }
-    if (library) field.connect()
+    field.connect()
     return true
   }
 
@@ -202,7 +228,7 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
     if (field.last) hook.draftRecovery.sentBack(input, field.last)
     if (bindings.get(input) !== field || !field.reconcile()) return
     release(input)
-    if (tiptap) tiptap.restartEditor()
+    if (tiptap) tiptap.restartEditor({ afresh: true })
     else if (input.isConnected) bind(input)
   }
 
@@ -249,6 +275,11 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
     const { validate } = composing
     composing = null
     validate?.()
+    const field = bindings.get(target)
+    if (field?.composed) {
+      field.composed = false
+      field.connect()
+    }
     // Tiptap can commit the composition in a microtask at compositionend.
     queueMicrotask(resume)
   })
@@ -262,17 +293,20 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
 
   const handles = []
   if (epoch) {
+    if (writing && root.contains(writing)) composing = { target: writing, key: identity(writing) }
     start()
     on('focusin', event => bind(event.target))
+    on('brando:heard', ({ target }) => bindings.get(target)?.connect())
     for (const event of ['input', 'change']) on(event, e => {
       const field = bindings.get(e.target)
       if (!field) return
       // The ordinary debounced phx-change would send a stale whole value.
       e.stopPropagation()
       field.changed = true
+      field.connect()
       // Reset to default can clear a caption before its editor exists.
       // Apply that command to the bound document before releasing Save.
-      if (field.tiptap && !field.binding && e.target.value === '') {
+      if (field.tiptap && !field.joined && e.target.value === '') {
         field.pendingClear = () => {
           if (bindings.get(field.input) !== field || !field.reconcile()) return
           field.pendingClear = null

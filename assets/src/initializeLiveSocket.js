@@ -4,7 +4,7 @@ import { keepDropped } from './hooks/SortableBlocks'
 import { afterPatch, beforePatch, rowDropped, rowHeld } from './hooks/shared/heldRow'
 import { holdPlace, keepPlaces, placeAdded } from './keepPlaces'
 import pending from './Presence/pending'
-import { drawing, forget } from './Presence/theirs'
+import { forget } from './Presence/theirs'
 
 // Classes SortableJS owns at runtime, on elements that live inside the
 // LiveView-rendered tree.
@@ -227,8 +227,7 @@ export default (hooks) => {
           to.value = from.value
           if (from.tagName === 'TEXTAREA') to.textContent = from.value
           else to.setAttribute('value', from.value)
-        } else if (from.tagName === 'INPUT' || from.tagName === 'TEXTAREA') {
-          drawing(from, to)
+        } else if (['INPUT', 'TEXTAREA', 'SELECT'].includes(from.tagName)) {
           pending.patching(from, to)
         }
         // morphdom draws the value of one that was empty, and not its default (`Presence/drawn.js`)

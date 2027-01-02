@@ -1,19 +1,24 @@
 import { Dom } from '@brandocms/jupiter'
 import Picker from 'vanilla-picker/csp'
 import { draw, write } from '../../Presence/drawn'
+import { keeps } from '../../Presence/unstored'
 import pendingChange, { FLUSH_EVENT } from '../Form/pendingChange'
 import { positionDropdown } from '../../floatingDropdowns'
 
 export default app => ({
   mounted() {
     this.picker = null
+    // What is drawn can be from before its editor chose
+    const chosen = () => keeps(Dom.find(this.el.dataset.input))
+    Dom.find(this.el.dataset.input).addEventListener('brando:heard', ({ target }) => this.setColor(target.value))
+
     const observer = new MutationObserver(mutations => {
       mutations.forEach(mutation => {
-        if (mutation.type === 'attributes' && mutation.attributeName === 'data-color') {
+        if (mutation.type === 'attributes' && mutation.attributeName === 'data-color' && !chosen()) {
           this.setColor(this.el.dataset.color)
         }
 
-        if (mutation.type === 'attributes' && mutation.attributeName === 'data-stored') this.drawn()
+        if (mutation.type === 'attributes' && mutation.attributeName === 'data-stored' && !chosen()) this.drawn()
 
         if (mutation.type === 'attributes' && mutation.attributeName === 'data-opacity') {
           this.initialize()
