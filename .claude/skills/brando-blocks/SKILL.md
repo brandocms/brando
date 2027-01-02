@@ -263,7 +263,15 @@ block_module.changeset(entry_block, params, user_id)
             ├─ VarGuard.drop_refused(:vars) |> VarGuard.follow_module()
             ├─ cast_assoc(:refs, with: &ref_changeset/3)
             └─ RefGuard.guard(user)
+  at the write (prepare_changes): VarGuard.name_vars/1
 ```
+
+`VarGuard.name_vars/1` stores two variables, or two cells of a row, with one key under a key
+each: the last keeps it, as it is the one that prints, and the others get `key__2` and on
+(`own_keys/3`, the names `brando_262` gave the stored ones). So an old revision, import or
+recovery copy needs nothing of its own. A module and a table template with two are refused. A
+write past the changeset can still store two: they print as the last one, and the block's next
+save names them.
 
 `recursive_block_changeset/4` adds `cast_assoc(:children)` (recursive) and
 `BlockSlots.validate/2`. Both first drop row params that name a saved row the block no

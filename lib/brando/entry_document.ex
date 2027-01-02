@@ -307,22 +307,10 @@ defmodule Brando.EntryDocument do
   defp own_value(value, _opts, _shapes), do: value
 
   # Of the variables with one key the last one prints, and keeps it
-  defp name_repeated_keys(%schema{vars: [_, _ | _] = vars} = record) when schema in [Block, TableRow] do
-    keys = Enum.map(vars, & &1.key)
-
-    if Enum.uniq(keys) == keys,
-      do: record,
-      else: %{record | vars: vars |> Enum.reverse() |> Enum.reduce([], &with_own_key(&1, &2, keys))}
-  end
+  defp name_repeated_keys(%schema{vars: [_, _ | _] = vars} = record) when schema in [Block, TableRow],
+    do: %{record | vars: Brando.Content.VarGuard.own_keys(vars)}
 
   defp name_repeated_keys(record), do: record
-
-  defp with_own_key(%{key: key} = var, after_it, keys) do
-    taken = Enum.map(after_it, & &1.key)
-    if key && key in taken, do: [%{var | key: free_key(key, keys ++ taken)} | after_it], else: [var | after_it]
-  end
-
-  defp free_key(key, taken), do: hd(Enum.map(2..(length(taken) + 2), &"#{key}__#{&1}") -- taken)
 
   defp rename_html(%Var{type: :html} = var), do: %{var | type: :rich_text}
   defp rename_html(record), do: record

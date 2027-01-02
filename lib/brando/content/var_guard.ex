@@ -19,6 +19,9 @@ defmodule Brando.Content.VarGuard do
   refs, since only a crafted request or a stale view sends them. An invalid
   value is refused, except in a copy, which leaves it empty.
 
+  Of two vars with one key only the last prints, and nothing that goes by the key can tell
+  them apart. So each is stored under a key of its own, whoever writes it (`name_vars/1`).
+
   Restoring a revision is the one write that keeps a var without a definition
   (`hold/3`). A module save (`Brando.Content.Blocks.sync_module/2`) and resolving a stale
   block (`Brando.Content.StaleBlocks`) retype vars on the server, without
@@ -65,6 +68,7 @@ defmodule Brando.Content.VarGuard do
   `vars` and the vars of `table_rows` of `block` with the type and options of
   their definitions, which a copy of them gets when saved: its value is judged
   by those. A block whose last module save did not reach it can hold others.
+  Each has a key of its own in the copy (`own_keys/3`).
   """
   @spec with_definition_types(map(), list(), list()) :: {list(), list()}
   def with_definition_types(%{module_id: nil}, vars, table_rows), do: {vars, table_rows}
@@ -82,7 +86,7 @@ defmodule Brando.Content.VarGuard do
   end
 
   defp definition_types(vars, definitions) do
-    Enum.map(vars, fn var ->
+    Enum.map(own_keys(vars), fn var ->
       case Map.get(definitions, var.key) do
         %{type: type, options: options} -> %{var | type: type, options: options || []}
         nil -> var
@@ -212,6 +216,65 @@ defmodule Brando.Content.VarGuard do
 
       _ ->
         changeset
+    end
+  end
+
+  @doc """
+  `vars` with a key of its own for each. Of those with one key the last keeps it, as it is the
+  one that prints. The others get `key__2`, `key__3` and on, or the next number nothing in
+  `vars` has: the keys the upgrade (`brando_262`) has given those stored before it. `read`
+  gives the key of one, and `write` gives it another.
+  """
+  @spec own_keys([var], (var -> String.t() | nil), (var, String.t() -> var)) :: [var] when var: term()
+  def own_keys(vars, read \\ & &1.key, write \\ &%{&1 | key: &2}) do
+    {vars, _seen, _taken} =
+      List.foldr(vars, {[], [], Enum.map(vars, read)}, fn var, {vars, seen, taken} ->
+        key = read.(var)
+
+        if key && key in seen do
+          free = hd(Enum.map(2..(length(taken) + 2), &"#{key}__#{&1}") -- taken)
+          {[write.(var, free) | vars], seen, [free | taken]}
+        else
+          {[var | vars], [key | seen], taken}
+        end
+      end)
+
+    vars
+  end
+
+  @doc """
+  `own_keys/3` for the var params `vars` of a copy made before the upgrade, whose module has
+  `definitions` for vars now. One the module has nothing for keeps its key until the write.
+  """
+  @spec defined_keys([map()], [map()]) :: [map()]
+  def defined_keys(vars, definitions) do
+    defined = Enum.map(definitions, & &1.key)
+    own_keys(vars, & &1["key"], &if(&2 in defined, do: %{&1 | "key" => &2}, else: &1))
+  end
+
+  @doc """
+  The block changeset `block` with `own_keys/3` for its vars and for those of each table row,
+  in the order they are read in. The cast leaves it to the write
+  (`Ecto.Changeset.prepare_changes/2`), so a form and the edit session have the keys that were
+  sent. What was stored past it (by a raw write) gets its keys by the next save of its block.
+  """
+  @spec name_vars(Changeset.t()) :: Changeset.t()
+  def name_vars(%Changeset{} = block) do
+    block
+    |> put_named(:table_rows, fn rows -> Enum.map(rows, &name_vars/1) end)
+    |> put_named(:vars, fn vars ->
+      own_keys(vars, &Changeset.get_field(&1, :key), &Changeset.force_change(&1, :key, &2))
+    end)
+  end
+
+  defp put_named(%Changeset{changes: changes, data: data} = owner, relation, name) do
+    saved = fn -> for row <- loaded(data, relation), do: %{Changeset.change(row) | action: :update} end
+    {gone, rows} = changes |> Map.get_lazy(relation, saved) |> Enum.split_with(&(&1.action in [:replace, :delete]))
+    rows = Enum.sort_by(rows, &{Changeset.get_field(&1, :sequence), Changeset.get_field(&1, :id)})
+
+    case name.(rows) do
+      ^rows -> owner
+      named -> %{owner | changes: Map.put(changes, relation, gone ++ named)}
     end
   end
 
@@ -356,7 +419,8 @@ defmodule Brando.Content.VarGuard do
     end
   end
 
-  defp by_key(vars), do: Map.new(vars, &{&1.key, &1})
+  # Two with one key that a module has all the same are known by the names its blocks give them
+  defp by_key(vars), do: vars |> own_keys() |> Map.new(&{&1.key, &1})
 
   defp to_string_or_nil(nil), do: nil
   defp to_string_or_nil(value), do: to_string(value)

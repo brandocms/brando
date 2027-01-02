@@ -3,6 +3,7 @@ defmodule Brando.Content.Transfer.Contracts do
   @moduledoc false
   alias Brando.Content.Transfer.Error
   alias Brando.Content.Var.FollowLinkDefault
+  alias Brando.Content.VarGuard
   alias Brando.Drafts.Params
   alias Brando.Repo
   alias Brando.Type.I18nString
@@ -71,6 +72,36 @@ defmodule Brando.Content.Transfer.Contracts do
 
   defp html_var(%{"type" => "rich_text"} = var), do: var |> with_html_vars() |> Map.put("type", "html")
   defp html_var(var), do: with_html_vars(var)
+
+  @doc """
+  `snapshot`, and what it was before brando_225, brando_234 and brando_262, each alone and
+  together: for comparing with a digest recorded by then.
+  """
+  def earlier(snapshot) do
+    for snapshot <- [snapshot, with_plain_instructions(snapshot)],
+        snapshot <- [snapshot, with_html_vars(snapshot)],
+        snapshot <- [snapshot, with_repeated_keys(snapshot)],
+        do: snapshot
+  end
+
+  # Each var that brando_262 can have named `key__2` under the `key` of the one after it again
+  defp with_repeated_keys(%{"vars" => vars} = map) when is_list(vars) do
+    keys = Enum.map(vars, & &1["key"])
+
+    original = fn key ->
+      original = String.replace(key || "", ~r/__\d+\z/, "")
+      if original in keys, do: original, else: key
+    end
+
+    vars = Enum.map(vars, &Map.update!(&1, "key", original))
+    map |> Map.delete("vars") |> with_repeated_keys() |> Map.put("vars", vars)
+  end
+
+  defp with_repeated_keys(map) when is_map(map) and not is_struct(map),
+    do: Map.new(map, fn {key, value} -> {key, with_repeated_keys(value)} end)
+
+  defp with_repeated_keys(list) when is_list(list), do: Enum.map(list, &with_repeated_keys/1)
+  defp with_repeated_keys(other), do: other
 
   @doc """
   `value` (a definition or a snapshot of blocks) with each var's
@@ -181,6 +212,7 @@ defmodule Brando.Content.Transfer.Contracts do
 
   def defaults(params, module) do
     vars = Enum.map(module.vars || [], &(&1 |> Brando.Color.clear_invalid_var() |> FollowLinkDefault.put()))
+    params = Map.update!(params, "vars", &VarGuard.defined_keys(&1, vars))
 
     Enum.reduce([{"refs", "name", module.refs}, {"vars", "key", vars}], params, fn {field, key, definitions}, acc ->
       existing = acc[field]

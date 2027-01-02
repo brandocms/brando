@@ -63,6 +63,7 @@ defmodule Brando.TwoArticleEditors do
     params = Map.put(params, "source", to_string(join))
     block = %Block{} |> Block.recursive_block_changeset(params, c.user) |> Repo.insert!()
     Repo.insert!(struct!(join, entry_id: article.id, block_id: block.id, sequence: sequence))
+    block
   end
 
   # A block with one text, in the ref `ref` of its module
@@ -84,8 +85,12 @@ defmodule Brando.TwoArticleEditors do
   @doc "Adds the root `params` to the article, seen in both views."
   def add_root!(c, params) do
     insert_root!(c, c.article, 3, params)
+    show_root(c, params["uid"])
+  end
+
+  defp show_root(c, uid) do
     EditSession.sync_saved(c.article)
-    for view <- [c.a, c.b], do: await(fn -> has_element?(view, "#entry_block_form-#{params["uid"]}") end)
+    for view <- [c.a, c.b], do: await(fn -> has_element?(view, "#entry_block_form-#{uid}") end)
   end
 
   @doc """
@@ -100,7 +105,9 @@ defmodule Brando.TwoArticleEditors do
       c.user |> ProposalFixtures.module!("Photos", "{{ photo }}", vars: named) |> ProposalFixtures.one_key!("photo")
 
     vars = for {photo, n} <- Enum.with_index(photos), do: Map.put(photo, "sequence", n)
-    add_root!(c, %{"uid" => "photos", "type" => "module", "module_id" => module.id, "vars" => vars})
+    params = %{"uid" => "photos", "type" => "module", "module_id" => module.id, "vars" => vars}
+    c |> insert_root!(c.article, 3, params) |> ProposalFixtures.one_key!("photo")
+    show_root(c, "photos")
     for _ <- 1..2, do: Factory.insert(:image, creator_id: c.user.id, status: :processed).id
   end
 

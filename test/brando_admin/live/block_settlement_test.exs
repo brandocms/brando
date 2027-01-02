@@ -395,6 +395,9 @@ defmodule BrandoAdmin.BlockSettlementTest do
               "multi" => true,
               "children" => children
             })
+
+      Block |> Repo.get_by!(uid: "pair") |> Fixtures.one_key!("photo")
+      EditSession.sync_saved(c.article)
     end
 
     defp pick_in_row(view, index, image) do

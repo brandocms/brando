@@ -7,6 +7,8 @@ defmodule BrandoAdmin.BlockTableRowsTest do
   import Brando.Test.Combinations
 
   alias Brando.Content.Block
+  alias Brando.Content.TableRow
+  alias Brando.Content.Var
   alias Brando.EditSessionEditors
   alias Brando.Pages.Page
 
@@ -14,7 +16,7 @@ defmodule BrandoAdmin.BlockTableRowsTest do
     template = Repo.insert!(%Brando.Content.TableTemplate{uid: Brando.Utils.generate_uid(), name: "Person List"})
 
     for {key, n} <- Enum.with_index(~w(name role)) do
-      Repo.insert!(%Brando.Content.Var{
+      Repo.insert!(%Var{
         type: :string,
         key: key,
         label: %{"en" => String.capitalize(key)},
@@ -70,6 +72,19 @@ defmodule BrandoAdmin.BlockTableRowsTest do
     assert saved_names(c.page) == ["Alice", "Bob", "Charlie"]
   end
 
+  # Each cell's field goes by the key
+  test "a table whose cells were stored with one key opens once its block is saved", c do
+    [%{block: %{id: id}}] = EditSessionEditors.rows(c.page)
+    row = Repo.insert!(%TableRow{block_id: id, sequence: 0, sync_uid: "row"})
+    cell = %Var{type: :string, key: "name", label: %{"en" => "Name"}, table_row_id: row.id}
+    for {value, place} <- [{"First", 0}, {"Last", 1}], do: Repo.insert!(%{cell | value: value, sequence: place})
+
+    [%{block: block}] = EditSessionEditors.rows(c.page)
+    block |> Block.recursive_block_changeset(%{"description" => "Saved"}, c.current_user) |> Repo.update!()
+    view = open(c)
+    for value <- ~w(First Last), do: assert(has_element?(view, ~s|input[name*="[table_rows]"][value="#{value}"]|))
+  end
+
   # As a site's own code can have copied one
   test "two rows with one sync uid are each saved with what was typed in them, and one is taken out alone", c do
     view = open(c)
@@ -80,7 +95,7 @@ defmodule BrandoAdmin.BlockTableRowsTest do
     end
 
     save(view)
-    Repo.update_all(Brando.Content.TableRow, set: [sync_uid: "same"])
+    Repo.update_all(TableRow, set: [sync_uid: "same"])
 
     ids = fn ->
       for %{block: block} <- EditSessionEditors.rows(c.page), row <- block.table_rows, do: {row.id, names([row])}

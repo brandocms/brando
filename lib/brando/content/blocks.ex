@@ -19,6 +19,7 @@ defmodule Brando.Content.Blocks do
   alias Brando.Content.RenderState
   alias Brando.Content.Var
   alias Brando.Content.Var.FollowLinkDefault
+  alias Brando.Content.VarGuard
   alias Brando.Repo
   alias Brando.RichText
   alias Brando.Tracing
@@ -85,7 +86,7 @@ defmodule Brando.Content.Blocks do
       block_identifiers: [],
       table_rows: []
     })
-    |> Changeset.put_assoc(:vars, remove_pk_from_vars(module.vars))
+    |> Changeset.put_assoc(:vars, module.vars |> remove_pk_from_vars() |> VarGuard.own_keys())
     |> Changeset.put_assoc(:refs, new_module_refs(module.refs))
     |> Map.put(:action, :insert)
   end
@@ -2124,11 +2125,13 @@ defmodule Brando.Content.Blocks do
     current_vars = Changeset.get_assoc(changeset, :vars)
     current_var_keys = Enum.map(current_vars, &Changeset.get_field(&1, :key))
 
-    missing_var_keys = module_var_keys -- current_var_keys
-
+    # Of two with one key the last one prints
     missing_vars =
       module_vars
-      |> Enum.filter(&(&1.key in missing_var_keys))
+      |> Enum.reject(&(&1.key in current_var_keys))
+      |> Enum.reverse()
+      |> Enum.uniq_by(& &1.key)
+      |> Enum.reverse()
       |> remove_pk_from_vars()
       |> Enum.map(&Changeset.change/1)
       |> Enum.map(&%{&1 | action: :insert})
