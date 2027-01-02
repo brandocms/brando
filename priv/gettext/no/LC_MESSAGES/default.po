@@ -22914,6 +22914,11 @@ msgstr "Oppføringen kunne ikke flyttes. Last inn kalenderen på nytt og prøv i
 msgid "The entry could not be read."
 msgstr "Oppføringen kunne ikke leses."
 
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "The entry could not be saved. What you have written is still in the form."
+msgstr "Oppføringen kunne ikke lagres. Det du har skrevet, er fortsatt i skjemaet."
+
 #: lib/brando_admin/live/sites/seo_live.ex
 #, elixir-autogen, elixir-format
 msgid "The entry fields a generated description is written from. Block fields are read from the last rendered version of the entry."

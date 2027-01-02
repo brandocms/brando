@@ -39,6 +39,7 @@ defmodule Brando.EditSession.Recovery do
   alias Brando.Drafts.Params
   alias Brando.Drafts.RecoveryDraft
   alias Brando.Drafts.RecoveryEdit
+  alias Brando.EditSession.Entry
   alias Brando.EditSession.Rows
   alias Brando.EditSession.Text
 
@@ -619,16 +620,10 @@ defmodule Brando.EditSession.Recovery do
 
   @doc "The address of a register."
   @spec address(atom() | tuple()) :: address()
-  def address({kind, list, row, name}) when kind in [:member, :order, :leaf],
-    do: ["rows", to_string(kind)] ++ plain(list) ++ List.wrap(row) ++ leaf(name)
-
-  def address({field, language}), do: [to_string(field), language]
-  def address(field), do: [to_string(field)]
+  def address({kind, _, _, _} = key) when kind in [:member, :order, :leaf], do: ["rows" | Entry.path(key)]
+  def address(key), do: Entry.path(key)
 
   defp plain(list), do: Enum.map(list, &to_string/1)
-  defp leaf(nil), do: []
-  defp leaf({column, language}), do: [to_string(column), language]
-  defp leaf(column), do: [to_string(column)]
 
   defp value(rows, {:member, _, _, _} = key, field, author) do
     case field.value do

@@ -27,7 +27,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
   """
   @spec input_path([String.t()], [map()], Ops.params()) :: {:ok, [Authors.step()], Ops.field_path()} | :error
   def input_path(path, rows, params) do
-    with [first | _] = path when first not in @not_typed <- block_path(path),
+    with [first | _] = path when first not in @not_typed <- Authors.in_block(path),
          false <- first in Ops.not_input(),
          address when address != :error <- named(path, List.wrap(rows), with_empty_captions(params), []),
          true <- picked?(address, params),
@@ -153,7 +153,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
   """
   @spec list_path(map(), Ops.params()) :: {:ok, [Authors.step()], Ops.field_path()} | :error
   def list_path(%{path: path, rows: rows, list: {list, _drawn}}, params) do
-    with above when above != :error <- path |> block_path() |> Enum.drop(-1) |> named(List.wrap(rows), params, []),
+    with above when above != :error <- path |> Authors.in_block() |> Enum.drop(-1) |> named(List.wrap(rows), params, []),
          {:ok, op_path} <- Settlement.path(above ++ [list], params),
          do: {:ok, above ++ [list], op_path},
          else: (_ -> :error)
@@ -252,13 +252,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
 
   @doc "The same for an input of a block that isn't there, by the names the page has for its rows."
   def apart(field, uid, %{list: {list, _drawn}} = input) do
-    address = (input.path |> block_path() |> Enum.drop(-1) |> page_address(List.wrap(input.rows))) ++ [list]
+    address = (input.path |> Authors.in_block() |> Enum.drop(-1) |> page_address(List.wrap(input.rows))) ++ [list]
     value = %{"fields" => [rows_left(input, address, %{})], "module" => %{}}
     {["blocks", to_string(field), uid], value, %{Recovery.stream(input.stamp.stream, address) => input.stamp.sequence}}
   end
 
   def apart(field, uid, input) do
-    apart(field, uid, page_address(block_path(input.path), List.wrap(input.rows)), input, %{})
+    apart(field, uid, page_address(Authors.in_block(input.path), List.wrap(input.rows)), input, %{})
   end
 
   @doc "What `apart` gave for one input and for a later one in the same block, as one value."
@@ -270,10 +270,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.PageInput do
   end
 
   def join(_held, value), do: value
-
-  # A root's inputs are in its entry block's
-  defp block_path(["block" | [_ | _] = path]), do: path
-  defp block_path(path), do: path
 
   defp page_address([key, index | rest], [%{} = names | rows]) do
     with {_, ""} <- Integer.parse(index),

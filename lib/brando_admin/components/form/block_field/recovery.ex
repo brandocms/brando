@@ -39,6 +39,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   Pure: the callers read the rows.
   """
 
+  alias Brando.Content.BlockIdentity
   alias Brando.Content.IdentifierMetas
   alias Brando.Drafts.Params
   alias Brando.EditSession.Recovery
@@ -60,7 +61,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   def saved_parts(_rows, authors) when authors == %{}, do: %{}
 
   def saved_parts(rows, authors) do
-    for {uid, block} <- saved_blocks(rows, Map.keys(authors)), into: %{} do
+    for {uid, block} <- rows |> BlockIdentity.index() |> Map.take(Map.keys(authors)), into: %{} do
       params = Ops.block_params(block)
 
       parts =
@@ -76,14 +77,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     value = saved_part(params, address)
     %{base: checksum(address, value), was: row_names(value, address), id: variable_id(params, address)}
   end
-
-  defp saved_blocks(rows, uids) do
-    uids = MapSet.new(uids)
-    for entry_block <- rows, block <- tree(entry_block.block), MapSet.member?(uids, block.uid), do: {block.uid, block}
-  end
-
-  defp tree(%{children: [_ | _] = children} = block), do: [block | Enum.flat_map(children, &tree/1)]
-  defp tree(block), do: [block]
 
   defp saved_part(params, address) do
     case Ops.fetch_part(params, address) do
@@ -268,12 +261,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   def changed({:set_fields, uid, changes, _rev}), do: for({path, _value} <- changes, do: {uid, block_address(path)})
   def changed(_op), do: []
 
-  defp block_address(path) do
-    case Authors.address(path) do
-      ["block" | [_ | _] = address] -> address
-      address -> address
-    end
-  end
+  defp block_address(path), do: path |> Authors.address() |> Authors.in_block()
 
   @doc "What a page's `stream` is called for the field at `address`, in the store too."
   @spec stream(String.t(), [Authors.step()]) :: String.t()
@@ -291,6 +279,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     [now, was] = for blocks <- [state, base], do: siblings(blocks, state.parents[uid])
     uid in was and Ops.neighbours(now, uid) == Ops.neighbours(was, uid) and now -- (now -- was) == was -- (was -- now)
   end
+
+  @doc "Whether the field `part` of the block `uid` is what was `saved` there (`saved_parts/2`)."
+  @spec as_saved?(Ops.t(), Ops.uid(), term(), map() | nil) :: boolean()
+  def as_saved?(state, uid, [_ | _] = part, %{parts: parts}), do: set_back?(part, diff(state, uid), parts, false)
+  def as_saved?(_state, _uid, _part, _saved), do: false
 
   defp set_back?(:place, _diff, _saved, in_place?), do: in_place?
 
@@ -576,7 +569,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   @spec without_missing_media(%{optional(Ops.uid()) => map()}, [struct()], (struct() | nil, map() -> {map(), list()})) ::
           {%{optional(Ops.uid()) => map()}, [{Ops.uid(), {list(), atom()}}]}
   def without_missing_media(values, rows, filter) do
-    saved = Map.new(saved_blocks(rows, Map.keys(values)))
+    saved = BlockIdentity.index(rows)
 
     Enum.reduce(values, {values, []}, fn {uid, value}, {values, missing} ->
       {value, gone} = in_block(value, saved[uid], filter)
@@ -658,8 +651,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   # With the field as it is once the ops are made
   defp make_again(values, rows, now, opts) do
     ctx = %{
-      saved:
-        Map.new(saved_blocks(rows, Enum.flat_map(values, fn {uid, value} -> [uid | Map.keys(value["left"] || %{})] end))),
+      saved: BlockIdentity.index(rows),
       account: opts[:account],
       unasked?: opts[:unasked] == true,
       removed: for({uid, _value} = edit <- values, removal?(edit), do: uid)
@@ -686,7 +678,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
           optional(Ops.uid()) => map()
         }
   def left_of(values, rows, %Ops{} = now, account),
-    do: left_of(values, now, %{account: account, saved: Map.new(saved_blocks(rows, Map.keys(values)))})
+    do: left_of(values, now, %{account: account, saved: BlockIdentity.index(rows)})
 
   defp left_of(values, now, ctx) do
     for {uid, value} <- values, left = missing(value, uid, now, ctx), left != %{}, into: %{} do
@@ -697,7 +689,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   @doc "The blocks `uids` as `now` has them, on its saved `rows`: their params."
   @spec shown(Ops.t(), [struct()], [Ops.uid()]) :: %{optional(Ops.uid()) => Ops.params()}
   def shown(%Ops{} = now, rows, uids) do
-    ctx = %{saved: Map.new(saved_blocks(rows, uids))}
+    ctx = %{saved: BlockIdentity.index(rows)}
     for uid <- uids, Ops.known?(now, uid), into: %{}, do: {uid, uid |> there(now, ctx) |> elem(2)}
   end
 

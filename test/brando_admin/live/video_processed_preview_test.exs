@@ -170,7 +170,7 @@ defmodule BrandoAdmin.VideoProcessedPreviewTest do
   end
 
   defp session(page) do
-    pid = EditSession.whereis(EditSession.ref(Page, page.id, page.language))
+    pid = EditSession.whereis(EditSession.ref(Page, page.id))
     {:ok, %{rev: rev, state: state}} = EditSession.fetch(pid, :blocks)
     {rev, state}
   end

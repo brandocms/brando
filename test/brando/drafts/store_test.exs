@@ -313,6 +313,20 @@ defmodule Brando.Drafts.StoreTest do
       assert {:error, :closed} = store(mine, [edit("title", "A", 12)], moved: moved)
     end
 
+    test "a draft is let go by the session that has taken it, and by no other", c do
+      store(c.draft, [edit("title", "A", 1)])
+      [offer] = Drafts.Store.offers(identity(c.draft))
+      [mine, theirs] = for _ <- 1..2, do: Ecto.UUID.generate()
+      {:ok, taken} = Drafts.take(offer, mine)
+      {:ok, _} = Drafts.take(taken, theirs)
+
+      :ok = Drafts.let_go([offer.id], mine)
+      assert header(c.draft).writer == theirs
+      :ok = Drafts.let_go([offer.id], theirs)
+      refute header(c.draft).writer == theirs
+      assert values(c.draft) == %{"title" => "A"}
+    end
+
     test "discarding is for good, and only of what was shown", c do
       store(c.draft, [edit("title", "A", 1)])
       [offer] = Drafts.Store.offers(identity(c.draft))

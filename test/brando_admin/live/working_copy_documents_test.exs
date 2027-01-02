@@ -37,8 +37,6 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   #     edited the copy: a tab only showed it, or the process of a page that was left had
   #     it. Nobody can bring the block back then, and its editor is told. One that the
   #     revision only has in another place can be there again when the copy is opened anew;
-  #   * of a gallery's titles a copy has all of its own once one is typed there, also where a
-  #     colleague saves another in the entry;
   #   * after a write, an order somebody had not saved can be any. So can a copy's, once
   #     a colleague has saved another;
   #
@@ -160,9 +158,16 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
      [{:ann, :revision, 1}, {:bob, :close}, {:ann, :offline, :noticed}, {:ann, :online}]},
     {:article, "a copy is over in every tab when a revision is activated from it",
      [{:ann, :revision, 1}, {:ann2, :beside}, {:ann2, :claim}, {:ann2, :activate, 2}, {:ann2, :type, 1, :heard}]},
+    {:article, "what somebody has typed and taken back is the revision's that is activated",
+     [{:ann, :type_back, 1}, {:ann, :type_back, "title"}, {:bob, :activate, 2}]},
+    {:article, "it is a copy's that is saved",
+     [{:ann, :revision, 2}, {:bob, :type_back, 1}, {:bob, :type_back, "title"}, {:ann, :save}]},
     {:boxes, "a container that comes back for one of its blocks has the others of the stored one",
      [{:ann, :save}, {:ann, :revision, 3}, {:ann, :type, 5, :heard}, {:bob, :open}, {:bob, :activate, 1}] ++
        [{:bob, :save}, {:ann, :save}]},
+    {:boxes, "it has them at once when the same save takes the one out and brings the other",
+     [{:ann, :close}, {:ann2, :open}, {:ann2, :save}, {:ann2, :revision, 2}, {:bob, :follow}, {:ann2, :save}] ++
+       [{:ann2, :revision, 3}, {:server, :answers}, {:bob, :type, 4, :heard}, {:ann2, :save}]},
     {:boxes, "what such a container has from the stored one is shown as it was saved last",
      [{:bob, :save, {:ann, :save, 1}}, {:ann, :activate, 1}, {:ann, :revision, 4}, {:source, :grows}] ++
        [{:bob, :type_on, {7, :grows}, :save}, {:bob, :save}]},
@@ -450,6 +455,9 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
      [{:source, :cuts, :unheard}, {:bob, :type, "cell2", :unheard}, {:crash, :entry}]},
     {"what was typed in a row that the source took out is in the draft when its editor types on in a new session",
      [{:bob, :type, "cell2", :heard}, {:source, :cuts}, {:ann, :save}, {:crash, :entry}, {:bob, :type, 1, :heard}]},
+    {"what was typed in a row that is gone is on offer once the rest of its draft was restored, in a new session too",
+     [{:ann, :type, "cell2", :heard}, {:source, :cuts}, {:ann, :revision, 4}, {:bob, :follow}, {:ann, :save}] ++
+       [{:ann, :type, 1, :heard}, {:ann, :restore}, {:crash, :entry}]},
     {"what a colleague has translated and saved stays when that is announced during a save",
      [{:source, :quotes}, {:ann, :save, {:bob, :save, "quote1"}}]},
     {"a field that somebody has saved as it was is the source's when another is typed in",
@@ -471,6 +479,9 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
      [{:ann, :type_on, {"title", :renames}, :crash}, {:ann, :type_on, {2, :changes}, :crash}, {:bob, :save}]},
     {"a title that a saved copy takes back is the source's, where nobody has translated it",
      [{:ann, :save}, {:source, :renames}, {:ann, :type, "title", :heard}, {:ann, :revision, 3}, {:ann, :save}]},
+    {"what somebody has typed and taken back is the source's when that changes it",
+     [{:ann, :type_back, 1}, {:ann, :type_back, "title"}, {:ann, :type_back, "quote1"}] ++
+       [{:source, :changes}, {:source, :renames}, {:source, :quotes}]},
     {"a text in a block that a colleague's copy has taken out is its translation when it is back and saved",
      [{:ann, :revision, 3}, {:bob, :save}, {:ann, :type, 3, :heard}, {:bob, :follow}, {:bob, :save}, {:ann, :save}]},
     {"it is also when the page was loaded again and the session has begun again meanwhile",
@@ -1236,8 +1247,9 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
   defp act(_w, _who, %{online?: false}, _action, _how), do: nil
 
-  # Somebody types something, and what was there again. That is theirs until a save: it can
-  # stay where something else comes.
+  # Somebody types something, and what was there again. Where that is what is stored it is
+  # nobody's. What a pending version has there is theirs until a save: it can stay where
+  # something else comes.
   defp act(w, who, tab, :type_back, part) do
     with :entry <- w.shows[who],
          {place, form, path} when not is_map_key(w.ops, place) <- input(w, who, part),
@@ -1245,7 +1257,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
       was = w |> shown(who) |> value(place)
       tab = Enum.reduce(["nothing", was], tab, &EditorTab.type(&2, form, path, &1))
       w = let_go(w, fn _text, typed -> {typed.by, typed.of, typed.part} == {owner(who), :entry, place} end)
-      w = %{w | focus: Map.delete(w.focus, who), unsure: [{place, was} | w.unsure]}
+      unsure = if value(w.saved, place) == was, do: w.unsure, else: [{place, was} | w.unsure]
+      w = %{w | focus: Map.delete(w.focus, who), unsure: unsure}
       put_tab(w, who, EditorTab.blur(tab))
     else
       _ -> nil
@@ -1582,37 +1595,23 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     Map.merge(copy, %{own: own(w, number), before: w.saved, moved?: false, same: [], perhaps: []})
   end
 
-  # What a revision has otherwise than the entry. The titles in a gallery are one there. A
-  # block that the entry of a translation has lost, or has got again since, is its own.
+  # What a revision has otherwise than the entry. A block that the
+  # entry of a translation has lost, or has got again since, is its own.
   defp own(w, number) do
     %{uids: uids} = revision = w.revisions[number]
     back = if w.c.kind == :translation, do: for(uid <- uids, uid not in w.saved_uids, do: {:text, name(uid)}), else: []
-    w.saved |> diff(revision) |> Map.merge(Map.new(back, &{&1, value(revision, &1)})) |> with_gallery(revision)
-  end
-
-  defp with_gallery(own, document) do
-    shots = for shot <- @shots, do: {:field, shot}
-
-    if Enum.any?(shots, &is_map_key(own, &1)),
-      do: Map.merge(Map.new(shots, &{&1, value(document, &1)}), own),
-      else: own
+    w.saved |> diff(revision) |> Map.merge(Map.new(back, &{&1, value(revision, &1)}))
   end
 
   defp edited(w, who, part, value) do
     case w.shows[who] do
       :entry -> put_in(w.ops[part], op(w, value))
-      copy -> update_in(w.copies[copy], &in_copy(&1, document(w, copy), part, value))
+      copy -> update_in(w.copies[copy], &in_copy(&1, part, value))
     end
   end
 
-  defp in_copy(copy, document, part, value) do
-    own = with_gallery(Map.put(copy.own, part, value), document)
-
-    own_now =
-      if match?({:field, shot} when shot in @shots, part), do: for(shot <- @shots, do: {:field, shot}), else: [part]
-
-    %{copy | own: own, same: copy.same -- own_now, typed?: true}
-  end
+  defp in_copy(copy, part, value),
+    do: %{copy | own: Map.put(copy.own, part, value), same: List.delete(copy.same, part), typed?: true}
 
   defp typed(w, who, part, value) do
     of = w.shows[who]
