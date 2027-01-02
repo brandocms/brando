@@ -46,7 +46,7 @@ export default (app) => ({
       // change on blur must not advance the identity of an earlier input.
       if (type === 'change' && inputSeen.delete(target)) {
         // LiveView and a card can send the text once more here
-        if (this.draftRecovery?.apart(target)) event.stopPropagation()
+        if (this.draftRecovery?.settled(target)) event.stopPropagation()
         return
       }
       if (type === 'input') inputSeen.add(target)
@@ -72,7 +72,7 @@ export default (app) => ({
     this.el.brandoShow = (...args) => this.draftRecovery.show(...args)
     // A rich text's own push of its form (`commitInput` in hooks/TipTap)
     this.el.brandoSent = input => this.draftRecovery.sent(input)
-    this.el.brandoApart = input => this.draftRecovery.apart(input)
+    this.el.brandoSettled = input => this.draftRecovery.settled(input)
     // A card's push of what was typed in it (hooks/TransformerFields), which `params` has:
     // the server can have drawn another text in the input since
     this.el.brandoPush = (inputs, params) => {

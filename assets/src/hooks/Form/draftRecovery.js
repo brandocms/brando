@@ -1,7 +1,7 @@
 import { draw } from '../../Presence/drawn.js'
 import pendingInputs from '../../Presence/pending.js'
 import { TEXTS } from '../../Presence/plainText.js'
-import { giveBack, inUse, leave, note, noted, own, typedSince } from '../../Presence/theirs.js'
+import { giveBack, inUse, leave, note, own, typedSince } from '../../Presence/theirs.js'
 import { forget, moved, unstoredOn } from '../../Presence/unstored.js'
 import { flushChanges } from './saveForm.js'
 
@@ -299,8 +299,8 @@ export default function draftRecovery(hook) {
       buffer.typed(input, stamp, hook.$form.elements.namedItem('__entry_draft')?.value ?? null)
       showPending()
     },
-    // The server has kept what is in `input` apart from the entry, with nothing typed since
-    apart: input => enabled() && buffer.settled(input) && noted(input),
+    // The server has all that was typed in `input`, a text. It can have another's there since.
+    settled: input => enabled() && isText(input) && buffer.settled(input),
     // The server has `value` in the input that its editor is in. What it has from before
     // the last they typed is no one's: a block isn't drawn with that once it has it.
     // `noted`: it had another than theirs there already.

@@ -720,7 +720,6 @@ test('a rich text of the entry follows the server once it is stored, and no long
   stored()
   draw('by Bo, and on and on')
   assert.equal(text.value, 'by Ann again')
-  assert.equal(e.recovery.apart(text), true)
 })
 
 // The entry and a revision of it opened as a working copy have the same form and path

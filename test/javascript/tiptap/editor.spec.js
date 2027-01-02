@@ -284,6 +284,27 @@ test('list input rules, Tab and Shift-Tab use one ProseMirror runtime', async ({
   expect(await page.evaluate(() => harness.errors)).toEqual([])
 })
 
+// A colleague's text can be on its way to one that its editor has only been in
+test('a text with footnotes that nobody has typed in goes nowhere when it is left', async ({ page }) => {
+  await setup(page, { content: '<p>Oslo</p>' })
+  await page.evaluate(() => {
+    const root = document.getElementById('fixture')
+    root.setAttribute('phx-hook', 'Brando.Form')
+    window.stored = true
+    root.brandoSettled = () => window.stored
+    root.addEventListener('input', () => { window.stored = false }, true)
+  })
+  const visit = async typed => {
+    await page.locator('.ProseMirror').click()
+    if (typed) await page.keyboard.type(typed)
+    await page.getByRole('button', { name: 'After editor', exact: true }).focus()
+    await expect(page.locator('.ProseMirror')).not.toBeFocused()
+    return page.evaluate(() => harness.current.sent.filter(({ name }) => name === 'commit_tiptap').length)
+  }
+  expect(await visit()).toBe(0)
+  expect(await visit('Ski ')).toBe(1)
+})
+
 test('restrictions gate shortcuts/commands while preserving legacy HTML', async ({ page }) => {
   await setup(page, { extensions: 'p|bold', content: '<h6>Legacy heading</h6><blockquote><p>Old quote</p></blockquote><p><u>Underlined</u></p>' })
   expect(await html(page)).toContain('<h6>Legacy heading</h6>')

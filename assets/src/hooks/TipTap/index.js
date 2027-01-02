@@ -200,13 +200,16 @@ export default app => ({
         // leaving the editor must flush it: otherwise a click on Done, Duplicate
         // or Add is answered first and the late change re-casts the form from
         // params that predate it. LiveView sends a pending debounce on the
-        // input's blur event, and does nothing when none is pending.
+        // input's blur event, and does nothing when none is pending. One that is
+        // committed here is not when the server has all that was typed in it: it can
+        // have another's by now.
         //
         // An entry's rich text field then tells the form it was left, as
         // `FieldBase` does for other inputs: that releases the field the other
         // editors see locked.
         onBlur: () => {
-          if (this.el.dataset.footnotes === 'true' || this.el.closest('.block-slot-drawer')) this.commitInput()
+          const commits = this.el.dataset.footnotes === 'true' || this.el.closest('.block-slot-drawer')
+          if (commits && !this.el.closest('[phx-hook="Brando.Form"]')?.brandoSettled?.(this._input)) this.commitInput()
           else this._input.dispatchEvent(new Event('blur'))
           const entryForm = this.el.dataset.tiptapType === 'rich_text' && !this.el.closest('[data-block-uid]') && this.el.closest('.brando-form')
           if (entryForm) this.pushEventTo(entryForm, 'blur', { field: this._field })
@@ -530,8 +533,7 @@ export default app => ({
     this.el.addEventListener('brando:tiptap:clear', this._clearListener)
     this.el.addEventListener('brando:tiptap:ai', this._aiListener)
     this.el.addEventListener('brando:tiptap:activate', this._activateListener)
-    // Another editor's value, taken when this editor left (see
-    // initializeLiveSocket.js): show what the input now holds.
+    // Another editor's value (`Form/draftRecovery.js`): show what the input now holds.
     this._syncListener = () => this.replaceContent()
     this.el.addEventListener('brando:tiptap:sync', this._syncListener)
     this.el.addEventListener('compositionend', this._compositionEnd)
@@ -603,12 +605,9 @@ export default app => ({
     if (this._collaboration || this._input.brandoText || this._unsupported) { onCommitted(); return }
     const input = this._input, form = input?.form
     if (!form || !this._editor || this._destroyed) return
-    const page = form.closest('[phx-hook="Brando.Form"]')
-    // It is left with what the server has refused, and would go in over the other one now
-    if (page?.brandoApart?.(input)) { onCommitted(); return }
     input.dispatchEvent(new CustomEvent(ONE_INPUT, { bubbles: true }))
     const fields = Array.from(new FormData(form)).filter(([, value]) => typeof value === 'string')
-    const typed = page?.brandoSent?.(input)
+    const typed = form.closest('[phx-hook="Brando.Form"]')?.brandoSent?.(input)
     if (typed) fields.push(['__entry_typed', JSON.stringify(typed)])
     const answer = new Promise(resolve => {
       this.pushEditorEvent('commit_tiptap', { form: new URLSearchParams(fields).toString(), target: input.name.match(/[^\[\]]+/g) }, reply => {
