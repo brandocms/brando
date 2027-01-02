@@ -11,10 +11,12 @@ defmodule Brando.Content.ModuleSyncRaceTest do
   alias Brando.Content.Block
   alias Brando.Content.BlockPreloads
   alias Brando.Content.Blocks
+  alias Brando.Content.StaleBlocks
   alias Brando.Content.Var
   alias Brando.Factory
   alias Brando.Pages.Page
   alias Brando.ProposalFixtures
+  alias Brando.Revisions
   alias BrandoIntegration.Repo
   alias Ecto.Adapters.SQL.Sandbox
 
@@ -62,6 +64,18 @@ defmodule Brando.Content.ModuleSyncRaceTest do
     refute Repo.get!(Block, c.block_id).active
   end
 
+  test "Resolve blocks as a save of an entry with one of them", c do
+    Repo.insert!(%Var{block_id: c.block_id, type: :string, key: "gone", label: "Gone", sequence: 2})
+    Repo.update_all(from(b in Block, where: b.id == ^c.block_id), set: [module_version: 0])
+    resolve = fn -> StaleBlocks.apply(c.module.id, %{{:var, "gone"} => :drop}, c.user) end
+
+    resolved = pause(resolve, ~s|ORDER BY c0."id" FOR UPDATE|)
+    saved = waiter(fn -> save_entry(c) end)
+    assert {:ok, %{changed: [_block]}} = resume(resolved)
+    assert {:ok, _page} = Task.await(saved, 30_000)
+    assert keys(c) == ~w(title added)
+  end
+
   # A save writes the blocks in their new order, and a module's goes by their IDs
   test "a save of an entry that only moves blocks as one of their module", c do
     c = container!(c)
@@ -70,6 +84,22 @@ defmodule Brando.Content.ModuleSyncRaceTest do
     moved = pause(fn -> save_entry(c, %{"children" => children}) end, ~s|UPDATE "content_blocks" SET "sequence"|)
     synced = waiter(fn -> Blocks.sync_blocks(c.block_ids, c.module.id) end)
     assert {:ok, _page} = resume(moved)
+    assert Enum.sort(Task.await(synced, 30_000)) == c.block_ids
+    assert Repo.all(from(b in Block, where: b.id in ^c.block_ids, order_by: b.sequence, select: b.id)) == [second, first]
+  end
+
+  test "a restore of blocks in another order as one of their module", c do
+    c = container!(c)
+    [first, second] = c.block_ids
+    order = &for {id, place} <- Enum.with_index(&1), do: %{"id" => id, "sequence" => place}
+    {:ok, _page} = save_entry(c, %{"children" => order.([second, first])})
+    {:ok, %{revision: revision}} = Revisions.create_revision(load(c.page), c.user)
+    {:ok, _page} = save_entry(%{c | page: load(c.page)}, %{"children" => order.([first, second])})
+
+    restore = fn -> Revisions.set_entry_to_revision(Page, c.page.id, revision, c.user) end
+    restored = pause(restore, ~s|UPDATE "content_blocks" SET "sequence"|)
+    synced = waiter(fn -> Blocks.sync_blocks(c.block_ids, c.module.id) end)
+    assert {:ok, _page} = resume(restored)
     assert Enum.sort(Task.await(synced, 30_000)) == c.block_ids
     assert Repo.all(from(b in Block, where: b.id in ^c.block_ids, order_by: b.sequence, select: b.id)) == [second, first]
   end

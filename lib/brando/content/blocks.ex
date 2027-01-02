@@ -2297,15 +2297,9 @@ defmodule Brando.Content.Blocks do
   @spec sync_written_blocks(changeset) :: changeset
   def sync_written_blocks(%Changeset{data: %schema{}} = changeset) do
     fields = written_block_fields(schema, changeset)
+    versions = lock_written_blocks(changeset)
 
-    roots =
-      for field <- fields,
-          entry_block <- Changeset.get_change(changeset, field),
-          do: Changeset.get_change(entry_block, :block)
-
-    versions = roots |> Enum.flat_map(&saved_ids/1) |> lock_blocks()
-
-    with [_ | _] = written <- Enum.flat_map(roots, &written_blocks/1),
+    with [_ | _] = written <- changeset |> written_roots() |> Enum.flat_map(&written_blocks/1),
          saved = saved_rows(written, versions),
          [_ | _] <- Enum.filter(written, &stale?(&1, saved)) do
       sync = &sync_stale(&1, saved)
@@ -2313,6 +2307,19 @@ defmodule Brando.Content.Blocks do
     else
       _ -> changeset
     end
+  end
+
+  @doc """
+  Locks the saved blocks that `changeset`, of an entry, changes, moves or deletes, by their
+  IDs, as whatever writes many of them does. Gives the module version each of them is at.
+  """
+  @spec lock_written_blocks(changeset) :: %{optional(integer()) => integer() | nil}
+  def lock_written_blocks(changeset), do: changeset |> written_roots() |> Enum.flat_map(&saved_ids/1) |> lock_blocks()
+
+  defp written_roots(%Changeset{data: %schema{}} = changeset) do
+    for field <- written_block_fields(schema, changeset),
+        entry_block <- Changeset.get_change(changeset, field),
+        do: Changeset.get_change(entry_block, :block)
   end
 
   defp written_block_fields(schema, changeset) do
@@ -2354,8 +2361,7 @@ defmodule Brando.Content.Blocks do
 
   defp saved_ids(_unchanged), do: []
 
-  # Locked for the same reason as in `sync_blocks_to/2`, and in the same order. Gives the
-  # module version each of them is at.
+  # Locked for the same reason as in `sync_blocks_to/2`, and in the same order
   defp lock_blocks(ids) do
     case Enum.reject(ids, &is_nil/1) do
       [] ->

@@ -310,6 +310,7 @@ defmodule Brando.Content.StaleBlocks do
 
   defp lock_blocks(module) do
     ids = Blocks.list_stale_block_ids(module)
+    BlockMoves.lock_entries(ids)
     Repo.all(from(b in Block, where: b.id in ^ids, order_by: b.id, select: b.id, lock: "FOR UPDATE"))
   end
 
