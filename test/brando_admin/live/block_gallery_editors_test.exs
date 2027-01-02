@@ -2,7 +2,9 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
   # A gallery in a block, with two editors in it at once and with replies that
   # come late: an upload, a click in a picker, a copy from the image editor. An
   # image is named by a letter; `aa` has one image twice.
-  use Brando.LiveCase, async: true
+  #
+  # Grouped, one at a time: applying a proposal takes the lock of the page tree.
+  use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1]
   import Brando.Test.Combinations
