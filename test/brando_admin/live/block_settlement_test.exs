@@ -336,6 +336,82 @@ defmodule BrandoAdmin.BlockSettlementTest do
       assert state(c.article).authors == %{}
     end
 
+    # Dragged to another row, a block has new variables in its form, without an ID to tell
+    # the two apart: they are one value there. The change to one of them from before has no
+    # place once that is set, and a save must not end the session over it
+    test "the session goes on after a save when a colleague picked before a drag, and somebody after it", c do
+      [first, second] = c.images
+      rows_with_photos(c)
+      pick_in_row(c.b, 0, first)
+      await(fn -> photos_in_row(c.a) == [first, nil] end)
+      drag(c.a, "pair", {"from", 0}, {"to", 0})
+      await(fn -> photos_in_row(c.a) == [first, nil] and state(c.article).parents["pair"] == "to" end)
+      pick_in_row(c.a, 1, second)
+      await(fn -> photos_in_row(c.b) == [first, second] end)
+      saved_by_both(c, [first, second])
+    end
+
+    test "what is picked in the block where it was, as somebody drags it and picks, is on offer", c do
+      [first, second] = c.images
+      rows_with_photos(c)
+      session = EditSession.whereis(EditSession.ref_for(c.article))
+      :sys.suspend(session)
+      drag(c.a, "pair", {"from", 0}, {"to", 0})
+      pick_in_row(c.a, 1, second)
+      pick_in_row(c.b, 0, first)
+      :sys.resume(session)
+      await(fn -> photos_in_row(c.b) == [nil, second] end)
+      saved_by_both(c, [nil, second])
+      assert inspect(edits(c.bob |> drafts() |> hd())) =~ "#{first}"
+    end
+
+    defp saved_by_both(c, photos) do
+      session = EditSession.whereis(EditSession.ref_for(c.article))
+
+      for view <- [c.a, c.b] do
+        save(view)
+        assert %{vars: vars, parent_id: parent} = Block |> Repo.get_by!(uid: "pair") |> Repo.preload(:vars)
+        assert {Enum.map(vars, & &1.image_id), parent} == {photos, Repo.get_by!(Block, uid: "to").id}
+        assert EditSession.whereis(EditSession.ref_for(c.article)) == session
+        assert state(c.article).authors == %{}
+      end
+
+      flush_all()
+      assert drafts(c.ann) == []
+    end
+
+    defp rows_with_photos(c) do
+      row = Fixtures.module!(c.user, "Row", "<section>{{ content }}</section>", multi: true)
+      %{module_id: module, vars: vars} = Block |> Repo.get_by!(uid: "photos") |> Repo.preload(:vars)
+      vars = for var <- vars, do: %{"type" => "image", "key" => var.key, "label" => "Photo", "sequence" => var.sequence}
+      pair = %{"uid" => "pair", "type" => "module_entry", "module_id" => module, "vars" => vars, "sequence" => 0}
+
+      for {uid, children} <- [{"from", [pair]}, {"to", []}],
+          do:
+            add_root!(c, %{
+              "uid" => uid,
+              "type" => "module",
+              "module_id" => row.id,
+              "multi" => true,
+              "children" => children
+            })
+    end
+
+    defp pick_in_row(view, index, image) do
+      form = "#child_block_form-pair"
+      path = ["child_block", "vars", to_string(index), "image_id"]
+      params = view |> render() |> form_params(form) |> put_in(path, to_string(image)) |> Map.put("_target", path)
+      view |> element(form) |> render_change(params)
+    end
+
+    defp photos_in_row(view) do
+      params = view |> render() |> form_params("#child_block_form-pair")
+
+      for n <- ~w(0 1),
+          id = get_in(params, ["child_block", "vars", n, "image_id"]),
+          do: if(id != "", do: String.to_integer(id))
+    end
+
     defp insert_photos(c) do
       module = Repo.get_by!(Block, uid: "photos").module_id
       blocks(c.a, event: "insert_block", sequence: 0, module_id: module)
@@ -708,6 +784,51 @@ defmodule BrandoAdmin.BlockSettlementTest do
       assert drafts(c.ann) == []
       name_row(a, 0, "Alice by Ann")
       assert %{"table" => %{"fields" => [%{"value" => "Alice by Ann"}]}} = stored_blocks(c.ann)
+    end
+
+    # Ann writes in a row, and Bob saves the entry without it
+    defp saved_without(c) do
+      name_row(c.a, 1, "Carol by Ann")
+      flush_all()
+      remove_row(c.b, "table", 1)
+      save(c.b)
+      await(fn -> has_element?(c.a, "[data-testid=taken-out] button", "Have a look") end)
+    end
+
+    # Each page begins the next with all it knows of
+    defp session_dies(c, views) do
+      ref = EditSession.ref_for(c.article)
+      old = EditSession.whereis(ref)
+      Process.exit(old, :kill)
+      await(fn -> EditSession.whereis(ref) not in [nil, old] end)
+      for view <- views, do: settle(view)
+    end
+
+    for others <- [:alone, :with_a_colleague] do
+      test "isn't offered again when the session dies after its author has discarded it (#{others})", c do
+        saved_without(c)
+        assert offered(c.a) =~ "Carol by Ann"
+        c.a |> element("[data-testid=draft-panel] button[phx-click=draft_discard]") |> render_click()
+        assert drafts(c.ann) == []
+        if unquote(others) == :alone, do: kill_live(c.b)
+
+        session_dies(c, if(unquote(others) == :alone, do: [c.a], else: [c.a, c.b]))
+        assert drafts(c.ann) == []
+        refute has_element?(c.a, "[data-testid=taken-out]")
+      end
+    end
+
+    test "is on offer still when the session dies before its author has answered, and they have gone on", c do
+      saved_without(c)
+      name_row(c.a, 0, "Alice by Ann")
+      flush_all()
+      session_dies(c, [c.a, c.b])
+      save(c.a)
+      flush_all()
+      ended(c, [c.a, c.b])
+      a = open(c.conn, c.article)
+      assert row_names(a) == ["Alice by Ann"]
+      assert offered(a) =~ "Carol by Ann"
     end
 
     for what <- [:row, :block] do

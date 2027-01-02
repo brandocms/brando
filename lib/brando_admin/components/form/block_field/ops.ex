@@ -2500,13 +2500,24 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     end
   end
 
-  @doc "The same for the rows at the addresses `gone` in the block `uid`, with `marks` in them."
+  @doc """
+  The same for the rows at the addresses `gone` in the block `uid`, with `marks` in them. One
+  that `was` doesn't have either, as its list has been set whole since, has nothing to keep: what
+  there was in it is in the list as it is.
+  """
   @spec put_rows_out(t(), t(), uid(), [[Authors.step()]], Authors.marks()) :: t()
   def put_rows_out(state, was, uid, gone, marks) do
     had = Authors.from_block(marks)
     before = Map.get(state.row_bins, uid, %{})
-    gone = for address <- gone, had_in(had, address, false) != %{}, do: {address, false}
-    bins = Enum.reduce(gone, before, &bin_row(&2, &1, own_diff(was, uid), had, %{author_id: nil}))
+    was = own_diff(was, uid)
+
+    gone =
+      for address <- gone,
+          had_in(had, address, false) != %{},
+          {:ok, _} <- [fetch_part(was, address)],
+          do: {address, false}
+
+    bins = Enum.reduce(gone, before, &bin_row(&2, &1, was, had, %{author_id: nil}))
     # What another operation of theirs had in the same row
     had = fn {key, bin} ->
       {key, if(old = before[key], do: %{bin | marks: Map.merge(old.marks, bin.marks)}, else: bin)}
@@ -2614,15 +2625,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # A value that is set in a row that is gone is set nowhere
   defp put_there({diff, removed} = before, path, value, root?, saved) do
     own = if root?, do: as_map(diff["block"]), else: diff
-    address = if path != :gone, do: List.delete(Authors.address(path), "block")
+    address = if path == :gone, do: [], else: List.delete(Authors.address(path), "block")
     if in_gone_row?(address, own, removed, saved), do: before, else: put_field(before, path, value, root?, saved)
   end
 
   # Whether what is at an address is in a row of a table that is gone, or for a picture or a
   # picked entry
-  defp in_gone_row?([{"table_rows", name}, _in_row | _below], diff, removed, saved) do
+  defp in_gone_row?([{"table_rows", name}, _in_row | _below] = address, diff, removed, saved) do
     rows = diff["table_rows"] || saved["table_rows"]
-    name in (removed || []) or (rows != nil and find_item(rows, name) == nil)
+    name in (removed || []) or (rows != nil and find_item(rows, name) == nil) or unnamed?(address, diff)
   end
 
   defp in_gone_row?([{"refs", _}, "data", "data", {"gallery_object_overrides", name}, _in_row | _] = address, diff, _, _) do
@@ -2636,7 +2647,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp in_gone_row?(["identifier_metas", entry, _field | _], diff, _removed, _saved),
     do: match?({:merge, %{^entry => change}} when change == :removed, diff["identifier_metas"])
 
-  defp in_gone_row?(_address, _diff, _removed, _saved), do: false
+  defp in_gone_row?(address, diff, _removed, _saved), do: unnamed?(address, diff)
+
+  # One of two variables with one key, in a list that has been set whole since their block
+  # moved: none there has its name
+  defp unnamed?(address, diff) do
+    with {above, [var, _in_var | _]} <- Enum.split_while(address, &(not match?({"vars", {"twin_id", _id}}, &1))),
+         {:ok, [_ | _]} <- fetch_part(diff, above ++ ["vars"]) do
+      fetch_part(diff, above ++ [var]) == :error
+    else
+      _ -> false
+    end
+  end
 
   # The entry that a change takes out of a selection, by its identifier
   defp unpicked(changes) do
