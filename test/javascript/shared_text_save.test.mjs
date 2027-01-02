@@ -200,6 +200,36 @@ test('what was typed where a colleague has changed the same goes as typing', asy
   assert.deepEqual(back, [null])
 })
 
+test('a text whose session did not answer in time is asked for again, and a save waits for it', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { field, save, sent, ready, tiptap } = await richText(t)
+  field.type('<p>Ann</p>')
+  await save({ stay: true })
+  const busy = async () => {
+    field.answer([{ status: 'fulfilled', value: { reply: { again: 'It could not be opened' } } }])
+    await Promise.resolve()
+  }
+  await busy()
+  assert.deepEqual([sent, tiptap.startEditor.mock.callCount()], [[], 0])
+  t.mock.timers.tick(2000)
+  field.answer(richAnswer)
+  await Promise.resolve()
+  ready(true)
+  assert.deepEqual(sent, [{ form: 'title=Original', stay: true }])
+})
+
+test('a text whose session never answers is read-only after five times, and says why', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { field, tiptap } = await richText(t)
+  for (let i = 0; i < 5; i++) {
+    assert.equal(tiptap.startEditor.mock.callCount(), 0)
+    field.answer([{ status: 'fulfilled', value: { reply: { again: 'It could not be opened' } } }])
+    await Promise.resolve()
+    t.mock.timers.tick(2000)
+  }
+  assert.deepEqual(tiptap.startEditor.mock.calls.at(-1).arguments, [null, 'It could not be opened'])
+})
+
 test('a text that turns out not to be shared holds no save back, and what was typed in it goes as typing', async t => {
   const { field, save, sent, notices, back, tiptap } = await richText(t)
   field.type('<p>Ann</p>')

@@ -210,6 +210,8 @@ test.describe('While a colleague changes the list around it', () => {
       expect(ann.url()).toBe(url)
       expect(await ann.evaluate(() => window.scrollY)).toBe(scrolled)
 
+      // The page asks before it goes with text that isn't stored yet
+      await expect(ann.locator('.draft-pending')).toHaveCount(0)
       await ann.keyboard.press('Escape')
       await ann.keyboard.type('gs')
       await expect(ann).not.toHaveURL(url)

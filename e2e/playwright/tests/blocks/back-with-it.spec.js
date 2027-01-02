@@ -152,6 +152,20 @@ test.describe('A page that is back from a server that stopped', () => {
     })
   }
 
+  test('code that is typed while the page waits stays where a colleague has changed it too', async ({ page: ann, secondUserPage: bo }) => {
+    const entry = await openFragment(ann, bo)
+    const { code } = fields
+    await goTo(ann, code)
+    await dropConnection(ann)
+    await ann.keyboard.type(' [in the gap]')
+    await write(bo, code, ' [Bo]')
+    await bo.evaluate(() => document.activeElement.blur())
+    await workStored(bo)
+    await whileItWaitsFor('b:recovery', ann, entry, () => ann.keyboard.type(' [waiting]'))
+    await workStored(ann)
+    for (const page of [ann, bo]) await expect.poll(() => textOf(code.of(page))).toBe('The harbour [in the gap] [waiting]')
+  })
+
   test('code that is typed while the page waits for the answer stays', async ({ page }) => {
     const entry = await openFragment(page)
     const { code } = fields

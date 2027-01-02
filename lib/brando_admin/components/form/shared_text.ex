@@ -994,6 +994,9 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       :error when kind == :rich ->
         %{unsupported: unsupported()}
 
+      :unavailable ->
+        %{again: gettext("The text could not be opened for sharing. It is read-only until the page is loaded anew.")}
+
       _ ->
         %{error: true}
     end

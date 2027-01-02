@@ -51,10 +51,18 @@ export default class Toast {
     })
   }
 
-  // The socket dropped: say so until it is back, then confirm it briefly.
-  connection(connected, message) {
+  // There is no connection: said for as long as that is so, and once more when it is asked.
+  // A form that keeps what is written says that too. Or the page can't go on, and `anew`
+  // loads it.
+  connection(lost, anew) {
     this.remove(this.connectionToast)
-    this.connectionToast = this.add({ kind: connected ? 'success' : 'error', text: message })
+    const form = document.querySelector('[data-draft-enabled][data-line-lost]:not([data-closed])')
+    const words = { ...document.body.dataset, ...form?.dataset }
+    const load = document.createElement('button')
+    Object.assign(load, { type: 'button', className: 'btn btn--sm', textContent: words.pageAnew, onclick: anew })
+    this.connectionToast = anew || lost
+      ? this.add({ kind: 'error', build: $text => anew ? $text.append(words.pageOver, load) : $text.append(words.lineLost) })
+      : null
   }
 
   // A report of background work: shows, updates or ends its toast. A work

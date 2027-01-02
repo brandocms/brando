@@ -2,6 +2,7 @@ import tippy from 'tippy.js'
 import { Dom } from '@brandocms/jupiter'
 import { alertError, alertWarning, alertInfo, closeAlert } from '../../alerts'
 import { prefersReducedMotion } from '../../motion'
+import { lineIsLost, pageIsOver } from '../../line'
 import visitBlock from '../Form/visitBlock'
 
 // For an entry field, which is always there. `Form/visitBlock.js` goes to a
@@ -124,6 +125,11 @@ export default app => ({
       }, 250)
     })
 
+    // Nothing is heard (`line.js`), or a save asks for the server meanwhile
+    this.onLine = () => app.toast.connection(app.disconnected || lineIsLost(), pageIsOver())
+    window.addEventListener('brando:line', this.onLine)
+    this.onLine()
+
     this.tippys = []
     this.initializeTippy()
   },
@@ -132,14 +138,14 @@ export default app => ({
     app.disconnected = true
     app.reconnected = false
     console.log('==> socket disconnected')
-    app.toast.connection(false, 'Mainframe connection was dropped. Attempting automatic reconnect...')
+    this.onLine()
   },
 
   reconnected() {
     app.reconnected = true
     app.disconnected = false
     console.log('==> socket reconnected')
-    app.toast.connection(true, 'Reconnected to mainframe!')
+    this.onLine()
   },
 
   initializeTippy() {
@@ -160,6 +166,7 @@ export default app => ({
     console.log('(!) Brando.Admin destroyed')
     this.navigation?.removeEventListener('scroll', this.saveScroll)
     window.removeEventListener('brando:alert-over', this.alertOver)
+    window.removeEventListener('brando:line', this.onLine)
     clearTimeout(this.scrollTimer)
     this.destroyTippys()
   }

@@ -1117,3 +1117,4 @@ test('what was typed in a block is found again after the block has moved, and ha
   assert.equal(buffer.holds(variable(form({ block: 'b1' }), { key: 'role' })), false)
   assert.equal(buffer.holds(variable(form({ block: 'b2' }), { key: 'name' })), false)
 })
+

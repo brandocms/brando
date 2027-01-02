@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import ofForm from '../../assets/src/hooks/Form/ofForm.js'
+import watchLine from '../../assets/src/line.js'
 import saveForm, { PHX_PRIVATE, PHX_HAS_SUBMITTED } from '../../assets/src/hooks/Form/saveForm.js'
 
 // The save button and ⌘S save by pushing the entry form's fields, not by
@@ -42,6 +43,23 @@ test('⌘S says in the same push to stay, instead of pushing that from the hook 
   const s = setup(t)
   saveForm(s.hook, s.form, { stay: true })
   assert.deepEqual(s.pushed, [{ el: s.saveSource, event: 'save_form', value: { form: 'page%5Btitle%5D=Title', stay: true } }])
+})
+
+test('without a connection nothing is saved, and the page says that there is none', t => {
+  const s = setup(t)
+  const page = new EventTarget()
+  const previous = globalThis.window
+  globalThis.window = page
+  let connected = false, told = 0
+  t.after(() => { globalThis.window = previous; connected = true })
+  watchLine({ getSocket: () => ({ isConnected: () => connected, onMessage() {}, onOpen() {} }) }, () => false)
+  page.addEventListener('brando:line', () => told++)
+  saveForm(s.hook, s.form, { stay: true })
+  saveForm(s.hook, s.form)
+  assert.deepEqual([s.pushed.length, s.flushed.length, told], [0, 0, 2])
+  connected = true
+  saveForm(s.hook, s.form)
+  assert.deepEqual([s.pushed.length, told], [1, 2])
 })
 
 test('a save that closes the editor is not made when the editor would rather stay', t => {
