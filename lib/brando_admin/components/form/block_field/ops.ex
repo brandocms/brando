@@ -52,6 +52,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     name, so an op made by someone who still had it changes nothing, whatever
     order they arrive in, after a save and after a rejoin too
     (`put_table_rows/4`).
+  * A synchronized translation has each of its source's blocks once. `sources` says which of
+    those a block is, by the sync uid, also a new one in a working copy: that takes the place
+    of the stored one, whichever comes first.
   * Deleting a `:persisted` block records it (and its persisted descendants)
     in `deleted`; `:inserted` blocks just drop. The state keeps what the delete
     took in `bins`, so `{:restore, snapshot}` undoes one, subtree and all, as
@@ -97,6 +100,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
             diffs: %{},
             statuses: %{},
             db_ids: %{},
+            sources: %{},
             row_order: %{},
             removed_rows: %{},
             keys: %{},
@@ -116,6 +120,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
           diffs: %{optional(uid()) => params()},
           statuses: %{optional(uid()) => status()},
           db_ids: %{optional(uid()) => {entry_block_id :: term() | nil, block_id :: term() | nil}},
+          sources: %{optional(uid()) => sync_uid :: String.t()},
           row_order: %{optional(uid()) => %{optional(String.t()) => [params()]}},
           removed_rows: %{optional(uid()) => MapSet.t({String.t(), String.t()})},
           keys: %{optional(uid()) => FractionalKey.t()},
@@ -212,6 +217,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
         | order: state.order ++ [uid],
           statuses: Map.put(state.statuses, uid, :persisted),
           db_ids: Map.put(state.db_ids, uid, {entry_block.id, entry_block.block.id}),
+          sources: put_source(state.sources, entry_block.block),
           row_order: put_row_order(state.row_order, entry_block.block)
       }
 
@@ -238,6 +244,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
           child_order: Map.update(state.child_order, parent_uid, [child.uid], &(&1 ++ [child.uid])),
           statuses: Map.put(state.statuses, child.uid, :persisted),
           db_ids: Map.put(state.db_ids, child.uid, {nil, child.id}),
+          sources: put_source(state.sources, child),
           row_order: put_row_order(state.row_order, child)
       }
 
@@ -246,6 +253,24 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   end
 
   defp register_persisted_children(state, _block_without_loaded_children), do: state
+
+  # A translation's block is called what its source's is
+  defp put_source(sources, %{uid: uid, sync_uid: name}) when name not in [nil, uid], do: Map.put(sources, uid, name)
+  defp put_source(sources, _block), do: sources
+
+  # A translation has each of its source's blocks once. What its working copy has of one as a
+  # new block, `uid` and those in it, goes in the place of the stored one. Typing makes the
+  # block's own of the sync uid it came with, so that is kept beside it.
+  defp put_sources(state, uid) do
+    new = [uid | descendants(state, uid)]
+    named = for block <- new, name = own_diff(state, block)["sync_uid"], name != block, into: %{}, do: {block, name}
+    state = %{state | sources: Map.merge(named, state.sources)}
+    own = state.sources |> Map.take(new) |> Map.values()
+
+    for {stored, name} <- state.sources, stored not in new, name in own, reduce: state do
+      state -> carry_apply(state, {:delete, stored})
+    end
+  end
 
   # A block's lists of rows, and the field that names one. A row has its name from
   # when it is made, whatever ID it gets.
@@ -393,7 +418,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
         {order, keys} = place(state.order, state.keys, uid, at)
         state = %{state | order: order, keys: keys, statuses: Map.put(state.statuses, uid, :inserted)}
 
-        {:ok, state |> mark(uid, :inserted, by) |> register_params(uid, params, :entry_block, by)}
+        {:ok, state |> mark(uid, :inserted, by) |> register_params(uid, params, :entry_block, by) |> put_sources(uid)}
     end
   end
 
@@ -409,7 +434,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
         {:error, {:duplicate_uid, uid}}
 
       true ->
-        {:ok, attach_child(state, parent_uid, uid, at, params, by)}
+        {:ok, state |> attach_child(parent_uid, uid, at, params, by) |> put_sources(uid)}
     end
   end
 
@@ -3569,6 +3594,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   Give `base`, rows that were just loaded, the keys `state` already uses
   for the same blocks, so ops that name those keys still land where their
   editors meant. Blocks only `base` knows get keys between their neighbours.
+  Which of a source's blocks a new one is (`sources`) comes along.
   """
   @spec adopt_keys(t(), t()) :: t()
   def adopt_keys(%__MODULE__{} = base, %__MODULE__{} = state) do
@@ -3577,7 +3603,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       |> Enum.reduce(Map.merge(base.keys, state.keys), &FractionalKey.rekey/2)
       |> Map.take(Map.keys(base.statuses))
 
-    %{base | keys: keys}
+    new = for {uid, :inserted} <- state.statuses, do: uid
+    %{base | keys: keys, sources: state.sources |> Map.take(new) |> Map.merge(base.sources)}
   end
 
   defp clamp(:end, list), do: length(list)

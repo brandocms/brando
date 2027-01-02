@@ -926,8 +926,8 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   never pass over the `:error` of an operation yourself. Work in a block that is gone goes to its
   author's draft: a translation has the blocks of its source, so nothing is brought back as a new one. A working copy, and an editor on
   the website alone, has no version. What a copy of a translation has as a new block, from its
-  revision or brought back with work in it, is the source's still: `sources/2` tells by the sync
-  uid which, and `keep_brought_back/1` takes out the one the entry has got for it since.
+  revision or brought back with work in it, is the source's still: `Ops.sources` says by the sync
+  uid which, and `apply_op/3` puts it in the place of the stored one, whichever comes first.
 - **Every change has an author.** `Ops.authors` holds, per block, who last changed each
   field, its place, its insertion or its removal, and with which operation
   (`BlockField.Authors`: the account, the named form, and an id `<client stream>:<seq>`).
