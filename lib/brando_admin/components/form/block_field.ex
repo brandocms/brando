@@ -1975,18 +1975,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     uid = block["uid"]
     authors = Map.update!(authors, uid, &Authors.from_entry_block/1)
 
-    form =
-      socket
-      |> materialize_base_struct(uid)
-      |> socket.assigns.block_module.changeset(params, socket.assigns.current_user.id, true)
-      |> as_shown(socket)
-      |> to_form(as: "entry_block", id: "entry_block_form-#{uid}")
+    socket = apply_block_op(socket, {:insert, uid, :end, params, authors}, :replay)
+    ops = socket.assigns.block_ops
 
-    socket =
-      socket
-      |> put_seed_form(uid, form)
-      |> apply_block_op({:insert, uid, :end, params, authors}, :replay)
-
+    # It can have more than it was made with: what the stored one in whose place it is has beside
+    socket = if Ops.known?(ops, uid), do: put_seed_form(socket, uid, materialized_form(socket, ops, uid)), else: socket
     {socket, uid}
   end
 
@@ -2374,7 +2367,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # block casts the forms of the blocks in it once more, over them. With `errors?`
   # the fields that are refused keep theirs: an error shows in a form with an
   # action, at an input that has been used, one there are params for.
-  defp as_shown(changeset, socket, errors? \\ false) do
+  defp as_shown(changeset, socket, errors?) do
     shown = map_changesets(changeset, &%{&1 | params: if(errors?, do: invalid_params(&1))})
     show_galleries(if(errors?, do: %{shown | action: :validate}, else: shown), socket.assigns.current_user.id)
   end
@@ -2689,7 +2682,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # Where media that is gone was (`Brando.Drafts.Media`), from the entry down,
   # with the positions and names of what the field shows now
   defp missing_location(%{assigns: %{block_ops: ops} = assigns}, {uid, {[_block | path], field}}) do
-    saved = assigns.entry_blocks |> saved_blocks() |> find_block_by_uid(uid)
+    saved = BlockIdentity.index(assigns.entry_blocks)[uid]
     rows = Enum.map(path, &shown_row(&1, ops.diffs[uid], saved && Ops.block_params(saved)))
     {block_location(ops, assigns.entry_blocks, assigns.block_field, uid) ++ rows, field}
   end
@@ -2698,7 +2691,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     params = Map.put(Recovery.module(ops, uid), "type", nil)
 
     params =
-      case rows |> saved_blocks() |> find_block_by_uid(uid) do
+      case BlockIdentity.index(rows)[uid] do
         %{module_id: id, module_origin: origin} ->
           Map.merge(params, %{"module_id" => id, "module_origin" => to_string(origin)})
 
@@ -3136,7 +3129,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
     with {:ok, params} <- Ops.materialize_child(socket.assigns.block_ops, uid) do
       row = child_base_struct(socket, uid)
-      {:ok, params |> fill_children(row, saved_blocks(entry_blocks), user_id) |> child_changeset(row, user_id)}
+      {:ok, params |> fill_children(row, entry_blocks, user_id) |> child_changeset(row, user_id)}
     end
   end
 
@@ -3160,27 +3153,26 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   (`moved_child_changeset/2`): the cast finds no saved one there.
   """
   def fill_moved(%{"block" => %{"uid" => uid} = block} = params, entry_blocks, user_id) do
-    rows = saved_blocks(entry_blocks)
-    %{params | "block" => fill_children(block, Enum.find(rows, &(&1.uid == uid)), rows, user_id)}
+    # Among the roots only: one that was a child until now is a new row too
+    row = Enum.find_value(entry_blocks || [], &(&1.block.uid == uid && &1.block))
+    %{params | "block" => fill_children(block, row, entry_blocks, user_id)}
   end
 
-  defp saved_blocks(entry_blocks), do: entry_blocks |> List.wrap() |> Enum.map(& &1.block)
-
   # `row` is the saved row `params` are cast over, or nil for a new block
-  defp fill_children(%{"children" => children} = params, row, rows, user_id) do
+  defp fill_children(%{"children" => children} = params, row, entry_blocks, user_id) do
     in_row = for %{uid: uid} = child <- saved_children(row), into: %{}, do: {uid, child}
-    children = Enum.map(children, &fill_child(&1, in_row[&1["uid"]], rows, user_id))
+    children = Enum.map(children, &fill_child(&1, in_row[&1["uid"]], entry_blocks, user_id))
     Ops.with_saved_ids(%{params | "children" => children}, row)
   end
 
-  defp fill_child(%{"id" => id, "uid" => uid} = child, nil, rows, user_id) when id not in [nil, ""] do
-    case find_block_by_uid(rows, uid) do
+  defp fill_child(%{"id" => id, "uid" => uid} = child, nil, entry_blocks, user_id) when id not in [nil, ""] do
+    case BlockIdentity.index(entry_blocks)[uid] do
       nil ->
-        fill_children(child, nil, rows, user_id)
+        fill_children(child, nil, entry_blocks, user_id)
 
       row ->
         child
-        |> fill_children(row, rows, user_id)
+        |> fill_children(row, entry_blocks, user_id)
         |> child_changeset(row, user_id)
         |> moved_child_changeset(user_id)
         |> Ops.block_diff_params()
@@ -3188,7 +3180,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     end
   end
 
-  defp fill_child(child, row, rows, user_id), do: fill_children(child, row, rows, user_id)
+  defp fill_child(child, row, entry_blocks, user_id), do: fill_children(child, row, entry_blocks, user_id)
 
   defp saved_children(%{children: children}) when is_list(children), do: children
   defp saved_children(_row), do: []
@@ -3231,15 +3223,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       saved_block(socket, uid) ||
         %Brando.Content.Block{vars: [], refs: [], table_rows: [], children: [], block_identifiers: []}
 
-  defp saved_block(socket, uid), do: socket.assigns.entry_blocks |> saved_blocks() |> find_block_by_uid(uid)
-
-  defp find_block_by_uid(blocks, uid) do
-    Enum.find_value(blocks, fn
-      %{uid: ^uid} = block -> block
-      %{children: children} when is_list(children) -> find_block_by_uid(children, uid)
-      _ -> nil
-    end)
-  end
+  defp saved_block(socket, uid), do: BlockIdentity.index(socket.assigns.entry_blocks)[uid]
 
   # A materialization failure must fail loudly — dropping a block silently is
   # worse than any crash. recursive?: true is load-bearing — the default block
@@ -3550,11 +3534,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp stored_blocks(socket, uids) do
     ops = socket.assigns.block_ops
     roots = for uid <- uids, Ops.known?(ops, uid), uniq: true, do: Ops.root_of(ops, uid)
-    root_blocks = Map.new(roots, &{&1, stored_root(socket, &1)})
-
-    Enum.map(uids, fn uid ->
-      if Ops.known?(ops, uid), do: find_block_by_uid([root_blocks[Ops.root_of(ops, uid)]], uid)
-    end)
+    blocks = roots |> Enum.map(&stored_root(socket, &1)) |> BlockIdentity.index()
+    Enum.map(uids, &blocks[&1])
   end
 
   defp stored_root(socket, root_uid),

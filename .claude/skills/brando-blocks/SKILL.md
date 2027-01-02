@@ -482,7 +482,7 @@ translation, a restore, a proposal) gives the row the name it had, before its id
 counts within its gallery alone, as a copy keeps those of the original. A ref keeps its gallery,
 unless something in it changes, by `gallery_id`, which is all it has in the save's changeset. Its
 form has what the gallery holds too (`show_galleries/2`), so make every form of a stored block with
-`as_shown/2`. An edit its old component sends after the move (an upload delivered to
+`as_shown/3`. An edit its old component sends after the move (an upload delivered to
 it) is shown by a refresh. Another editor's move is shown with the parent it was shown under
 letting go first (`release_moved_away/1`), since a child shown in two places in one render
 arrives in the new one as LiveView skip markers (empty boxes). Text typed into the old element
@@ -868,7 +868,7 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   leave the session holding work the editor no longer shows. Writes outside the editor (Assistant apply, revision
   activation in `Revisions.set_entry_to_revision`, content transfer, stale-block upgrades in
   `Brando.Content.StaleBlocks`) call
-  `EditSession.sync_saved/2` (`Ops.carry/4`), which waits for the surrounding
+  `EditSession.sync_saved/2` (`Settlement.unsaved/5`), which waits for the surrounding
   `Brando.Repo.transaction/2` to commit (`Brando.Repo.after_commit/1`) and is dropped on
   rollback — never sync from uncommitted rows. A rebase that reloads the Form's rows while a
   save has collected its blocks but not written them makes the Form collect again
@@ -931,7 +931,7 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
 - **A synchronized translation's pending version** is put in the session beneath what editors have
   unsaved, never as somebody's work and never carried. A field is made by one rule: the rows that
   are stored, the changes of the version that is current, then what has an author
-  (`BlockField.Ground`, `Settlement.unsaved/4`). The version's operations have no author
+  (`BlockField.Ground`, `Settlement.unsaved/5`). The version's operations have no author
   (`Authors.operation(nil, …)`), and are made from the version each time: at a join, whoever
   brings it (`:over`), a save, an activation and any write that calls `sync_saved/2`, which reads
   the version with the rows when the session has one (`EditSession.version/1`). So a write that

@@ -66,9 +66,9 @@ defmodule Brando.EditSession do
   refreshes its rows. Nothing is saved because its value is equal to a stored
   one: a save settles what it asked for, was given back and finds stored.
   Writes from outside the editor (an applied Assistant proposal, an
-  activated revision) arrive through `sync_saved/2`, which carries everyone's
-  unsaved work onto the new rows as ordinary ops (`Ops.carry/4`), like
-  Livebook's `DataSync`.
+  activated revision) arrive through `sync_saved/2`, which makes each change that
+  somebody has unsaved again on the new rows, as an ordinary op
+  (`BlockField.Settlement`).
 
   ## Tenancy
 
@@ -130,7 +130,7 @@ defmodule Brando.EditSession do
     call_timeout: 5_000
   ]
 
-  @type key :: {String.t() | nil, module(), term(), String.t() | nil}
+  @type key :: {String.t() | nil, module(), term()}
   @type ref :: %{key: key(), topic: String.t()}
 
   @doc "The Registry and DynamicSupervisor the sessions run under."
@@ -147,13 +147,12 @@ defmodule Brando.EditSession do
   The session reference for an entry, in the current tenant: its Registry key
   and the topic its ops are broadcast on.
   """
-  @spec ref(module(), term(), term()) :: ref()
-  def ref(schema, id, language \\ nil) do
-    language = language && to_string(language)
-    topic = Brando.Tenant.Topic.entry("edit_session", schema, if(language, do: "#{id}:#{language}", else: id))
+  @spec ref(module(), term()) :: ref()
+  def ref(schema, id) do
+    topic = Brando.Tenant.Topic.entry("edit_session", schema, id)
     prefix = Tenant.current_prefix()
     id = if content = content_id(prefix), do: {id, content}, else: id
-    %{key: {prefix, schema, id, language}, topic: topic}
+    %{key: {prefix, schema, id}, topic: topic}
   end
 
   # A form stays with the content it was opened on
@@ -181,19 +180,18 @@ defmodule Brando.EditSession do
   The session for a stored entry. Localizations have separate primary
   keys. The language column of one of those rows is itself editable, so
   neither its process identity nor its PubSub topic may depend on it.
-  Explicit language-scoped refs (`ref/3`) remain available independently.
   """
   @spec ref_for(struct()) :: ref()
   def ref_for(%schema{id: id}), do: ref(schema, id)
 
   @doc """
-  What the session of `user_id`'s working copy `id` of an entry goes by in `ref/3`. The
+  What the session of `user_id`'s working copy `id` of an entry goes by in `ref/2`. The
   address of a copy gives whoever follows it one of their own: the ID alone names nobody's.
   """
   @spec copy_name(term(), term(), Ecto.UUID.t()) :: String.t()
   def copy_name(entry_id, user_id, id), do: "copy-#{entry_id}-#{user_id}-#{id}"
 
-  @doc "Whether what a session goes by, in `ref/3` or with the content it is of, is a working copy's."
+  @doc "Whether what a session goes by, in `ref/2` or with the content it is of, is a working copy's."
   @spec copy?(term()) :: boolean()
   def copy?({name, _content}), do: copy?(name)
   def copy?(name), do: match?("copy-" <> _, name)
@@ -204,7 +202,7 @@ defmodule Brando.EditSession do
 
   # The sessions of the working copies of an entry, but for that of the copy `written`
   defp copies(%schema{id: entry_id}, written) do
-    %{key: {prefix, _schema, name, language}} = ref(schema, "copy-#{entry_id}-")
+    %{key: {prefix, _schema, name}} = ref(schema, "copy-#{entry_id}-")
 
     {match, start} =
       case name do
@@ -213,7 +211,7 @@ defmodule Brando.EditSession do
       end
 
     for {name, pid} <-
-          Registry.select(@registry, [{{{prefix, schema, match, language}, :"$2", :_}, [], [{{:"$1", :"$2"}}]}]),
+          Registry.select(@registry, [{{{prefix, schema, match}, :"$2", :_}, [], [{{:"$1", :"$2"}}]}]),
         is_binary(name) and String.starts_with?(name, start),
         Process.alive?(pid) and pid != (written && whereis(written)),
         do: pid
@@ -564,7 +562,7 @@ defmodule Brando.EditSession do
   `purpose: :save` keeps the ops that arrive from now on until this caller
   rebases (or leaves), so the rebase can replay them onto the saved rows.
   `purpose: :settle` does the same and gives the rows the state is built on,
-  as `:base`.
+  as `:base`, and what they have where somebody has changed them, as `:saved`.
   """
   @spec fetch(pid(), term(), keyword()) :: {:ok, map()} | {:error, term()}
   def fetch(session, field, opts \\ []) do
@@ -605,9 +603,12 @@ defmodule Brando.EditSession do
 
   def rebase(session, field, %Ground{} = ground, :version, opts), do: rebase(session, field, ground, :carry, opts)
 
+  def rebase(session, field, %Ground{} = ground, :carry, opts),
+    do: settle(session, field, ground, [], [outside: true] ++ opts)
+
   def rebase(session, field, %Ground{} = ground, mode, opts) do
     case rebase(session, field, ground.base, mode, on_ground(ground, opts)) do
-      {:error, :unmarked} -> settle(session, field, ground, [], [outside: mode == :carry] ++ opts)
+      {:error, :unmarked} -> settle(session, field, ground, [], opts)
       result -> result
     end
   end
@@ -624,11 +625,11 @@ defmodule Brando.EditSession do
   end
 
   # What editors have unsaved is made again on what there is now, but for the operations
-  # that are `settled`, by id (`Settlement.unsaved/4`). `:outside` says that the rows were
+  # that are `settled`, by id (`Settlement.unsaved/5`). `:outside` says that the rows were
   # written outside the session.
   defp settle(session, field, ground, settled, opts) do
-    with {:ok, %{state: state, base: base}} <- fetch(session, field, purpose: :settle) do
-      left = Settlement.unsaved(state, settled, base, ground)
+    with {:ok, %{state: state, base: base, saved: saved}} <- fetch(session, field, purpose: :settle) do
+      left = Settlement.unsaved(state, settled, base, ground, saved)
       rebase(session, field, ground.base, :settle, on_ground(ground, [left: left] ++ opts))
     end
   end
@@ -642,13 +643,16 @@ defmodule Brando.EditSession do
   nothing to go on with.
   """
   @spec on_version(pid(), struct(), [atom()] | :all) :: :ok | {:error, term()}
-  def on_version(session, %schema{id: id}, fields \\ :all) do
+  def on_version(session, %schema{id: id} = entry, fields \\ :all) do
     # A session without a version gets none, and one that doesn't answer can't be told from it
     case version(session) do
       :busy ->
         {:error, :busy}
 
       version ->
+        # Nothing was replaced. What somebody has typed back gives way all the same.
+        sync_outside_text(session, entry, {:working_copy, %{}})
+
         session
         |> rebase_fields(schema, id, :version, %{}, fields, version)
         |> Enum.find(:ok, &(match?({:error, _reason}, &1) and &1 != {:error, :unknown_field}))
@@ -691,9 +695,9 @@ defmodule Brando.EditSession do
 
   @doc """
   The entry was written outside the editor. If a session is running for
-  it, its block fields are rebased onto the rows as they are now, carrying
-  every editor's unsaved work over (`Ops.carry/4`). The open editors receive
-  the change like any other and do not reload.
+  it, its block fields are rebased onto the rows as they are now, with
+  every editor's unsaved work made again on those (`Settlement.unsaved/5`). The
+  open editors receive the change like any other and do not reload.
 
   Call it in the process that wrote the entry, after the write, with the
   tenant prefix the entry belongs to. Inside a `Brando.Repo.transaction/2`
@@ -915,7 +919,7 @@ defmodule Brando.EditSession do
   end
 
   @impl true
-  def init(%{key: {prefix, _schema, _id, _language} = key, topic: topic, settings: settings}) do
+  def init(%{key: {prefix, _schema, _id} = key, topic: topic, settings: settings}) do
     # So that it can store what is unsaved before its node stops
     Process.flag(:trap_exit, true)
     if prefix, do: Tenant.put_prefix(prefix)
@@ -934,7 +938,6 @@ defmodule Brando.EditSession do
        clients: %{},
        text: nil,
        rich: [],
-       language: nil,
        # A save or a new row ID invalidates a read independently of
        # each text root's revision. A collection records both.
        text_save: make_ref(),
@@ -963,7 +966,6 @@ defmodule Brando.EditSession do
 
   @impl true
   def handle_call({:join_text, pid, opts}, _from, session) do
-    session = if session.language, do: session, else: register_language(session, opts[:language])
     session = if opts[:read_only], do: clear_cursor(session, pid), else: session
     session = track(session, pid, :shared_text, opts)
     editor = %{form: opts[:form], creation_id: opts[:creation_id], rich: opts[:rich] || []}
@@ -1005,7 +1007,11 @@ defmodule Brando.EditSession do
         data = marked(session.data, field, pid, purpose)
         session = %{session | data: data}
         info = info(session, field, pid)
-        info = if purpose == :settle, do: Map.put(info, :base, Data.base(data, field)), else: info
+        # In a working copy what the entry has is a change too (`Text.chosen?/1`). So it is when
+        # a save is under way: what the entry has is about to be another.
+        known? = not copy?(elem(session.key, 2)) and not Data.saving?(session.data, field)
+        saved = if known?, do: Map.get(session.recovery.saved, field, %{}), else: %{}
+        info = if purpose == :settle, do: Map.merge(info, %{base: Data.base(data, field), saved: saved}), else: info
         {:reply, {:ok, info}, session}
     end
   end
@@ -1500,7 +1506,7 @@ defmodule Brando.EditSession do
     |> then(&(group <> &1))
   end
 
-  defp copy_suffix({_prefix, _schema, id, _language}) do
+  defp copy_suffix({_prefix, _schema, id}) do
     name = with {name, _content} <- id, do: name
 
     if copy?(name),
@@ -1776,21 +1782,6 @@ defmodule Brando.EditSession do
     %{session | turn: turn, turns: turns}
   end
 
-  # The registry alias is for callers looking up a stored row by its
-  # current language. All its editors subscribe to the stable row topic.
-  defp register_language(%{key: {prefix, schema, id, nil}} = session, language) do
-    language = language && to_string(language)
-
-    if language != session.language do
-      if session.language, do: Registry.unregister(@registry, {prefix, schema, id, session.language})
-      if language, do: Registry.register(@registry, {prefix, schema, id, language}, nil)
-    end
-
-    %{session | language: language}
-  end
-
-  defp register_language(session, _), do: session
-
   defp save_text(session, entry, mode, notice) do
     baseline = Text.safe_baseline(session.text, entry, session.rich, mode)
     {names, text, unloaded} = Text.saved(session.text, baseline, mode)
@@ -1801,7 +1792,6 @@ defmodule Brando.EditSession do
     if text && text.retired != session.text.retired,
       do: tell_text(session, {:retired, text.retired})
 
-    session = register_language(session, Map.get(entry, :language))
     session = %{observe(session, unloaded) | text_save: make_ref()}
     if match?({:outside, _}, mode), do: tell_text(session, :saved)
     session = replace_text(session, names, text)
@@ -1974,13 +1964,13 @@ defmodule Brando.EditSession do
   defp safe_seed?(_, {:entry, {kind, _, _, _}}, _, _) when kind != :leaf, do: true
 
   defp safe_seed?(session, {:entry, {:leaf, list, _, name} = key}, kind, value) do
-    {_, schema, _, _} = session.key
+    {_, schema, _} = session.key
     rich = if kind == :rich, do: [{:leaf, Rows.shape(list), name}], else: session.rich
     not Sensitive.field?(Rows.schema(schema, list), Rows.column(name)) and Text.safe?(key, value, rich)
   end
 
   defp safe_seed?(session, {:entry, key}, kind, value) when is_atom(key) or tuple_size(key) == 2 do
-    {_, schema, _, _} = session.key
+    {_, schema, _} = session.key
     rich = if kind == :rich, do: [key], else: session.rich
     not Sensitive.field?(schema, Entry.parent(key)) and Text.safe?(key, value, rich)
   end

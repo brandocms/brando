@@ -3,7 +3,8 @@
 // move around it. Left to itself, LiveView's morphdom takes every child after a new
 // one out of the page and puts it in again, and some after a move or a removal too.
 // What is taken out loses the focus, with the caret and what is being composed, and
-// an embed in it loads again.
+// an embed in it loads again. `moveBefore` keeps the focus and the embed, and not the
+// caret in a rich text.
 //
 // Morphdom can add a child at the end alone without that. So a new one is added
 // there, as LiveView adds any other, with a comment in its place on both sides, and
@@ -95,11 +96,13 @@ export function placeAdded() {
 }
 
 // What one writes in stays where it is on the screen, when something comes in above it
-// or goes away. Browsers do that by themselves now and then (scroll anchoring), and
-// Safari never. Called before a patch, or another change, and does its part once all
-// that the server sent is in, before a visit to a block begins. An editor in what came
-// in is drawn a moment later, and LiveView's own commands work on the next frame, so it
-// looks again then, unless the page is on its way elsewhere.
+// or goes away. The browser does that by itself for a rich text (scroll anchoring), but
+// not for an input: it holds what is first in view, and the input goes down by what comes
+// in between. And it holds nothing while the page is at its very top. Called before a
+// patch, or another change, and does its part once all that the server sent is in, before
+// a visit to a block begins. An editor in what came in is drawn a moment later, and
+// LiveView's own commands work on the next frame, so it looks again then, unless the page
+// is on its way elsewhere.
 const writesIn = el => !!el?.matches('input, textarea, select, [contenteditable="true"]')
 const shows = el => el.getClientRects().length > 0
 
@@ -125,8 +128,8 @@ export function holdPlace() {
   })
 }
 
-// Each scroller around it, from the inside out, takes what it can, in whole pixels as
-// Safari does. What is in a drawer doesn't go with the page.
+// Each scroller around it, from the inside out, takes what it can, in whole pixels. What
+// is in a drawer doesn't go with the page.
 function scrollBack(field, top, around) {
   for (const at of around) {
     const moved = Math.round(field.getBoundingClientRect().top - top)

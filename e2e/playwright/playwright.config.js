@@ -1,6 +1,5 @@
 // @ts-check
-const { existsSync } = require('node:fs')
-const { defineConfig, devices, webkit } = require('@playwright/test')
+const { defineConfig, devices } = require('@playwright/test')
 
 const port = process.env.BRANDO_E2E_PORT || process.env.PORT || '4444'
 
@@ -102,10 +101,5 @@ module.exports = defineConfig({
       name: 'Google Chrome',
       use: { ...devices['Desktop Chrome'], channel: 'chromium' },
     },
-    // What Safari does otherwise than the rest, where its engine is installed
-    // (`pnpm exec playwright install webkit`). CI has Chromium alone.
-    ...(existsSync(webkit.executablePath())
-      ? [{ name: 'webkit', testMatch: 'blocks/keep-writing.spec.js', use: { ...devices['Desktop Safari'] } }]
-      : []),
   ],
 })

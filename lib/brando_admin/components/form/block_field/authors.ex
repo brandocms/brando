@@ -90,11 +90,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.Authors do
   @doc "`marks` with fields named from the block: a root's diff has it in its entry block's."
   @spec from_block(marks()) :: marks()
   def from_block(marks) do
-    for {part, operations} <- marks, part = without_entry_block(part), into: %{}, do: {part, operations}
+    for {part, operations} <- marks, part = in_block(part), into: %{}, do: {part, operations}
   end
 
-  defp without_entry_block(["block" | [_ | _] = address]), do: address
-  defp without_entry_block(part), do: part
+  @doc "A part named from the block: a root's inputs and diff have it in its entry block's `block`."
+  @spec in_block(part()) :: part()
+  def in_block(["block" | [_ | _] = address]), do: address
+  def in_block(part), do: part
 
   @doc "`marks` of a block as a root's: its fields are in the entry block's `block`."
   @spec from_entry_block(marks()) :: marks()

@@ -12,6 +12,7 @@ defmodule Brando.Blueprint.RelationPreloads do
   alias Brando.Blueprint.Relations
 
   @preload_relation_types [:belongs_to, :has_many, :has_one, :many_to_many]
+  @gallery Module.concat(["Brando", "Galleries", "Gallery"])
 
   @doc """
   Returns preloads for persisted relations on `schema`.
@@ -57,6 +58,10 @@ defmodule Brando.Blueprint.RelationPreloads do
       name
     end
   end
+
+  # A gallery is the entry's own, and read with what is in it (`Brando.EntryDocument.content/1`)
+  defp preload_relation(%{type: :belongs_to, name: name, opts: %{module: @gallery}}, _parent_schema),
+    do: {name, AssetPreloads.gallery()}
 
   defp preload_relation(%{name: name}, _parent_schema), do: name
 

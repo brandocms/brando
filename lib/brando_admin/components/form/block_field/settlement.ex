@@ -17,14 +17,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   (`Authors`). `Brando.EditSession.rebase/5` applies the ones that are still
   pending by then, under what was typed while the save ran.
 
-  `unsaved/4` is the same for any other write, which settles nothing by itself. A
+  `unsaved/5` is the same for any other write, which settles nothing by itself. A
   revision's working copy replaced the operations there were when it was opened, and
   its save settles those.
 
   What there is now is the `Ground`: the rows that are stored, with what a
   translation's pending version changes in them. That is made from the version each
-  time, so an operation by nobody is never left. What somebody has done in a block
-  that the version brought stays, as long as the version has the block.
+  time, so an operation by nobody isn't left as long as the entry has versions. What
+  somebody has done in a block that the version brought stays, as long as the version
+  has the block.
 
   The callers read the ground. A saved block that has to be made whole again is
   cast, which reads its module.
@@ -36,6 +37,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ground
   alias BrandoAdmin.Components.Form.BlockField.Ops
+  alias BrandoAdmin.Components.Form.BlockField.Recovery
   alias Ecto.Changeset
 
   require Logger
@@ -85,30 +87,38 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     before = Ops.from_entry_blocks(saved)
     places = {before, collected, if(returned, do: Ops.from_entry_blocks(returned), else: collected), now}
 
-    left(collected, {before, saved}, ground, trees, fn
-      uid, :inserted, _operations -> Ops.known?(now, uid)
-      uid, :removed, _operations -> not Ops.known?(now, uid)
-      uid, :place, _operations -> place_stored?(places, uid)
-      uid, address, _operations -> stored?(trees, uid, address)
-    end)
+    settled? = fn
+      uid, :inserted -> Ops.known?(now, uid)
+      uid, :removed -> not Ops.known?(now, uid)
+      uid, :place -> place_stored?(places, uid)
+      uid, address -> stored?(trees, uid, address)
+    end
+
+    left(collected, {before, saved}, ground, trees, &(nobodys?(&3) or settled?.(&1, &2)))
   end
 
   @doc """
   What is left of `state`, built on `base`, when the entry has been written by somebody
   else, or gets another pending version: everything that has an author, but for the
-  operations that are `settled`, by id.
+  operations that are `settled`, by id. Of an entry that has no versions, what has no
+  author is left too: a translation that was made independent has that from its source.
+  A field that is back at what was `saved` (`Recovery.saved_parts/2`) is nobody's change.
   """
-  @spec unsaved(Ops.t(), Enumerable.t(), Ops.t(), Ground.t()) :: left()
-  def unsaved(%Ops{authors: authors}, _settled, _base, _ground) when authors == %{}, do: []
+  @spec unsaved(Ops.t(), Enumerable.t(), Ops.t(), Ground.t(), Recovery.saved()) :: left()
+  def unsaved(state, settled, base, ground, saved \\ %{})
+  def unsaved(%Ops{authors: authors}, _settled, _base, _ground, _saved) when authors == %{}, do: []
 
-  def unsaved(%Ops{} = state, settled, %Ops{} = base, %Ground{} = ground) do
+  def unsaved(%Ops{} = state, settled, %Ops{} = base, %Ground{} = ground, saved) do
     settled = MapSet.new(settled)
-    left(state, {base, []}, ground, %{}, fn _uid, _part, [operation | _] -> operation.id in settled end)
+    versions? = ground.version != :unset
+
+    left(state, {base, []}, ground, %{}, fn uid, part, [operation | _] = operations ->
+      operation.id in settled or (versions? and nobodys?(operations)) or Recovery.as_saved?(state, uid, part, saved[uid])
+    end)
   end
 
   # No editor's: a pending version's
   defp nobodys?(operations), do: Enum.all?(operations, &is_nil(&1.author_id))
-  defp or_nobodys(settled?), do: &(nobodys?(&3) or settled?.(&1, &2, &3))
 
   defp loaded?(entry_blocks), do: is_list(entry_blocks) and Enum.all?(entry_blocks, &Ecto.assoc_loaded?(&1.block))
 
@@ -134,7 +144,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   # come first, so that one moved out of a removed block does not go with it.
   # `saved` are the rows `before` was made of, where they are at hand.
   defp left(state, {before, saved}, %Ground{ops: stored, rows: rows} = ground, trees, settled?) do
-    settled? = or_nobodys(settled?)
     trees = Map.put(trees, :there, blocks(Ground.blocks(ground), MapSet.new(Map.keys(state.authors))))
 
     pending? = fn uid, part ->
@@ -488,14 +497,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   end
 
   # The rows a list had when somebody changed it: what it lacks of them, they
-  # took out. The session knows only some of a block's own lists as they were
-  # (`Ops.row_order`). Any other, such as a gallery's pictures, is theirs as it
-  # is, as in `Ops.carry/4`.
+  # took out. The session knows a block's own lists as they were, and the pictures
+  # in its galleries (`Ops.row_order`). Any other is theirs as it is.
   defp known_rows(before, trees, uid) do
     fn list ->
-      case {trees[:before], before.row_order[uid], list} do
-        {%{^uid => block}, _, _} -> rows_at(block, list)
-        {_, %{} = known, [key]} when is_map_key(known, key) -> known[key]
+      case {trees[:before], Ops.fetch_part(before.row_order[uid] || %{}, list)} do
+        {%{^uid => block}, _} -> rows_at(block, list)
+        {_, {:ok, rows}} when is_list(rows) -> rows
         _ -> rows_at(trees.there[uid], list)
       end
     end

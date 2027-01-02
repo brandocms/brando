@@ -436,7 +436,7 @@ defmodule BrandoAdmin.LegacyUserEventsTest do
       :timer.sleep(100)
       assert Editors.shown_text(other, first) == "<p>While an editor</p>"
 
-      session = EditSession.whereis(EditSession.ref(Page, c.identity.id, c.identity.language))
+      session = EditSession.whereis(EditSession.ref(Page, c.identity.id))
       assert :sys.get_state(session).clients[demoted.pid].read_only
 
       other |> form("#page_form_form") |> render_submit()

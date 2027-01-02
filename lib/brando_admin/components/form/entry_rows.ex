@@ -234,6 +234,8 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
       was added since, and stays where it is;
     * `{:put, key, values}`: raw values by column. An input's name can be given
       in place of the column, as a component has it;
+    * `{:typed, key, values}`: the same where the row can be gone. What was typed in it is
+      its editor's to have back;
     * `{:drop_upload, ref}`: the card an upload was for is gone. The row that
       `upload_key/1` names never comes;
     * `{:deliver, key, ref, values}`: what the upload `ref` puts in the row
