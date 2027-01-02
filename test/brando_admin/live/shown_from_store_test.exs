@@ -235,6 +235,60 @@ defmodule BrandoAdmin.ShownFromStoreTest do
     end
   end
 
+  describe "the alert of a refused save" do
+    # Who came last has the other's name
+    setup c do
+      roots!(c, [sized(c, "root"), container("box", [html(c, "one"), sized(c, "two")])])
+      c = colleague(c)
+      colleague = open(c)
+      view = open(%{c | conn: c.own_conn})
+      await(fn -> render(view) =~ "data-follow-user" end)
+      {:ok, view: view, colleague: colleague, name: c.name}
+    end
+
+    test "says what is wrong, in which block, and whose doing it is", %{view: view, colleague: colleague} = c do
+      set(colleague, "two", @size, "gone")
+      set(view, "one", ~w(child_block refs 0 data data values price), "abc")
+      set(view, "root", @root_size, "gone")
+      await(fn -> shown(view, "two", @size) == "gone" end)
+
+      assert refused(view) ==
+               {[
+                  "Size in “Sized” (block 1): is not a valid value",
+                  "Price in “HTML” (block 2): Enter a number",
+                  "Size in “Sized” (block 2): is not a valid value (last changed by #{c.name})"
+                ], false}
+
+      # The cursor goes to what is only one's own
+      set(colleague, "two", @size, "full")
+      await(fn -> shown(view, "two", @size) == "full" end)
+      assert {[_, _], true} = refused(view)
+    end
+
+    test "says who emptied a field, until one has written in it oneself", %{view: view} = c do
+      title(c.colleague, "")
+      await(fn -> render(view) |> form_params("#page_form_form") |> get_in(~w(page title)) == "" end)
+      assert refused(view) == {["Title is empty: #{c.name} emptied it."], false}
+
+      title(view, "Mine")
+      title(view, "")
+      assert refused(view) == {["Title is empty."], true}
+    end
+  end
+
+  defp title(view, title) do
+    params = %{"page" => %{"title" => title}, "_target" => ~w(page title)}
+    view |> element("#page_form_form") |> render_change(params)
+  end
+
+  # What the alert says, and whether the cursor goes along
+  defp refused(view) do
+    submit(view)
+    assert_push_event(view, "b:alert", %{title: "It isn’t saved yet", html: html}, 5_000)
+    assert_push_event(view, "b:scroll_to_first_error", %{focus: focus?}, 5_000)
+    {for(item <- html |> Floki.parse_fragment!() |> Floki.find("li"), do: Floki.text(item)), focus?}
+  end
+
   # What a save refused is refused until it is mended, wherever the block goes.
   describe "a block that a save refused" do
     test "says why when it is drawn again", c do
@@ -323,7 +377,10 @@ defmodule BrandoAdmin.ShownFromStoreTest do
 
   defp colleague(c) do
     user = Factory.insert(:random_user, role: :superuser, config: %Brando.Users.UserConfig{})
-    %{c | conn: log_in_user(Phoenix.ConnTest.build_conn(), user)}
+
+    c
+    |> Map.put(:name, user.name)
+    |> Map.merge(%{own_conn: c.conn, conn: log_in_user(Phoenix.ConnTest.build_conn(), user)})
   end
 
   defp blocks(view) do

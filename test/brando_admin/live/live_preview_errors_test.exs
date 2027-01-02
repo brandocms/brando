@@ -17,14 +17,8 @@ defmodule BrandoAdmin.LivePreviewErrorsTest do
 
     view |> with_target(cid_of(view, "#page_form_form")) |> render_hook("open_live_preview", %{})
 
-    preview_notice =
-      Gettext.gettext(
-        Brando.Gettext,
-        "Cannot open Live Preview with errors in form. Please correct marked fields and try again<br><br>Fields marked invalid:"
-      )
-
-    assert_push_event(view, "b:alert", %{html: message})
-    assert message =~ preview_notice
+    assert_push_event(view, "b:alert", %{title: "The preview can’t be shown yet", html: message})
+    assert message =~ "<b>Title</b> is empty."
     refute render(view) =~ "__livepreview"
   end
 end

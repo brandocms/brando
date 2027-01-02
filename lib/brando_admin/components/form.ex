@@ -82,6 +82,7 @@ defmodule BrandoAdmin.Components.Form do
   alias BrandoAdmin.Components.Form.Preview
   alias BrandoAdmin.Components.Form.PreviewChooser
   alias BrandoAdmin.Components.Form.Primitives
+  alias BrandoAdmin.Components.Form.Refused
   alias BrandoAdmin.Components.Form.RevisionsDrawer
   alias BrandoAdmin.Components.Form.RichTextAI
   alias BrandoAdmin.Components.Form.Rows
@@ -8902,71 +8903,37 @@ defmodule BrandoAdmin.Components.Form do
 
   # `env` says what the errors stopped: a save, or opening the live preview.
   defp push_errors(socket, changeset, form, schema, env \\ :save) do
-    error_title = gettext("Error")
-
-    error_notice =
-      case env do
-        :save ->
-          gettext("Error while saving form. Please correct marked fields and resubmit<br><br>Fields marked invalid:")
-
-        :live_preview ->
-          gettext(
-            "Cannot open Live Preview with errors in form. Please correct marked fields and try again<br><br>Fields marked invalid:"
-          )
-      end
-
-    traversed_errors =
-      traverse_errors(changeset, fn {msg, opts} ->
-        String.replace(msg, "%{count}", to_string(opts[:count]))
-      end)
-
-    error_keys = Map.keys(traversed_errors)
-
-    {group_items, _grouped_keys} = group_constraint_items(changeset, form, schema)
+    title = if env == :save, do: gettext("It isn’t saved yet"), else: gettext("The preview can’t be shown yet")
+    {groups, _grouped_keys} = group_constraint_items(changeset, form, schema)
 
     # A field this form does not draw (a named form that leaves it out) can
-    # still be refused: no input marks it, so the alert gives its messages
+    # still be refused: no input marks it
     {drawn_keys, undrawn_keys} = split_error_keys(changeset, form, schema)
+    items = Refused.items(socket, changeset, form, drawn_keys)
 
     tab_with_first_error =
-      (drawn_keys ++ error_keys)
+      (drawn_keys ++ undrawn_keys)
       |> List.first()
       |> Brando.Blueprint.Forms.get_tab_for_field(form)
 
-    translated_error_keys =
-      drawn_keys
-      |> Brando.Blueprint.Utils.translate_error_keys(form, schema)
-      |> Kernel.++(group_items)
+    drawn =
+      Enum.map(groups, &gettext("%{what}: choose one.", what: "<b>#{Alert.escape(&1)}</b>")) ++ Enum.map(items, & &1.html)
 
-    # Include nested association errors as "parent → child → field" paths
-    nested_error_paths = traversed_errors |> Map.drop(undrawn_keys) |> flatten_nested_errors()
-
-    all_error_items =
-      for key <- translated_error_keys do
-        "<li class=\"text-mono\">#{Alert.escape(key)}</li>"
-      end ++
-        for {path, messages} <- nested_error_paths do
-          "<li class=\"text-mono\">#{Alert.escape(path)}: #{Alert.escape(Enum.join(messages, ", "))}</li>"
-        end
-
-    undrawn_items =
+    undrawn =
       for key <- undrawn_keys do
         {label, message} = ErrorTranslator.undrawn_entry(changeset, key, schema, &Primitives.translate_error/1)
-        "<li class=\"text-mono\">#{Alert.escape(label)}: #{Alert.escape(message)}</li>"
+        "<b>#{Alert.escape(label)}</b>: #{Alert.escape(message)}"
       end
 
-    undrawn_notice =
-      if undrawn_items != [] do
-        """
-        <br>#{gettext("This form does not show these fields:")}<br><br>
-        <ul class="error-keys">#{undrawn_items}</ul>
-        """
-      end
+    # Never a refusal without a word of what it is for
+    drawn =
+      if drawn == [] and undrawn == [],
+        do: [gettext("Something in the entry can’t be saved as it is, and the form can’t tell what.")],
+        else: drawn
 
-    error_msg = """
-    #{error_notice}<br><br>
-    <ul class="error-keys">#{all_error_items}</ul>
-    #{undrawn_notice}
+    html = """
+    #{error_list(drawn)}
+    #{if undrawn != [], do: "<br>#{gettext("This form does not show these fields:")}<br><br>" <> error_list(undrawn)}
     """
 
     require Logger
@@ -8976,41 +8943,37 @@ defmodule BrandoAdmin.Components.Form do
 
     Changeset errors:
 
-    #{inspect(traversed_errors, pretty: true)}
+    #{inspect(traverse_errors(changeset, & &1), pretty: true)}
 
     """)
 
     socket
     |> assign(:active_tab, tab_with_first_error)
     |> push_event("b:select_form_tab", %{id: "#{socket.assigns.id}-el", name: tab_with_first_error})
-    |> push_event("b:alert", %{title: error_title, html: error_msg, type: "error"})
-    |> go_to_first_error(refused_blocks(changeset, form))
+    |> push_event("b:alert", %{title: title, html: html, type: "error"})
+    |> go_to_first_error(Refused.blocks(changeset, form), not Enum.any?(items, & &1.theirs?))
   end
 
-  # The page goes to the first error it shows. A block may not show its own yet, so the
-  # blocks that are refused come first (`BlockField`, "show_refused").
-  defp go_to_first_error(socket, []), do: push_event(socket, "b:scroll_to_first_error", %{})
+  defp error_list(items), do: ~s(<ul class="error-keys">#{Enum.map(items, &"<li>#{&1}</li>")}</ul>)
 
-  defp go_to_first_error(socket, refused) do
-    for {field, uids} <- refused,
-        do: send_update(BlockField, id: "#{socket.assigns.id}-blocks-#{field}", event: "show_refused", uids: uids)
+  # The page goes to the first error it shows. A block may not show its own yet, so the
+  # blocks that are refused come first (`BlockField`, "show_refused"). The cursor goes along
+  # (`focus?`), but not where a colleague did it: it would lock the field for them, who are
+  # the ones to mend it.
+  defp go_to_first_error(socket, [], focus?), do: push_event(socket, "b:scroll_to_first_error", %{focus: focus?})
+
+  defp go_to_first_error(socket, refused, focus?) do
+    for {field, blocks} <- refused do
+      send_update(BlockField,
+        id: "#{socket.assigns.id}-blocks-#{field}",
+        event: "show_refused",
+        uids: Enum.map(blocks, &elem(&1, 0)),
+        focus: focus?
+      )
+    end
 
     socket
   end
-
-  # The blocks with an error in them, by block field
-  defp refused_blocks(changeset, form) do
-    for %{name: name} <- form.blocks,
-        uids = changeset |> get_change(:"entry_#{name}", []) |> Enum.flat_map(&refused_uids/1),
-        uids != [],
-        do: {name, uids}
-  end
-
-  defp refused_uids(%Changeset{valid?: true}), do: []
-  defp refused_uids(%Changeset{changes: %{block: %Changeset{} = block}}), do: refused_uids(block)
-
-  defp refused_uids(%Changeset{changes: changes} = block),
-    do: [get_field(block, :uid) | changes |> Map.get(:children, []) |> Enum.flat_map(&refused_uids/1)]
 
   # The fields `changeset` refuses, apart from those in a `one_of` or
   # `exactly_one_of` set, as `{drawn, undrawn}` by `form`.
@@ -9049,32 +9012,6 @@ defmodule BrandoAdmin.Components.Form do
   defp group_error_key(changeset, field) do
     relation_key = :"#{field}_id"
     if Map.has_key?(changeset.data, relation_key), do: relation_key, else: field
-  end
-
-  defp flatten_nested_errors(errors, prefix \\ []) do
-    Enum.flat_map(errors, fn
-      {field, messages} when is_list(messages) ->
-        flatten_error_messages(messages, prefix, prefix ++ [field])
-
-      {field, nested} when is_map(nested) ->
-        flatten_nested_errors(nested, prefix ++ [field])
-
-      _ ->
-        []
-    end)
-  end
-
-  defp flatten_error_messages(messages, prefix, path) do
-    if Enum.all?(messages, &is_binary/1) do
-      # Only include if this is a nested path (not top-level, those are handled separately)
-      if prefix == [], do: [], else: [{Enum.join(path, " → "), messages}]
-    else
-      # messages contains nested maps (from associations)
-      Enum.flat_map(messages, fn
-        nested when is_map(nested) -> flatten_nested_errors(nested, path)
-        _ -> []
-      end)
-    end
   end
 
   @doc """

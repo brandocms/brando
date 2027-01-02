@@ -124,6 +124,16 @@ defmodule BrandoAdmin.Components.Form.Input.Blocks.HtmlParams do
   @doc "Whether the ref's data declares any parameter."
   def params?(block_data), do: (Map.get(data(block_data), :params) || []) != []
 
+  @doc "Each value in the ref's `data` that its parameter refuses: what it is called, and what it has to be."
+  @spec wrong(map()) :: [{String.t(), String.t()}]
+  def wrong(data) do
+    values = Map.get(data, :values) || %{}
+
+    for param <- Map.get(data, :params) || [], not HtmlBlock.valid_value?(param.type, values[param.key]) do
+      {label(param), type_error(param.type)}
+    end
+  end
+
   defp data(%Phoenix.HTML.Form{source: %Ecto.Changeset{} = changeset}), do: Ecto.Changeset.apply_changes(changeset)
   defp data(%Phoenix.HTML.Form{data: data}), do: data || %{}
 

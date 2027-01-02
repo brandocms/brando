@@ -198,7 +198,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # The blocks a save refused. A block's own form has the errors of what this editor typed
   # in it, and a colleague can have made the change: they are shown from the store with
   # their errors, now and whenever they are again. Then the page goes to the first.
-  def update(%{event: "show_refused", uids: uids}, socket) do
+  def update(%{event: "show_refused", uids: uids, focus: focus?}, socket) do
     fields = MapSet.new(uids, &{:field, &1})
 
     socket =
@@ -208,11 +208,12 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       |> update(:remote_refresh, &MapSet.union(&1, fields))
       |> flush_remote_refresh()
 
-    send_update(__MODULE__, id: socket.assigns.id, event: "refused_shown")
+    send_update(__MODULE__, id: socket.assigns.id, event: "refused_shown", focus: focus?)
     {:ok, socket}
   end
 
-  def update(%{event: "refused_shown"}, socket), do: {:ok, push_event(socket, "b:scroll_to_first_error", %{})}
+  def update(%{event: "refused_shown", focus: focus?}, socket),
+    do: {:ok, push_event(socket, "b:scroll_to_first_error", %{focus: focus?})}
 
   # A root block's "Move up" / "Move down" (`Block.Events`, "move_block"):
   # the `reposition` a drag sends, so a locked source refuses it the same way.

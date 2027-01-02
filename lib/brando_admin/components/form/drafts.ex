@@ -221,9 +221,10 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     end
   end
 
-  defp name(_socket, nil), do: nil
+  @doc "What the account `id` is called, when it is here."
+  def name(_socket, nil), do: nil
 
-  defp name(%{assigns: assigns}, id),
+  def name(%{assigns: assigns}, id),
     do: Enum.find_value(assigns[:presences] || %{}, fn {_key, user} -> user.id == id && user.name end)
 
   ## Storing

@@ -143,7 +143,7 @@ defmodule BrandoAdmin.Components.Form.RefusedAndRepeatedSavesTest do
 
       html = alert_html(socket)
       assert length(String.split(html, ~s{class="error-keys"})) == 2
-      assert html =~ "module_id"
+      assert html =~ "<li><b>Module ID</b> in “Block” is empty.</li>"
       refute log =~ "Could not get field"
     end
   end
