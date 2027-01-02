@@ -433,6 +433,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
     """
   end
 
+  defp taken_out_by(%{source?: true}), do: gettext("The block you were writing in was removed from the original")
   defp taken_out_by(%{name: nil}), do: gettext("The block you were writing in was deleted")
   defp taken_out_by(%{name: name}), do: gettext("%{name} deleted the block you were writing in", name: name)
   defp taken_out_by(_rows), do: gettext("Somebody else took out what you were writing in")

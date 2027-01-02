@@ -427,6 +427,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       %{status: :stored, unsaved?: unsaved?, moving: moving} ->
         status = if unsaved?, do: :saved, else: :ready
         saved_at = if unsaved?, do: DateTime.utc_now()
+        socket = goes_to(socket, event[:draft])
         socket = put_draft(socket, %{draft | status: status, unsaved?: unsaved?, saved_at: saved_at})
         socket = if draft.late == [], do: socket, else: keep_late(socket, [])
         socket |> copy_changed(unsaved?) |> offer_kept(event[:kept?] == true) |> moved(moving)
@@ -435,8 +436,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         restored(socket, source, moving)
 
       %{status: :another, draft: id} ->
-        SharedText.goes_to(socket, id)
-        assign(socket, :draft_token, token(socket))
+        goes_to(socket, id)
 
       %{status: :failed} ->
         put_draft(socket, %{draft | status: :error})
@@ -448,6 +448,15 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   end
 
   def stored(socket, _event), do: socket
+
+  defp goes_to(socket, id) do
+    if id in [nil, held(socket)] do
+      socket
+    else
+      SharedText.goes_to(socket, id)
+      assign(socket, :draft_token, token(socket))
+    end
+  end
 
   @doc """
   What a block field says of the blocks a colleague has deleted under this editor's hands:
@@ -480,7 +489,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   end
 
   def deleted(%{assigns: %{draft: draft}} = socket, %{by: by, uids: uids} = block) do
-    block = Map.merge(block, %{name: name(socket, by), state: :here})
+    block = Map.merge(%{name: name(socket, by), state: :here}, block)
     put_draft(socket, %{draft | deleted: [block | without(draft.deleted, uids)]})
   end
 

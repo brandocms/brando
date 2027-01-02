@@ -78,9 +78,9 @@ defmodule Brando.EditSession.Flush do
   @typedoc """
   What a form hears, in `{:edit_text, session, {:recovery, event}}`:
 
-    * `%{status: :stored, number: n, unsaved?: _, kept?: _, moving: ids}`:
-      everything its account had is stored, up to push `n` of the page, and
-      whether it is unsaved work at all. `kept?` when all of it is work somebody
+    * `%{status: :stored, draft: id, number: n, unsaved?: _, kept?: _, moving: ids}`:
+      everything its account had is stored, in the draft `id` and up to push `n` of the
+      page, and whether it is unsaved work at all. `kept?` when all of it is work somebody
       took out, which is on offer by now. `moving` names the drafts whose
       restored edits are still to be emptied there;
     * `%{status: :restored, source: id, moving: ids}`: the answer to
@@ -671,7 +671,13 @@ defmodule Brando.EditSession.Flush do
 
   defp tell_stored(session, pid, account, number) do
     state = session.recovery.state
-    whether = %{unsaved?: Recovery.held?(state, account), kept?: Recovery.kept?(state, account)}
+    # After a save the work goes to another draft than before it
+    whether = %{
+      unsaved?: Recovery.held?(state, account),
+      kept?: Recovery.kept?(state, account),
+      draft: state.drafts[account][:id]
+    }
+
     tell(session, pid, Map.merge(%{status: :stored, number: number, moving: moving(session, account)}, whether))
   end
 

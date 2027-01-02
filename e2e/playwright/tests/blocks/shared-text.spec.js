@@ -441,7 +441,7 @@ test.describe('Ordered entry fields', () => {
       await expect(title(peer)).toHaveValue(changed)
       await expect(title(page)).toBeFocused()
       expect((await stored(page, url, entry)).title).toBe('Coastal gardens')
-      await expect(peer.getByTestId('draft-status')).toHaveText('No unsaved changes in this editor')
+      await expect(peer.getByTestId('draft-status')).toHaveText(/has unsaved changes/)
       if (entry === 'page' && mode === 'off') {
         const memory = await page.request.post('/e2e/collaborative-text/memory', { data: { id } })
         expect(await memory.json()).toMatchObject({ document: false, snapshots: 0 })

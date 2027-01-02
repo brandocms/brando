@@ -1581,8 +1581,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp handle_session_message(socket, %{kind: :rescued} = message) do
     socket = update(socket, :rescue_standby, &Map.delete(&1, message.group))
     here? = self() in Map.get(message, :present, [])
-    tell_rescued(message.ok?, self() in message.owners, message.orphan? and here?)
-    socket
+    own? = self() in message.owners
+    removed? = own? and not message.ok? and socket.assigns.source_locked
+    tell_rescued(message.ok?, own? and not removed?, message.orphan? and here?)
+    if removed?, do: tell_removed(socket, message.group), else: socket
   end
 
   defp handle_session_message(socket, _message), do: socket
@@ -1604,6 +1606,14 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   defp tell_deleted(socket, _message, _before), do: socket
+
+  # The same for a block the source of a translation hasn't any more, which goes for good.
+  # The session tells of it just before the block goes.
+  defp tell_removed(%{assigns: %{block_ops: ops, block_field: field}} = socket, uid) do
+    uids = [uid | Ops.descendants(ops, uid)]
+    say_deleted(socket, %{field: field, uids: uids, by: nil, text?: true, state: :saved, source?: true})
+    update(socket, :deleted_here, &[%{uids: uids} | &1])
+  end
 
   # Whoever brought it back, and however (`assign_ops/2`): there is nothing more to ask
   defp tell_back(%{assigns: %{deleted_here: [_ | _], block_ops: ops}} = socket),
