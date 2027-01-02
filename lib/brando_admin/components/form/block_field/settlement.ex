@@ -320,11 +320,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
   ## Structure
 
-  # A removed block takes the ones under it along
+  # A removed block takes the ones under it along. Each of them is asked for after it, as a new
+  # block that is inserted in its place has taken them over by then (`Ops.put_sources/2`).
   defp removals(state, stored, gone) do
-    for uid <- gone, stored.parents[uid] not in gone do
-      {{:delete, uid}, whose([uid | Ops.descendants(stored, uid)], &marked(state, &1, :removed))}
-    end
+    {roots, under} = Enum.split_with(gone, &(stored.parents[&1] not in gone))
+
+    for uid <- roots ++ under,
+        do: {{:delete, uid}, whose([uid | Ops.descendants(stored, uid)], &marked(state, &1, :removed))}
   end
 
   # A new block comes with the new ones under it. A saved one somebody put in it

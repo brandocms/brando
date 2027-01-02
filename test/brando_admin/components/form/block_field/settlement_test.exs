@@ -874,6 +874,26 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
     end
   end
 
+  # A revision of a translation has the block under another uid. It takes the stored one's place,
+  # with the blocks in that which it hasn't, but for the ones the revision is without
+  test "a block that a revision lacks stays out of the one that takes its parent's place" do
+    child = &block(&1, &2, [])
+    stored = &[entry_block("box", 1, type: :container, children: &1)]
+    rows = stored.([child.("a", 11), child.("b", 12)])
+    base = %{Ops.from_entry_blocks(rows) | synced?: true}
+    kept = %{"uid" => "a-kept", "sync_uid" => "a"}
+    box = %{"uid" => "box-kept", "sync_uid" => "box", "type" => "container", "children" => [kept]}
+    state = apply_all(base, [{{:delete, "box"}, by(:ann)}, {{:insert, "box-kept", 0, %{"block" => box}}, by(:ann)}])
+
+    for {children, now} <- [
+          {rows, ["a-kept"]},
+          {stored.([child.("a", 11), child.("b", 12), child.("c", 13)]), ["a-kept", "c"]}
+        ] do
+      {state, []} = Settlement.again(state, base, Ground.stored(children))
+      assert {state.order, state.child_order["box-kept"]} == {["box-kept"], now}
+    end
+  end
+
   # It is kept as what is in a row that a colleague takes out
   describe "a row that is gone" do
     defp rows_out(state) do
