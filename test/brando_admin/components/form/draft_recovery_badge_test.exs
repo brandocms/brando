@@ -148,8 +148,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecoveryBadgeTest do
         |> Floki.parse_document!()
 
       assert Floki.find(html, ".draft-save-label") |> Floki.text() =~ "keep this editor open"
-      assert length(Floki.find(html, ".draft-offline-status .draft-offline-idle")) == 1
-      assert length(Floki.find(html, ".draft-offline-status .draft-offline-pending")) == 1
+      assert html |> Floki.find(".draft-offline-status") |> Floki.text() =~ DraftRecovery.line_lost()
     end
   end
 end
