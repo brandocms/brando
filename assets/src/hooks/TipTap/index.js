@@ -122,7 +122,7 @@ export default app => ({
         const session = this._sessionRoot.brandoSession
         if (this._destroyed || (this._instance && !this._goes) || this._input.brandoText?.tiptap === this) return
         this._session = session
-        if (this._goes) this._before ??= this._editor?.getHTML()
+        if (this._goes) this._before ??= this._editor?.getJSON()
         if (!session?.bind(this._input, this)) this.startEditor()
       })
     } else this.startEditor()
@@ -190,6 +190,8 @@ export default app => ({
     this._instance = mount(TipTap, {
       target: this.el.querySelector('.tiptap-target'),
       props: {
+        // Without a connection too, as what is typed then goes in the shared text
+        isTyped: collaboration?.isTyped ?? (this._sessionRoot?.dataset.textSession ? transaction => transaction.docChanged : null),
         // Its own text as it is: HTML has no space at the end
         collaboration, content: !collaboration && last && last.html === this._input.value ? last.doc : this._input.value || '', extensions: this.el.getAttribute('data-tiptap-extensions'), styles: this.el.dataset.tiptapStyles,
         labels: readJSON(this.el.dataset.tiptapLabels), labelMode: this.el.dataset.tiptapLabelMode || 'compact', typography: readJSON(this.el.dataset.tiptapTypography),
@@ -261,9 +263,8 @@ export default app => ({
   },
 
   carryOver({ before, doc }) {
-    const { schema, state, options, view } = this._editor
-    const { tr } = state
-    const carry = carryOver(createDocument(before, schema, options.parseOptions), schema.nodeFromJSON(doc), tr)
+    const { schema, state: { tr }, view } = this._editor
+    const carry = carryOver(schema.nodeFromJSON(before), schema.nodeFromJSON(doc), tr)
     if (tr.docChanged) view.dispatch(tr)
     return carry
   },

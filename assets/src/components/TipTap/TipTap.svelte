@@ -15,7 +15,7 @@
   import { captureRange, mapRange } from './selection'
   import { proposalExtension, proposalKey } from './aiProposal'
 
-  let { content = '', collaboration, extensions, styles = '[]', onFocus, onBlur, onToggleLink, onToggleButton, onEditorCreated, tiptapInput,
+  let { content = '', collaboration, isTyped, extensions, styles = '[]', onFocus, onBlur, onToggleLink, onToggleButton, onEditorCreated, tiptapInput,
     footnotes = false, footnoteLabels = defaultFootnoteLabels, onOpenFootnote, labels: providedLabels = {}, accessibility = {},
     aiEnabled = false, onGenerateAi, onCancelAi, typography = {}, labelMode = 'compact', canAddNote, onAddNote } = $props()
   const labels = $derived({ ...defaultLabels, ...providedLabels })
@@ -194,7 +194,7 @@
   onMount(() => {
     editor = new Editor({
       element, content: collaboration ? undefined : content,
-      extensions: [...createExtensions({ capabilities, styles: parsedStyles, footnoteLabels, onOpenFootnote, placeholder: labels.placeholder, typography, sharedContent: collaboration ? content : null }), ...(collaboration?.extensions || []), proposalExtension({ labels, accept: acceptProposal, discard: discardProposal, retry: generate, edit: editProposal })],
+      extensions: [...createExtensions({ capabilities, styles: parsedStyles, footnoteLabels, onOpenFootnote, placeholder: labels.placeholder, typography, sharedContent: collaboration ? content : null, isTyped }), ...(collaboration?.extensions || []), proposalExtension({ labels, accept: acceptProposal, discard: discardProposal, retry: generate, edit: editProposal })],
       editorProps: {
         attributes: { role: 'textbox', 'aria-multiline': 'true', ...accessibility },
         transformPastedHTML: html => new HTMLInputParser({ capabilities, styles: parsedStyles, scope: element.closest('.blocks-wrapper') || element, onWarning: key => notice = labels[key] }).prepareHTML(html),

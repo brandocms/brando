@@ -1131,7 +1131,8 @@ test.describe('Shared text', () => {
     await expect(field(other).locator('.tiptap-text')).toHaveValue('<p>HEEx body online peer again</p>')
   })
 
-  test('what an editor types again in a block settles what they are asked about there, for good', async ({ page, secondUserPage: other }) => {
+  // Each input by itself. What is typed ends with a space
+  for (const at of ['start', 'end']) test(`what an editor types again in a block settles what they are asked about there, for good, at the ${at} of a text`, async ({ page, secondUserPage: other }) => {
     await routeLiveSocket(page)
     const url = await create(page)
     await Promise.all([open(page, url), open(other, url)])
@@ -1143,10 +1144,10 @@ test.describe('Shared text', () => {
 
     await dropConnection(page)
     await headline(page).fill('Offline heading')
-    await body(page).press(caretTo.start)
+    await body(page).press(caretTo[at])
     await page.keyboard.insertText('Offline. ')
     await headline(other).fill('Peer heading')
-    await body(other).press(caretTo.start)
+    await body(other).press(caretTo[at])
     await other.keyboard.insertText('Peer. ')
     await restoreConnection(page)
     await expect(asked).toBeVisible()

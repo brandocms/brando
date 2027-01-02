@@ -6,6 +6,7 @@ import Subscript from '@tiptap/extension-subscript'
 import Superscript from '@tiptap/extension-superscript'
 import TextAlign from '@tiptap/extension-text-align'
 import { Focus, Placeholder } from '@tiptap/extensions'
+import { Plugin } from '@tiptap/pm/state'
 import Link from './extensions/Link'
 import JumpAnchor from './extensions/JumpAnchor'
 import PreventDrop from './extensions/PreventDrop'
@@ -27,6 +28,19 @@ export function authoringGate(extension, enabled, commandAllowed = () => enabled
     },
   })
 }
+
+// An editor puts its text in order by itself: an empty paragraph last, a link where an address
+// is, an anchor that is there twice. In a shared text it does so with what is typed there
+// (`isTyped`), and changes nothing as it joins or as a colleague types.
+const withTyping = (extension, isTyped) => !isTyped ? extension : extension.extend({
+  addProseMirrorPlugins() {
+    return this.parent().map(plugin => {
+      const { appendTransaction } = plugin.spec
+      if (!appendTransaction) return plugin
+      return new Plugin({ ...plugin.spec, appendTransaction: (transactions, ...states) => transactions.some(isTyped) ? appendTransaction(transactions, ...states) : null })
+    })
+  },
+})
 
 const StyledNodes = Extension.create({
   name: 'styledNodes',
@@ -57,7 +71,7 @@ function jumpAnchorFor(sharedContent) {
     ? JumpAnchor.extend({ priority: 999 }) : JumpAnchor
 }
 
-export function createExtensions({ capabilities, styles, footnoteLabels, onOpenFootnote, placeholder = '', typography = {}, sharedContent = null }) {
+export function createExtensions({ capabilities, styles, footnoteLabels, onOpenFootnote, placeholder = '', typography = {}, sharedContent = null, isTyped }) {
   const has = key => capabilities.includes(key)
   const capabilityFor = { bold: 'bold', italic: 'italic', bulletList: 'list', orderedList: 'orderedList', blockquote: 'blockquote', code: 'code', codeBlock: 'codeBlock', horizontalRule: 'horizontalRule', underline: 'underline', strike: 'strike' }
   const kit = StarterKit.extend({
@@ -73,6 +87,7 @@ export function createExtensions({ capabilities, styles, footnoteLabels, onOpenF
           })
           return authoringGate(heading, levels.length > 0, (_name, args) => levels.includes(args[0]?.level))
         }
+        if (extension.name === 'trailingNode') return withTyping(extension, isTyped)
         const key = capabilityFor[extension.name]
         return key ? authoringGate(extension, has(key)) : extension
       })
@@ -92,10 +107,10 @@ export function createExtensions({ capabilities, styles, footnoteLabels, onOpenF
       renderHTML({ HTMLAttributes }) { return ['span', HTMLAttributes, 0] },
     })),
     ...(has('smartText') ? [Typography.configure(typography)] : []),
-    authoringGate(Link.configure({ autolink: has('link'), linkOnPaste: has('link') }), has('link') || has('button'), (name, args) => name.includes('Button') ? has('button') : String(args[0]?.class || '').split(/\s+/).includes('action-button') ? has('button') : has('link')),
+    authoringGate(withTyping(Link.configure({ autolink: has('link'), linkOnPaste: has('link') }), isTyped), has('link') || has('button'), (name, args) => name.includes('Button') ? has('button') : String(args[0]?.class || '').split(/\s+/).includes('action-button') ? has('button') : has('link')),
     authoringGate(Subscript, has('sub')),
     authoringGate(Superscript, has('sup')),
-    authoringGate(jumpAnchorFor(sharedContent), has('jumpAnchor')),
+    authoringGate(withTyping(jumpAnchorFor(sharedContent), isTyped), has('jumpAnchor')),
     Focus.configure({ className: 'has-focus', mode: 'shallowest' }),
     Placeholder.configure({ placeholder }),
     PreventDrop,
