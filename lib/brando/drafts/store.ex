@@ -622,13 +622,13 @@ defmodule Brando.Drafts.Store do
   end
 
   @doc """
-  Lets go of the drafts `ids`, once what was restored from them is in another (`take/2`). What
-  they have left is on offer. It is in no page, so the session after this one doesn't go on
-  from it (`take_over/2`).
+  Lets go of the drafts `ids` that the session with the token `writer` has taken, once what
+  was restored from them is in another (`take/2`). What they have left is on offer. It is in
+  no page, so the session after that one doesn't go on from it (`take_over/2`).
   """
-  @spec let_go([Ecto.UUID.t()]) :: :ok
-  def let_go(ids) do
-    drafts = from(d in RecoveryDraft, where: d.id in ^ids and d.status == :open)
+  @spec let_go([Ecto.UUID.t()], Ecto.UUID.t()) :: :ok
+  def let_go(ids, writer) do
+    drafts = from(d in RecoveryDraft, where: d.id in ^ids and d.writer == ^writer and d.status == :open)
     Repo.update_all(drafts, [set: [writer: Ecto.UUID.generate()]], @no_log)
     :ok
   end

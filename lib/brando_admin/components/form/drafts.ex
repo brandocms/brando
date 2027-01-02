@@ -552,7 +552,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
         socket
 
       taken ->
-        Drafts.let_go(Map.keys(draft.taken) -- Map.keys(taken))
+        done = Map.keys(draft.taken) -- Map.keys(taken)
+        with %{writer: writer} <- SharedText.draft(socket), do: Drafts.let_go(done, writer)
         socket |> put_draft(%{draft | taken: taken}) |> refresh() |> put_away_left()
     end
   end
