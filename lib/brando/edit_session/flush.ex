@@ -340,6 +340,7 @@ defmodule Brando.EditSession.Flush do
   What a colleague has where `op` is typing (`:typed` in its stamp, `TypedInput.unstored/1`) of
   an editor who hasn't seen that, `{:ok, value}`. Nil when they have, when nobody is known to
   have changed it, and where no draft can be stored: nothing would keep what is refused.
+  An edit that can't be compared goes in: the session, and every page in it, must not go with it.
   """
   def unseen(session, field, op, %{author_id: id}, %{typed: %{"inputs" => [typed]}}) do
     with true <- enabled?(session),
@@ -353,6 +354,10 @@ defmodule Brando.EditSession.Flush do
     else
       _ -> nil
     end
+  rescue
+    error ->
+      Logger.error("[EditSession] comparing an edit raised: " <> Exception.message(error))
+      nil
   end
 
   def unseen(_session, _field, _op, _client, _stamp), do: nil
