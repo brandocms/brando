@@ -37,8 +37,6 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   #     revision only has in another place can be there again when the copy is opened anew;
   #   * of a gallery's titles a copy has all of its own once one is typed there, also where a
   #     colleague saves another in the entry;
-  #   * a block of its own that a copy brings back to a translation, where the source's was
-  #     stored anew meanwhile, isn't the source's: the next version is without it;
   #   * after a write, an order somebody had not saved can be any. So can a copy's, once
   #     a colleague has saved another;
   #
@@ -404,6 +402,12 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
        {:ann, :save},
        {:bob, :save}
      ]},
+    {"a block of the source's that a copy has its own of is there once when the entry gets it again",
+     [{:server, :answers}, {:ann, :activate, 2}, {:ann, :revision, 3}, {:ann, :type, 3, :heard}, {:bob, :save}] ++
+       [{:ann, :save}, {:source, :renames}, {:bob, :save}]},
+    {"a block that is translated in a copy is the source's still when a colleague's save took it out",
+     [{:ann, :revision, 1}, {:bob, :save}, {:ann, :type, 3, :heard}, {:bob, :follow}, {:bob, :save}] ++
+       [{:ann, :save}, {:bob, :save}]},
     {"a copy from before a stored block of the source's can be saved",
      [{:ann, :save}, {:ann, :revision, 1}, {:ann, :save}, {:bob, :save}]},
     {"what somebody types in a block during the save that takes it out is in their draft",
@@ -846,7 +850,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     for %{revision: number} <- revisions, not is_map_key(w.revisions, number), reduce: w do
       w ->
         {:ok, {_, {_, entry}}} = Revisions.get_revision(c.schema, c.id, number)
-        put_in(w.revisions[number], as_document(c, entry))
+        uids = for %{block: %{uid: uid}} <- Map.get(entry, :entry_blocks) || [], do: uid
+        put_in(w.revisions[number], c |> as_document(entry) |> Map.put(:uids, uids))
     end
   end
 
@@ -1487,8 +1492,13 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     Map.merge(copy, %{own: own(w, number), before: w.saved, moved?: false, same: [], perhaps: []})
   end
 
-  # What a revision has otherwise than the entry. The titles in a gallery are one there.
-  defp own(w, number), do: with_gallery(diff(w.saved, w.revisions[number]), w.revisions[number])
+  # What a revision has otherwise than the entry. The titles in a gallery are one there. A
+  # block that the entry of a translation has lost, or has got again since, is its own.
+  defp own(w, number) do
+    %{uids: uids} = revision = w.revisions[number]
+    back = if w.c.kind == :translation, do: for(uid <- uids, uid not in w.saved_uids, do: {:text, name(uid)}), else: []
+    w.saved |> diff(revision) |> Map.merge(Map.new(back, &{&1, value(revision, &1)})) |> with_gallery(revision)
+  end
 
   defp with_gallery(own, document) do
     shots = for shot <- @shots, do: {:field, shot}
@@ -1539,7 +1549,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   defp stored_now(w, document) do
     ever = document.fields |> Map.values() |> Enum.concat(document.all) |> Enum.into(w.ever)
     uids = saved_uids(w.c)
-    gone = if w.c.kind == :translation, do: for(uid <- w.saved_uids, uid not in uids, do: {:text, name(uid)}), else: []
+    {gone, again} = gone_and_again(w, uids)
 
     copies =
       Map.new(w.copies, fn {of, copy} ->
@@ -1548,13 +1558,13 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
           | typed?: copy.typed? or back?(w, copy, document),
             # Though it is what it was by now
             moved?: copy.moved? or copy.before.order != document.order,
-            perhaps: copy.perhaps ++ perhaps(w, of, document, gone)
+            perhaps: copy.perhaps ++ perhaps(w, of, document, gone) ++ beside(copy, again)
         }
 
         # A row that is taken out doesn't come back, as a block does. What was typed in it is
         # in the draft.
         cut? = fn {part, _} -> match?({:field, cell} when cell in @cells, part) and value(w.saved, part) != nil end
-        own = Map.reject(copy.own, &(cut?.(&1) and is_nil(value(document, elem(&1, 0)))))
+        own = copy.own |> Map.drop(again) |> Map.reject(&(cut?.(&1) and is_nil(value(document, elem(&1, 0)))))
         follows = for {part, _text} <- back(w, own, document, gone), do: part
         {of, %{copy | own: own, same: copy.same ++ same(own, document) ++ follows}}
       end)
@@ -1562,6 +1572,15 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     w = %{w | saved: document, saved_uids: uids, ever: ever, unsure: [], copies: copies, ops: Map.drop(w.ops, gone)}
     w |> versioned() |> know_revisions()
   end
+
+  # The blocks of its source that a translation has no more, and those it has got since. A
+  # copy without one of these gets it when the entry does.
+  defp gone_and_again(%{c: %{kind: :translation}} = w, uids) do
+    gone = for uid <- w.saved_uids, uid not in uids, do: {:text, name(uid)}
+    {gone, for(uid <- uids, uid not in w.saved_uids, do: {:gone, name(uid)})}
+  end
+
+  defp gone_and_again(_w, _uids), do: {[], []}
 
   # A translation has what its source has got by now. What somebody has in a block that is
   # neither stored nor the source's is in their draft. So it is when the source's block was
@@ -1581,7 +1600,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     source =
       for %{block: %{uid: uid}} <- EditSession.saved_rows(Article, w.c.source).blocks, do: hd(String.split(uid, "-"))
 
-    texts = for name <- source, name not in twice(w.saved.order), do: {:text, name}
+    texts = for name <- source, do: {:text, name}
     fields = for name <- ["title", "subtitle"] ++ @cells ++ @shots ++ @named ++ @quotes, do: {:field, name}
 
     for part <- texts ++ fields,
@@ -1595,6 +1614,10 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   defp back?(w, copy, document) do
     not copy.closed? and Enum.any?(gone(w, document), &is_map_key(copy.own, &1))
   end
+
+  # The copy's own stays where it is there when the entry gets that one again
+  defp beside(%{own: own}, again),
+    do: if(Enum.any?(again, fn {:gone, name} -> is_map_key(own, {:text, name}) end), do: [{:order, nil}], else: [])
 
   # What a copy can have or not, now that `document` is stored
   defp perhaps(w, of, document, others) do
@@ -1632,8 +1655,9 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
   # From the entry it leaves what is unsaved there. What was typed in a copy is discarded.
   defp activated(%{unsure: unsure} = w, :entry, revision) do
-    w = stored_now(w, revision)
-    %{w | ops: any_order(w.ops), unsure: unsure}
+    {others, ops} = Enum.split_with(w.ops, &copied?(w, revision, &1))
+    w = stored_now(%{w | ops: Map.new(ops)}, revision)
+    %{w | ops: any_order(w.ops), unsure: for({part, op} <- others, do: {part, op.value}) ++ unsure}
   end
 
   defp activated(w, copy, revision), do: w |> let_go(fn _value, typed -> typed.of == copy end) |> written(copy, revision)
@@ -1667,7 +1691,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     put_in(%{w | unsure: List.keydelete(unsure, :order, 0) ++ still}.copies[copy].over?, true)
   end
 
-  # A block of the source's that isn't stored yet, where the copy has its own
+  # A block of the source's that isn't stored yet, where the copy or the revision has its own
   defp copied?(w, document, {{:text, _name} = part, _op}),
     do: is_nil(value(w.saved, part)) and value(document, part) != nil
 

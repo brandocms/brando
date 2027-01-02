@@ -1,0 +1,1 @@
+- A working copy of a synchronized translation has each of the source's blocks once, also when the translation loses one and gets it again while the copy is open. A translation that was typed in such a block stays when the copy is saved.

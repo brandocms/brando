@@ -1204,7 +1204,37 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> adopt_session(ref, info, Keyword.put(opts, :also, reread_roots(socket, loaded)))
     |> rescue_own(rescues, payloads)
     |> bring_own(info, loaded, opts)
+    |> keep_brought_back()
     |> announce_join()
+  end
+
+  # A translation has each of its source's blocks once. One that a working copy has brought
+  # back stays its own there when the entry gets the source's again, and the save puts it in
+  # the place of that, as when the copy is opened after it.
+  defp keep_brought_back(%{assigns: %{source_locked: true, restored_blocks: blocks}} = socket) when blocks != %{} do
+    %{block_ops: ops, entry_blocks: rows} = socket.assigns
+    own = Map.values(sources(blocks, ops))
+    again = for {uid, %{sync_uid: name}} when name != nil <- BlockIdentity.index(rows), name in own, do: uid
+
+    for uid <- again, reduce: socket do
+      socket ->
+        if Ops.known?(socket.assigns.block_ops, uid),
+          do: apply_block_op(socket, {:delete, uid}, :replay),
+          else: socket
+    end
+  end
+
+  defp keep_brought_back(socket), do: socket
+
+  # Which of the source's blocks each is that a working copy has as a new one, by its sync
+  # uid: it is from the revision, or was brought back with work in it (`rename_copy/4`)
+  defp sources(revision, %Ops{} = ops) do
+    for {uid, :inserted} <- ops.statuses,
+        diff = ops.diffs[uid] || %{},
+        name <- [Map.get(revision[uid] || %{}, :sync_uid) || (diff["block"] || diff)["sync_uid"]],
+        name not in [nil, uid],
+        into: %{},
+        do: {uid, name}
   end
 
   # This editor's work, for a session that went on without them. What somebody has
@@ -1677,6 +1707,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> clear_undo()
     |> show_state(displayed, :all, also: rewritten, base: message.base)
     |> perform_rescues(rescues, payloads)
+    |> keep_brought_back()
   end
 
   defp rows_by_uid(entry_blocks), do: Map.new(entry_blocks || [], &{&1.block.uid, &1})
@@ -1902,9 +1933,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # well, get new ones. Nothing else changes: a `"uid"` inside a ref's data
   # is the data's own, except footnote markers in its text, which name the
   # blocks of the copy by their new uids (as a duplicate's do).
-  defp rename_copy(%{"uid" => uid} = block, authors, kept) do
+  defp rename_copy(%{"uid" => uid} = block, authors, kept, socket) do
     suffix = String.replace_prefix(kept, uid, "")
     mapping = block |> subtree_uids() |> Map.new(&{&1, &1 <> suffix})
+    # In a translation it is the source's still, and so are its rows
+    block = if socket.assigns.source_locked, do: block, else: without_sync_uids(block)
     copy = rename_block(block, suffix)
     {remap_copy_markers(copy, mapping), rename_authors(authors, block, copy)}
   end
@@ -1947,24 +1980,24 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp remap_var_markers(var, _mapping), do: var
 
-  # Its sync uid (and its table rows') would be the original's: a new block
-  # takes its own when it is cast.
   defp rename_block(%{} = block, suffix) do
     block
-    |> without_sync_uids()
     |> Map.update("uid", nil, &(&1 <> suffix))
     |> Map.update("refs", [], fn refs -> Enum.map(refs, &Map.put(&1, "uid", Brando.Utils.generate_uid())) end)
     |> Map.update("children", [], fn children -> Enum.map(children, &rename_block(&1, suffix)) end)
   end
 
+  # Its sync uid (and its table rows') would be the original's: a new block
+  # takes its own when it is cast.
   defp without_sync_uids(block) do
     block
     |> Map.delete("sync_uid")
     |> Map.update("table_rows", [], fn rows -> Enum.map(rows, &Map.delete(&1, "sync_uid")) end)
+    |> Map.update("children", [], fn children -> Enum.map(children, &without_sync_uids/1) end)
   end
 
   defp reinsert(socket, {:root, params, authors, kept}) do
-    {block, authors} = rename_copy(params["block"], authors, kept)
+    {block, authors} = rename_copy(params["block"], authors, kept, socket)
     params = Map.put(params, "block", block)
     uid = block["uid"]
     authors = Map.update!(authors, uid, &Authors.from_entry_block/1)
@@ -1986,7 +2019,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   # Under a block that is still there: its root shows it once it has it.
   defp reinsert(socket, {:child, parent, block, authors, kept}) do
-    {block, authors} = rename_copy(block, authors, kept)
+    {block, authors} = rename_copy(block, authors, kept, socket)
     uid = block["uid"]
     socket = apply_block_op(socket, {:insert_child, parent, uid, :end, block, authors}, :replay)
 
@@ -3215,9 +3248,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp restored_blocks(%{assigns: %{restored_blocks: blocks}}, ops, identities) when blocks != %{} do
     there = for {uid, %{sync_uid: sync_uid}} <- identities, Ops.known?(ops, uid), into: MapSet.new(), do: sync_uid
 
-    Map.new(blocks, fn {uid, block} ->
-      {uid, if(Map.get(block, :sync_uid) in there, do: Map.put(block, :sync_uid, nil), else: block)}
-    end)
+    for {uid, name} <- sources(blocks, ops), reduce: blocks do
+      blocks -> Map.put(blocks, uid, Map.put(blocks[uid] || %{}, :sync_uid, if(name not in there, do: name)))
+    end
   end
 
   defp restored_blocks(_socket, _ops, _identities), do: %{}

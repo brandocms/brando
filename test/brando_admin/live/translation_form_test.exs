@@ -1065,6 +1065,49 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert Enum.map(back, & &1.block.uid) -- Enum.map(gone, & &1.block.uid) == Enum.map(back, & &1.block.uid)
     end
 
+    # A translation has each of its source's blocks once, and nobody can take one out of it
+    test "what a working copy brings back stays its own when the entry gets the source's again", %{conn: conn} = c do
+      c =
+        pair(c, fn source ->
+          TranslationFixtures.add_block(source, c.module, c.current_user, "Andre avsnitt", 1)
+          add_container(c, source, ["Første barn"], 2)
+        end)
+
+      %{entry_blocks: [_ | gone]} = translation = load(c.target.id)
+      {:ok, %{revision: number}} = Brando.Revisions.create_revision(translation, c.current_user, false)
+      Enum.each(gone, &drop_block/1)
+      %{id: member, group_id: group} = Translations.get_member(Article, c.target.id)
+      {:ok, _} = Translations.resync_target(group, member)
+
+      address = "/admin/articles/update/#{c.target.id}?revision=#{number}&copy=#{Ecto.UUID.generate()}"
+      {copy, _html} = live_form(conn, address, "article_form")
+      [_, own, container] = shown = shown_uids(copy)
+      Brando.EditSessionEditors.type(copy, own, "Second paragraph")
+
+      {_other, other_conn} = other_conn()
+      other_conn |> open(c.target.id) |> save_and_stay()
+      assert [_, second, _] = anew = Enum.map(load(c.target.id).entry_blocks, & &1.block.uid)
+      assert second != own
+      settle(copy)
+      assert shown_uids(copy) == shown
+      save(copy)
+
+      saved = load(c.target.id)
+      assert [_, ^own, ^container] = Enum.map(saved.entry_blocks, & &1.block.uid)
+      assert {block_ids(saved), length(anew)} == {block_ids(translation), 3}
+      assert Enum.at(texts(%{entry_blocks: Enum.take(saved.entry_blocks, 2)}), 1) == "Second paragraph"
+
+      # And it is a translation still
+      change_year(c, 2031)
+      version = Translations.get_pending_version(Article, c.target.id)
+      assert version |> Translations.pending_content(saved) |> block_ids() == block_ids(translation)
+    end
+
+    defp shown_uids(view) do
+      for "entry_block_form-" <> uid <- view |> render() |> Floki.parse_document!() |> Floki.attribute("form", "id"),
+          do: uid
+    end
+
     test "a container whose only child the source moved out shows as empty to a second editor", %{conn: conn} = c do
       c =
         pair(c, fn source ->

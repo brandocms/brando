@@ -71,7 +71,7 @@ definition. Entry-level slots cannot be remapped.
   proposals, which pass their own `:uid_mapping`). It builds a full UID map with
   `BlockSlots.uid_mapping/1` and rewrites markers in text refs and vars with
   `remap_markers/2`. The edit session's rescue copy (`<uid>-kept`) renames by
-  suffix and remaps the same way in `BlockField`'s `rename_copy/3`. Any new copy
+  suffix and remaps the same way in `BlockField`'s `rename_copy/4`. Any new copy
   path must do the same, or copied markers point at the original's notes.
 - Content transfer rewrites `data-footnote-uid` in `Transfer.Portable` and
   `Transfer.Recovery`; retained slot UIDs pass to validation through the
