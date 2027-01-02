@@ -218,8 +218,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   the blocks that are gone (`make_again/4`).
   """
   @spec again(Ops.t(), Ops.t(), Ground.t()) :: {Ops.t(), [Ops.uid()]}
-  def again(%Ops{} = state, %Ops{} = base, %Ground{} = ground),
-    do: ground.ops |> written(state, base) |> make_again(unsaved(state, [], base, ground), state)
+  def again(%Ops{} = state, %Ops{} = base, %Ground{} = ground) do
+    {again, gone} = ground.ops |> written(state, base) |> make_again(unsaved(state, [], base, ground), state)
+    {Ops.keep_bins(again, state), gone}
+  end
 
   @doc "`ops`, of rows that were just written, with what `state`, built on `base`, knows and they do not say."
   @spec written(Ops.t(), Ops.t(), Ops.t()) :: Ops.t()
@@ -318,11 +320,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
   ## Structure
 
-  # A removed block takes the ones under it along
+  # A removed block takes the ones under it along. Each of them is asked for after it, as a new
+  # block that is inserted in its place has taken them over by then (`Ops.put_sources/2`).
   defp removals(state, stored, gone) do
-    for uid <- gone, stored.parents[uid] not in gone do
-      {{:delete, uid}, whose([uid | Ops.descendants(stored, uid)], &marked(state, &1, :removed))}
-    end
+    {roots, under} = Enum.split_with(gone, &(stored.parents[&1] not in gone))
+
+    for uid <- roots ++ under,
+        do: {{:delete, uid}, whose([uid | Ops.descendants(stored, uid)], &marked(state, &1, :removed))}
   end
 
   # A new block comes with the new ones under it. A saved one somebody put in it
@@ -454,8 +458,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     marks = state |> Ops.marks(uid) |> Authors.from_block()
     pending = for {part, operations} <- marks, is_list(part), not settled?.(uid, part, operations), do: part
     pending? = fn part -> part in pending or Enum.any?(pending, &Authors.under?(part, &1)) end
-    marks |> Map.filter(fn {part, _operations} -> pending?.(part) end) |> Map.merge(dropped(state, uid, marks, trees))
+    added = state |> dropped(uid, marks, trees) |> Map.reject(fn {part, by} -> settled?.(uid, part, by) end)
+    marks |> Map.filter(fn {part, _by} -> pending?.(part) and not stored_row?(trees, uid, part) end) |> Map.merge(added)
   end
+
+  # A row that somebody added and another write has stored
+  defp stored_row?(%{asked: _}, _uid, _part), do: false
+
+  defp stored_row?(%{there: there}, uid, part),
+    do: is_tuple(List.last(part)) and Ops.fetch_part(there[uid], part) != :error
 
   # A block or a row that is gone has no field to put anything in. They are named, and the
   # work in them is brought back as any is that another write removed the block or the
@@ -518,6 +529,21 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
         not nobodys?(operations),
         not covered?(marks, address),
         not stored?(trees, uid, address),
+        into: %{},
+        do: {address, operations}
+  end
+
+  # Another write has stored what they added. It isn't theirs to add again, and what it came
+  # with is a change of theirs to what is stored.
+  defp dropped(state, uid, marks, %{there: there} = trees)
+       when not is_map_key(trees, :asked) and is_map_key(there, uid) do
+    diff = if uid in state.order, do: state.diffs[uid]["block"] || %{}, else: state.diffs[uid] || %{}
+
+    for leaf <- if(state.statuses[uid] == :inserted, do: leaves(diff), else: added_leaves(marks, diff)),
+        part(diff, leaf) != part(there[uid], leaf),
+        address = gone_row(leaf, there[uid]) || leaf,
+        operations = Authors.operations(marks, address),
+        not nobodys?(operations) and not covered?(marks, address),
         into: %{},
         do: {address, operations}
   end

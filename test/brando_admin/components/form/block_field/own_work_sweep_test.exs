@@ -13,6 +13,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   #   * a new block that was saved since is made as its draft has it, or refused;
   #   * what a save leaves is all of it, less what was stored, also when that is
   #     some of the blocks, or a working copy with changes of its own;
+  #   * what somebody has in a row or a block is theirs still when another write stores
+  #     the same one with something else in it;
   #   * what an editor brings to a session that went on without them goes in where
   #     nobody has done anything since, and the rest is on offer (`LateWork`).
   #
@@ -703,6 +705,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       if(rem(run, 4) == 3, do: saved_since_problems(c, state), else: []),
       if(length(state.accounts) == 1, do: saved_early_problems(c, state), else: []),
       if(rem(run, 2) == 0, do: written_elsewhere_problems(c, state), else: []),
+      if(rem(run, 2) == 1, do: stored_by_another_problems(c, state), else: []),
       rejoin_problems(c, state.accounts, run),
       copy_problems(c, state)
     ]
@@ -2006,17 +2009,57 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
         there = %{c | rows: EditSession.saved_rows(Page, c.page.id).blocks}
         base = Ops.from_entry_blocks(there.rows)
-        {carried, gone} = Ops.carry(ops, state.base, base)
+        {carried, gone} = Settlement.again(ops, state.base, Ground.stored(there.rows))
         before = work(c, state, ops)
         after_it = work(there, %{state | base: base}, carried)
 
         entry = Map.put(Repo.get!(Page, c.page.id), :entry_blocks, there.rows)
         changeset = entry |> Changeset.change() |> Changeset.put_assoc(:entry_blocks, changesets(there, carried))
         if changeset.valid?, do: Repo.update!(changeset)
+
         Repo.rollback(for who <- state.accounts, lost <- lost_elsewhere(before, after_it, who, gone), do: lost)
       end)
 
     problems
+  end
+
+  # Somebody else has stored the same blocks and rows, as another working copy of a revision
+  # does that brings them back, with some of it changed. What is in them by the same name is
+  # the other side of a merge: what an editor has in them is theirs still. And it is theirs
+  # to have back when the entry loses them again.
+  defp stored_by_another_problems(c, state) do
+    edit = fn n, ops ->
+      op = draw(c, %{state | ops: ops}, :rand.uniform(12), "another #{n}")
+      made = op && Ops.apply_op(ops, op, by(:dan, "another#{n}"))
+      if match?({:ok, _}, made), do: elem(made, 1), else: ops
+    end
+
+    case store(c, Enum.reduce(1..40, state.ops, edit)) do
+      [_ | _] = rows -> in_stored_rows_problems(c, %{c | rows: rows}, state)
+      _ -> []
+    end
+  end
+
+  defp in_stored_rows_problems(c, there, state) do
+    base = Ops.from_entry_blocks(there.rows)
+    {again, _gone} = Settlement.again(state.ops, state.base, Ground.stored(there.rows))
+    {lost, gone} = Settlement.again(again, base, Ground.stored(c.rows))
+    [stored, now, since] = [leaves(there, base), leaves(there, again), leaves(c, lost)]
+    kept = work(c, state, lost)
+    drafts = for who <- state.accounts, leaf <- kept |> stored(who) |> draft_leaves(), do: leaf
+
+    for {part, _who} <- state.owners,
+        Enum.all?([state.was, stored], &has_rows?(&1, part)),
+        was = state.was[part],
+        # What the other write has stored of it was saved, and is nobody's since. A block that
+        # is gone is brought back whole.
+        {what, is} <- [
+          {"is", now[part]},
+          {"is, once gone again,",
+           if(elem(part, 0) in gone or stored[part] == was or {part, was} in drafts, do: was, else: since[part])}
+        ],
+        is != was and not entry_of_url?(part, now),
+        do: "stored by another, #{inspect(part)} #{what} #{inspect(is)}, not #{inspect(was)}"
   end
 
   defp moved_and_typed_in(c, state, uid, move) do

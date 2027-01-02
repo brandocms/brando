@@ -446,6 +446,15 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     {"what was typed in a row that is gone is on offer once the rest of its draft was restored, in a new session too",
      [{:ann, :type, "cell2", :heard}, {:source, :cuts}, {:ann, :revision, 4}, {:bob, :follow}, {:ann, :save}] ++
        [{:ann, :type, 1, :heard}, {:ann, :restore}, {:crash, :entry}]},
+    {"what somebody types in a row that two copies bring back stays when the other is saved",
+     [{:source, :cuts}, {:ann, :save}, {:ann, :revision, 1}, {:bob, :follow}, {:bob, :type, "cell2", :heard}] ++
+       [{:ann, :save}]},
+    {"a row that two copies bring back is each copy's own",
+     [{:source, :cuts}, {:ann, :save}, {:ann, :revision, 1}, {:bob, :follow}, {:ann, :type, "cell2", :heard}] ++
+       [{:ann, :save}]},
+    {"what somebody has typed in a row that the entry gets too and loses again is in their draft",
+     [{:source, :cuts}, {:ann, :save}, {:ann, :revision, 1}, {:ann, :type, "cell2", :heard}, {:bob, :activate, 1}] ++
+       [{:bob, :save}]},
     {"what a colleague has translated and saved stays when that is announced during a save",
      [{:source, :quotes}, {:ann, :save, {:bob, :save, "quote1"}}]},
     {"a field that somebody has saved as it was is the source's when another is typed in",
