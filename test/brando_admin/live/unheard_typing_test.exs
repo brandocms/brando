@@ -157,6 +157,29 @@ defmodule BrandoAdmin.UnheardTypingTest do
         await(fn -> told?(a) end)
       end
 
+      # As when it reaches a server that is stopping, which ends before it has stored anything
+      test "a page that is back twice at once has what it had stored before", c do
+        type(c.a, c.place, "Ann", stamp(c, 1))
+        kill_live(c.b)
+        await(fn -> has_element?(c.a, "[data-testid=draft-status]", "Recovery copy saved at") end)
+        html = gone(c.a)
+        await(fn -> session(c.article) == nil end)
+
+        a = open(c.conn, c.article)
+        page_returns(a, html, "article_form")
+        await(fn -> shown(a, c.place) == "Ann" end)
+        html = render(a)
+        Process.exit(session(c.article), :kill)
+        kill_live(a)
+        await(fn -> session(c.article) == nil end)
+
+        a = open(c.conn, c.article)
+        value = "Ann\'s text"
+        page_returns(a, html, "article_form", [typed(html, c.place, value, was: "Ann", stamp: stamp(c, 2))])
+        await(fn -> shown(a, c.place) == value end)
+        refute told?(a)
+      end
+
       for over? <- [false, true] do
         test "what the editor typed on goes over what they had sent and a colleague saved, session over #{over?}", c do
           type(c.a, c.place, "Ann", stamp(c, 1))
