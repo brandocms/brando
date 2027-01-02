@@ -301,7 +301,7 @@ export default function unstored(main, number = counter()) {
     const inputs = held.map(([key, entry]) => {
       const { input, sent, refused, inForm, pushed, unheard, drew, ...typed } = entry
       const its = { key, ...typed, ...sentOf(entry) }
-      if (unheard) entry.unheard = { stamp: entry.stamp }
+      if (unheard) entry.unheard = { stamp: entry.stamp, push }
       goes(entry, push)
       return its
     })
@@ -386,7 +386,11 @@ export default function unstored(main, number = counter()) {
         if (input?.form && !list && placeOf(input)?.key === key && same(valueOf(input), value)) agree(input, value)
         return true
       })
-      for (const entry of entries.values()) if (had(entry)) Object.assign(entry, { refused: false, inForm: true })
+      for (const entry of entries.values()) {
+        if (had(entry)) Object.assign(entry, { refused: false, inForm: true })
+        // Also from a server that gives no answers
+        if (entry.unheard?.push <= last) entry.unheard = false
+      }
     },
 
     // Everything typed, for a page that is back: the numbers so far were a

@@ -1066,6 +1066,7 @@ test('what is typed before the answer comes is heard of with it, and stays', () 
     "it hasn't": ({ buffer, key, stamp }) => buffer.answered([[key, stamp, false]], show),
     'it is in a draft': ({ buffer, key, stamp }) => buffer.release([key], [stamp], ["A colleague's"], show),
     'it went nowhere': ({ buffer, key, stamp }) => buffer.hold([{ key, stamp }]),
+    'an older server says only that it is stored': ({ buffer, number }) => buffer.stored(number),
   }
   for (const [answer, give] of Object.entries(answers)) {
     const page = returned('Hers')
