@@ -1413,8 +1413,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
 
     assert find.([one, other], names) == "one"
     assert find.([other], names) == nil
-    # Two alike are each named by their ID, until the other one is gone (`mark_twins/2`)
-    assert find.([%{one | "sync_uid" => "r5"}, %{other | "sync_uid" => "r6"}], names) == "one"
     # One that was saved since has an ID that the page hasn't heard of, and the other way
     assert find.([other], %{"sync_uid" => "same"}) == "other"
     assert find.([Map.delete(other, "id")], names) == "other"
@@ -1433,13 +1431,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
 
   describe "with_saved_ids/2" do
     test "gives rows the ids of the saved ones of their names, and leaves out one that is gone" do
-      vars = for {id, key} <- [{1, "one"}, {2, "two"}, {3, "two"}], do: %Var{id: id, key: key}
+      vars = for {id, key} <- [{1, "one"}, {3, "two"}], do: %Var{id: id, key: key}
       block = %Block{id: 1, refs: [%Ref{id: 7, uid: "r"}], vars: vars, table_rows: [%TableRow{id: 5, vars: []}]}
 
       params = %{
         "refs" => [%{"uid" => "gone"}, %{"uid" => "r", "id" => 6}, %{"uid" => "new", "name" => "new"}],
-        # Two with one key go by their ids
-        "vars" => [%{"key" => "two", "twin_id" => "3"}, %{"key" => "one", "value" => "x"}],
+        "vars" => [%{"key" => "two"}, %{"key" => "one", "value" => "x"}],
         # A row that was stored without a name has one of its id
         "table_rows" => [%{"sync_uid" => "r5"}]
       }
@@ -1465,36 +1462,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
       assert ids.([%{"key" => "one", "value" => "a"}, %{"id" => 1, "key" => "renamed"}], renamed) == [2, 1]
       assert ids.([%{"id" => 1, "key" => "one", "value" => "a"}], renamed) == [1]
       assert ids.([%{"id" => 1, "key" => "one"}, %{"key" => "one", "value" => "a"}], [{1, "one"}]) == [1, nil]
-    end
-
-    # Copied by a site's own code, or by an import
-    test "tells two saved table rows with one sync uid apart" do
-      row = &%TableRow{id: &1, sync_uid: "same", vars: [%Var{id: &1 * 10, key: "name", value: &2}]}
-      block = %Block{id: 1, uid: "a", refs: [], vars: [], table_rows: [row.(1, "One"), row.(2, "Two")], children: []}
-      state = Ops.from_entry_blocks([%{id: 1, block: block}])
-      rows = Ops.block_params(block)["table_rows"]
-
-      write = fn change ->
-        {:ok, %{"block" => params}} =
-          state |> apply!({:set_field, "a", ["block", "table_rows"], change, nil}) |> Ops.materialize_root("a")
-
-        for %{"id" => id} = row <- Ops.with_saved_ids(params, block)["table_rows"],
-            do: {id, for(cell <- row["vars"] || [], do: {cell["id"], cell["value"]})}
-      end
-
-      assert write.({:list, rows, [hd(rows)]}) == [{1, []}]
-      assert write.({:list, rows, tl(rows)}) == [{2, []}]
-      typed = put_in(rows, [Access.at(0), "vars", Access.at(0), "value"], "Ann")
-
-      {:ok, op} =
-        Ops.field_op(
-          Changeset.change(block),
-          Changeset.change(%{block | table_rows: [row.(1, "Ann"), row.(2, "Two")]}),
-          "a"
-        )
-
-      assert {:set_field, "a", [{:at, "table_rows", {"sync_uid", "r1"}, _} | _], "Ann", nil} = op
-      assert write.(typed) == [{1, [{10, "Ann"}]}, {2, [{20, "Two"}]}]
     end
   end
 

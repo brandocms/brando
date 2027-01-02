@@ -7,12 +7,15 @@ defmodule BrandoAdmin.BlockSettlementTest do
   # open form
   use Brando.LiveCase, async: true, group: :shared_locks
 
-  import Brando.EditSessionEditors, only: [await: 1, remove_row: 3, set: 4, shown_text: 2, type: 3]
+  import Brando.EditSessionEditors, only: [await: 1, in_order: 2, remove_row: 3, set: 4, shown_text: 2, type: 3]
   import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1, flush_all: 0]
   import Brando.TwoArticleEditors
+  import Ecto.Query, only: [from: 2]
 
   alias Brando.Content.Block
   alias Brando.Content.Ref
+  alias Brando.Content.TableTemplate
+  alias Brando.Content.Var
   alias Brando.EditSession
   alias Brando.ProposalFixtures, as: Fixtures
   alias Brando.SyncTest.Article
@@ -262,168 +265,47 @@ defmodule BrandoAdmin.BlockSettlementTest do
     assert unsaved(c.article, "one") == [c.bob.id]
   end
 
-  describe "with two variables that share a key," do
-    setup c, do: {:ok, images: two_photos(c)}
+  # As a write past the changeset can store them
+  test "two variables stored with one key keep what two editors type in them, in a block and in a table", c do
+    vars = for key <- ~w(first note), do: %{"type" => "string", "key" => key, "label" => key, "value" => key}
 
-    test "one picked in the second during the save stays there", %{images: [first, second]} = c do
-      pick_photo(c.a, "photos", 1, first)
-      push_save(c.a, "article_form", %{"stay" => true})
-      assert_push_event(c.a, "b:submit", %{token: token}, 5_000)
-      pick_photo(c.a, "photos", 1, second)
-      push_save(c.a, "article_form", %{"token" => token})
-      settle(c.a)
+    template =
+      Repo.insert!(%TableTemplate{
+        uid: "pair",
+        name: "Pair",
+        vars: for(v <- vars, do: %Var{type: :string, key: v["key"]})
+      })
 
-      assert stored_photos(c.article) == [nil, first]
-      assert unsaved(c.article, "photos") == [c.ann.id]
-      for view <- [c.a, c.b], do: await(fn -> shown_photos(view) == [nil, second] end)
-      save(c.a)
-      assert stored_photos(c.article) == [nil, second]
-      assert state(c.article).authors == %{}
-    end
+    module = Fixtures.module!(c.user, "Pair", "{{ note }}", vars: vars, table_template_id: template.id)
+    article = Repo.insert!(%Article{title: "Pair", slug: "pair", language: :en, status: :draft, creator_id: c.ann.id})
+    block = %{"uid" => "pair", "type" => "module", "module_id" => module.id, "vars" => vars}
+    insert_root!(c, article, 0, Map.put(block, "table_rows", [%{"vars" => vars}]))
+    Repo.update_all(from(v in Var, where: v.key == "first"), set: [key: "note"])
 
-    test "one the site's code drops from the second stays there", %{images: [first, second]} = c do
-      pick_photo(c.a, "photos", 0, first)
-      pick_photo(c.b, "photos", 1, second)
-      await(fn -> shown_photos(c.a) == [first, second] end)
+    [ann, bob] = views = for conn <- [c.conn, c.bob_conn], do: open(conn, article)
 
-      without_last = fn vars -> List.update_at(vars, -1, &Changeset.delete_change(&1, :image_id)) end
-      in_context(c.a, &in_block(&1, "photos", fn block -> update_in(block.changes.vars, without_last) end))
-      save(c.a)
-      assert stored_photos(c.article) == [first, nil]
-      assert unsaved(c.article, "photos") == [c.bob.id]
-      for view <- [c.a, c.b], do: await(fn -> shown_photos(view) == [first, second] end)
-
-      save(c.b)
-      assert stored_photos(c.article) == [first, second]
-      assert state(c.article).authors == %{}
-    end
-
-    # A new block's variables have no ids
-    test "a new block has them each with its own, also after a pick during its first save", %{images: images} = c do
-      [first, second] = images
-      uid = insert_photos(c)
-      pick_photo(c.a, uid, 1, first)
-
-      push_save(c.a, "article_form", %{"stay" => true})
-      assert_push_event(c.a, "b:submit", %{token: token}, 5_000)
-      pick_photo(c.a, uid, 0, second)
-      push_save(c.a, "article_form", %{"token" => token})
-      settle(c.a)
-
-      assert stored_photos(c.article, uid) == [nil, first]
-      for view <- [c.a, c.b], do: await(fn -> shown_photos(view, uid) == [second, first] end)
-      save(c.a)
-      assert stored_photos(c.article, uid) == [second, first]
-      assert state(c.article).authors == %{}
-    end
-
-    test "one in a new block that a callback replaces is unsaved again", %{images: [first, second]} = c do
-      uid = insert_photos(c)
-      pick_photo(c.a, uid, 0, first)
-      await(fn -> shown_photos(c.b, uid) == [first, nil] end)
-      pick_photo(c.b, uid, 1, second)
-      await(fn -> shown_photos(c.a, uid) == [first, second] end)
-
-      after_save(c.a, fn _article, _user ->
-        [_, last] = Repo.preload(Repo.get_by!(Block, uid: uid), :vars).vars
-        last |> Changeset.change(image_id: first) |> Repo.update!()
-      end)
-
-      save(c.a)
-      assert stored_photos(c.article, uid) == [first, first]
-      for view <- [c.a, c.b], do: await(fn -> shown_photos(view, uid) == [first, second] end)
-      save(c.b)
-      assert stored_photos(c.article, uid) == [first, second]
-      assert state(c.article).authors == %{}
-    end
-
-    # Dragged to another row, a block has new variables in its form, without an ID to tell
-    # the two apart: they are one value there. The change to one of them from before has no
-    # place once that is set, and a save must not end the session over it
-    test "the session goes on after a save when a colleague picked before a drag, and somebody after it", c do
-      [first, second] = c.images
-      rows_with_photos(c)
-      pick_in_row(c.b, 0, first)
-      await(fn -> photos_in_row(c.a) == [first, nil] end)
-      drag(c.a, "pair", {"from", 0}, {"to", 0})
-      await(fn -> photos_in_row(c.a) == [first, nil] and state(c.article).parents["pair"] == "to" end)
-      pick_in_row(c.a, 1, second)
-      await(fn -> photos_in_row(c.b) == [first, second] end)
-      saved_by_both(c, [first, second])
-    end
-
-    test "what is picked in the block where it was, as somebody drags it and picks, is on offer", c do
-      [first, second] = c.images
-      rows_with_photos(c)
-      session = EditSession.whereis(EditSession.ref_for(c.article))
-      :sys.suspend(session)
-      drag(c.a, "pair", {"from", 0}, {"to", 0})
-      pick_in_row(c.a, 1, second)
-      pick_in_row(c.b, 0, first)
-      :sys.resume(session)
-      await(fn -> photos_in_row(c.b) == [nil, second] end)
-      saved_by_both(c, [nil, second])
-      assert inspect(edits(c.bob |> drafts() |> hd())) =~ "#{first}"
-    end
-
-    defp saved_by_both(c, photos) do
-      session = EditSession.whereis(EditSession.ref_for(c.article))
-
-      for view <- [c.a, c.b] do
-        save(view)
-        assert %{vars: vars, parent_id: parent} = Block |> Repo.get_by!(uid: "pair") |> Repo.preload(:vars)
-        assert {Enum.map(vars, & &1.image_id), parent} == {photos, Repo.get_by!(Block, uid: "to").id}
-        assert EditSession.whereis(EditSession.ref_for(c.article)) == session
-        assert state(c.article).authors == %{}
-      end
-
-      flush_all()
-      assert drafts(c.ann) == []
-    end
-
-    defp rows_with_photos(c) do
-      row = Fixtures.module!(c.user, "Row", "<section>{{ content }}</section>", multi: true)
-      %{module_id: module, vars: vars} = Block |> Repo.get_by!(uid: "photos") |> Repo.preload(:vars)
-      vars = for var <- vars, do: %{"type" => "image", "key" => var.key, "label" => "Photo", "sequence" => var.sequence}
-      pair = %{"uid" => "pair", "type" => "module_entry", "module_id" => module, "vars" => vars, "sequence" => 0}
-
-      for {uid, children} <- [{"from", [pair]}, {"to", []}],
-          do:
-            add_root!(c, %{
-              "uid" => uid,
-              "type" => "module",
-              "module_id" => row.id,
-              "multi" => true,
-              "children" => children
-            })
-
-      Block |> Repo.get_by!(uid: "pair") |> Fixtures.one_key!("photo")
-      EditSession.sync_saved(c.article)
-    end
-
-    defp pick_in_row(view, index, image) do
-      form = "#child_block_form-pair"
-      path = ["child_block", "vars", to_string(index), "image_id"]
-      params = view |> render() |> form_params(form) |> put_in(path, to_string(image)) |> Map.put("_target", path)
-      view |> element(form) |> render_change(params)
-    end
-
-    defp photos_in_row(view) do
-      params = view |> render() |> form_params("#child_block_form-pair")
-
+    [first, last] =
       for n <- ~w(0 1),
-          id = get_in(params, ["child_block", "vars", n, "image_id"]),
-          do: if(id != "", do: String.to_integer(id))
+          do: for(at <- [["vars"], ["table_rows", "0", "vars"]], do: ["entry_block", "block"] ++ at ++ [n, "value"])
+
+    shown = fn view ->
+      for at <- first ++ last, do: view |> render() |> form_params("#entry_block_form-pair") |> get_in(at)
     end
 
-    defp insert_photos(c) do
-      module = Repo.get_by!(Block, uid: "photos").module_id
-      blocks(c.a, event: "insert_block", sequence: 0, module_id: module)
-      await(fn -> length(state(c.article).order) == 5 end)
-      [uid | _] = state(c.article).order
-      for view <- [c.a, c.b], do: await(fn -> has_element?(view, "#entry_block_form-#{uid}") end)
-      uid
-    end
+    for view <- views, do: assert(shown.(view) == ~w(first first note note))
+
+    typed =
+      for {view, at, text} <- [{ann, first, "Ann"}, {bob, last, "Bob"}],
+          at <- at,
+          do: fn -> set(view, "pair", at, text) end
+
+    in_order(article, typed)
+    for view <- views, do: await(fn -> shown.(view) == ~w(Ann Ann Bob Bob) end)
+
+    save(ann)
+    assert state(article).authors == %{}
+    %{vars: vars, table_rows: [row]} = Block |> Repo.get_by!(uid: "pair") |> Repo.preload([:vars, table_rows: :vars])
+    for vars <- [vars, row.vars], do: assert([{"note__2", "Ann"}, {"note", "Bob"}] == Enum.map(vars, &{&1.key, &1.value}))
   end
 
   # What is stored of the user's blocks, by uid

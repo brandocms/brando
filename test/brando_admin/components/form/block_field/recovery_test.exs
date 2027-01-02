@@ -376,56 +376,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.RecoveryTest do
       assert [%{"vars" => [%{"key" => "heading"}]}] = back.diffs["a"]["block"]["table_rows"]
     end
 
-    test "two variables with one key are told apart by their ids" do
-      rows = [entry_block("a", 1, vars: vars([{"photo", "One"}, {"photo", "Two"}]))]
-      set = {:set_field, "a", ["block", {:at, "vars", {"twin_id", "2"}, []}, "value"], "Ann", nil}
-      {state, []} = rows |> stored(state(rows, [{set, by(@ann)}]), @ann) |> again(rows)
-      assert {named(state, "a", 1), named(state, "a", 2)} == {nil, "Ann"}
-    end
-
-    # One of two has its name for itself once the other is gone
-    for {name, left} <- [{"a third is taken out", [1, 2]}, {"the first is taken out", [2, 3]}, {"the second is", [1, 3]}] do
-      @tag left: left
-      test "two variables with one key are there once in a restored draft when #{name}", %{left: left} do
-        loaded = &Ecto.put_meta(&1, state: :loaded)
-        vars = [{"it", "one"}, {"it", "two"}, {"other", "three"}] |> vars() |> Enum.map(loaded)
-        block = loaded.(block("a", 10, vars: vars))
-        rows = [loaded.(%Page.Blocks{id: 1, block: block})]
-
-        form = fn vars ->
-          block = block |> Ecto.Changeset.change(anchor: "x") |> Ecto.Changeset.put_assoc(:vars, vars)
-          rows |> hd() |> Ecto.Changeset.change() |> Ecto.Changeset.put_assoc(:block, block)
-        end
-
-        {:ok, op} = Ops.field_op(form.(vars), form.(Enum.filter(vars, &(&1.id in left))), "a")
-        state = state(rows, [{op, by(@ann)}])
-        {back, []} = rows |> stored(state, @ann) |> again(rows)
-
-        for state <- [state, back] do
-          {:ok, params} = Ops.materialize_root(state, "a")
-          cast = Ops.with_saved_ids(params["block"], block)["vars"]
-          assert Enum.map(cast, & &1["id"]) == left
-        end
-      end
-    end
-
-    test "typing in one of two variables with one key is never put in the other" do
-      params = Ops.snapshot(%{"vars" => [%{"id" => 1, "key" => "photo"}, %{"id" => 2, "key" => "photo"}]})
-      path = ~w(block vars 1 value)
-      assert {:ok, [{"vars", {"twin_id", "2"}}, "value"], _path} = PageInput.input_path(path, [%{"id" => "2"}], params)
-
-      # Neither has an ID in a block that isn't saved
-      unsaved = %{"vars" => [%{"key" => "photo"}, %{"key" => "photo"}]}
-      assert PageInput.input_path(path, [%{"key" => "photo"}], unsaved) == :error
-      # nor one of them, where it is the saved one that would be found
-      one_saved = %{"vars" => [%{"id" => 1, "key" => "photo"}, %{"key" => "photo"}]}
-      assert PageInput.input_path(path, [%{"key" => "photo"}], one_saved) == :error
-      input = %{path: path, rows: [%{"key" => "photo"}], value: "Ann", stamp: %{stream: "s", sequence: 1}}
-      assert {["blocks", "blocks", "a"], value, _streams} = PageInput.apart("blocks", "a", input)
-      rows = [entry_block("a", 1, vars: vars([{"photo", "One"}, {"photo", "Two"}]))]
-      assert {_state, ["a"]} = again(%{"a" => value}, rows)
-    end
-
     # One from a page of an older version by the row it was in
     test "a caption goes by the name that its input has" do
       captions = for uid <- ~w(g1 g2), do: %{"uid" => uid, "title" => uid}

@@ -96,6 +96,7 @@ defmodule Brando.EditSession do
 
   alias Brando.Authorization.Boundary
   alias Brando.Blueprint.Sensitive
+  alias Brando.Content.VarGuard
   alias Brando.EditSession.Data
   alias Brando.EditSession.Entry
   alias Brando.EditSession.Flush
@@ -888,7 +889,10 @@ defmodule Brando.EditSession do
     for {field, ground} <- grounds(schema, id, fields, version), do: rebase(pid, field, ground, mode, left: left[field])
   end
 
-  @doc "The entry blocks of each block field, or of `fields`, as they are in the database."
+  @doc """
+  The entry blocks of each block field, or of `fields`, as they are in the database: each var
+  with a key of its own (`Brando.Content.VarGuard.name_stored/1`).
+  """
   @spec saved_rows(module(), term(), [atom()] | :all) :: %{optional(atom()) => [struct()]}
   def saved_rows(schema, id, fields \\ :all) do
     import Ecto.Query, only: [from: 2]
@@ -897,7 +901,7 @@ defmodule Brando.EditSession do
         field = assoc |> to_string() |> String.replace_prefix("entry_", "") |> String.to_existing_atom(),
         fields == :all or field in fields,
         into: %{},
-        do: {field, Brando.Repo.all(from(j in query, where: j.entry_id == ^id))}
+        do: {field, VarGuard.name_stored(Brando.Repo.all(from(j in query, where: j.entry_id == ^id)))}
   end
 
   ## Server
