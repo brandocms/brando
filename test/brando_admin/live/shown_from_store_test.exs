@@ -353,6 +353,25 @@ defmodule BrandoAdmin.ShownFromStoreTest do
       assert errors(view) == ["root"]
     end
 
+    # An earlier Brando stored that as a value
+    test "says why of a value in its HTML that was stored with the page's mark, which goes with the next save", c do
+      roots!(c, [
+        put_in(html(c, "root"), ["refs", Access.at(0), "data", "data", "values"], %{"price" => "1", "_unused_price" => ""})
+      ])
+
+      view = open(c)
+      price = ~w(entry_block block refs 0 data data values price)
+      set(view, "root", price, "abc")
+      assert errors(view) == ["root"]
+      set(view, "root", price, "2")
+      save(view)
+
+      assert %{data: %{data: %{values: %{"price" => "2"} = values}}} =
+               Repo.get_by!(Brando.Content.Ref, name: "html", uid: "ref-root")
+
+      assert map_size(values) == 1
+    end
+
     test "says why of a value in its HTML", c do
       roots!(c, [container("box", [html(c, "one")]), html(c, "root")])
       view = open(c)
