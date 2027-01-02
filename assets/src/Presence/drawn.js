@@ -27,9 +27,11 @@ const DRAWN = {
 // inputs the same names (hooks/TransformerFields)
 export const cardOf = input => input.closest('[data-list][data-card]')
 
-const named = input => {
+// Those of its name. What LiveView is about to draw by itself is in no form.
+export const named = input => {
   const card = cardOf(input)
-  return Array.from(input.form.elements).filter(el => el.name === input.name && (!card || cardOf(el) === card))
+  const elements = input.form?.elements ?? input.getRootNode().querySelectorAll('input, textarea, select')
+  return Array.from(elements).filter(el => el.name === input.name && (!card || cardOf(el) === card))
 }
 
 // As the form sends it

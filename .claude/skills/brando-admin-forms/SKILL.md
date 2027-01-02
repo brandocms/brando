@@ -326,10 +326,12 @@ its changes reach the session as registers or block ops.
    a shared text isn't asked for before that (`brando:heard`). Don't decide by the time that
    has gone since the typing. That something is stored is no answer: a colleague can have
    changed it since. Whoever takes the inputs answers in the same diff as taking them
-   (`TypedInput.answers/3`), for each what the field has now when that is something else, and
-   of no field that the form doesn't show its editor (`SharedText.there/2`). What is typed
+   (`TypedInput.answers/3`): of each only whether it has gone in, and not when it can't tell.
+   Don't send what is there instead: LiveView has drawn it, and the page shows what it drew
+   last. A widget in a `phx-update="ignore"` draws that from its own data
+   (`brando:heard`, `detail.instead`). What is typed
    until a shared text is there goes in it then (`plainText.js`, `TipTap/carryOver.js`): keep
-   the old editor in the page for so long.
+   the old editor in the page for so long, and let no save go before the new one has the text.
    After a change that a push brought, send the form `push_received` with
    its number, after the messages the change itself goes by, or the page holds it
    forever, or lets go of it before the session has it: a hook that sends typing in an event of its own

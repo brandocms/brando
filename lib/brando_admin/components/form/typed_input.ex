@@ -133,33 +133,21 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
   end
 
   @doc """
-  What the page is told of the inputs it sent, once they have been taken: for each its key and
-  stamp, what the field has now when that is something else than it sent, as `there` gives it,
-  and whether what it sent is on its way to a draft (`left?`), which it hears of by itself.
+  What the page is told of the inputs it sent, once they have been taken: the key and stamp of
+  each, and whether it has gone in as it was sent (`in?`). When it hasn't, somebody else's is
+  there, and the page shows what it has been drawn with. It hears of its own when `apart` is
+  in a draft.
 
   In the same answer as the change itself: a colleague's that comes after is drawn after it.
   """
-  def answers(inputs, there, left?) do
-    for %{sent: sent} = input <- inputs,
-        value <- [if(match?([_], sent), do: there.(input))],
+  def answers(inputs, apart, in?) do
+    apart = for {input, _edits} <- apart, %{"key" => key} <- input.sent, do: key
+
+    for %{sent: sent, list: list} = input <- inputs,
         %{"key" => key, "stamp" => stamp} <- sent,
-        do: [key, stamp, value, left?.(key)]
+        key not in apart,
+        do: [key, stamp, list != nil or in?.(input)]
   end
-
-  @doc "`value` as `input` shows it, when that is something else than was typed there."
-  def another(input, value) do
-    value = part_of(value, input[:at] || [])
-    shown = displayed(value)
-    if not shows?(value, input[:typed] || input.value) and (is_binary(shown) or is_list(shown)), do: shown
-  end
-
-  defp part_of(value, []), do: value
-
-  defp part_of(items, [step | rest]) when is_list(items),
-    do: if(index?(step), do: items |> Enum.at(String.to_integer(step)) |> part_of(rest))
-
-  defp part_of(%{} = value, [step | rest]) when not is_struct(value), do: part_of(value[step], rest)
-  defp part_of(_none, _part), do: nil
 
   @doc "A value as an input shows it, which is the same typed and stored."
   def displayed(nil), do: ""
@@ -363,9 +351,7 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
     had = &if is_binary(&1) or is_list(&1), do: put_part(value, part, &1)
     said = %{was: had.(input.was), pushed: for({stamp, value} <- input.pushed, do: {stamp, had.(value)})}
 
-    its = %{path: path, named?: named?, at: part, typed: typed}
-
-    put_change(Map.merge(input, Map.merge(said, its)), [{address, value}], fn [value] ->
+    put_change(Map.merge(input, Map.merge(said, %{path: path, named?: named?})), [{address, value}], fn [value] ->
       [{address, put_part(value, part, typed)}]
     end)
   end

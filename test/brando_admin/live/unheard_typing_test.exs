@@ -110,21 +110,31 @@ defmodule BrandoAdmin.UnheardTypingTest do
     refute told?(a)
   end
 
-  # It can send any name, and a value that isn't taken
+  # The form has it as another value than the page
   @tag at: :field
-  test "a page is told of no field that its form doesn't show", c do
+  test "a number that has gone in is told of as that, and one that a colleague has changed is not", c do
+    c = %{c | place: {@main, ~w(article year)}, was: ""}
+    type(c.a, c.place, "2001", stamp(c, 1))
+    await(fn -> shown(c.b, c.place) == "2001" end)
     html = gone(c.a)
-    a = open(c.conn, c.article)
-    others = for name <- ~w(status creator_id), do: typed_input("article[#{name}]", ["not", "one"])
-    page_returns(a, html, "article_form", others)
-    assert_push_event(a, "b:recovery", %{answers: [[_, _, nil, _], [_, _, nil, _]]})
+    stamp = stamp(c, 1)
+
+    a = back(c, html, {1, "2001"}, [{1, "2001"}])
+    assert_push_event(a, "b:recovery", %{answers: [[_key, ^stamp, true]]})
+    html = gone(a)
+
+    type(c.b, c.place, "2015")
+    a = back(c, html, {1, "2001"}, [{1, "2001"}])
+    assert_push_event(a, "b:recovery", %{answers: [[_key, ^stamp, false]]})
+    both_show(c, a, "2015")
+    refute told?(a)
   end
 
   for {at, _place} <- @places do
     describe "in a #{at}" do
       @describetag at: at
 
-      test "a page that is back is told what a colleague has made since of what it had sent", c do
+      test "a page that is back is told that what it had sent is not there any more", c do
         type(c.a, c.place, "Ann", stamp(c, 1))
         await(fn -> shown(c.b, c.place) == "Ann" end)
         html = gone(c.a)
@@ -132,27 +142,27 @@ defmodule BrandoAdmin.UnheardTypingTest do
 
         a = back(c, html, {1, "Ann"}, [{1, "Ann"}])
         stamp = stamp(c, 1)
-        assert_push_event(a, "b:recovery", %{answers: [[_key, ^stamp, "Bob's", false]]})
+        assert_push_event(a, "b:recovery", %{answers: [[_key, ^stamp, false]]})
         both_show(c, a, "Bob's")
         refute told?(a)
       end
 
-      test "and that there is nothing else there than what it sends", c do
+      test "and that what it sends has gone in", c do
         type(c.a, c.place, "Ann", stamp(c, 1))
         await(fn -> shown(c.b, c.place) == "Ann" end)
 
         a = back(c, gone(c.a), {2, "Ann's text"}, [{1, "Ann"}])
         stamp = stamp(c, 2)
-        assert_push_event(a, "b:recovery", %{answers: [[_key, ^stamp, nil, false]]})
+        assert_push_event(a, "b:recovery", %{answers: [[_key, ^stamp, true]]})
       end
 
-      test "what stays there over what it sends, which is kept apart", c do
+      test "and nothing of what is kept apart, where something else stays, until that is there", c do
         type(c.b, c.place, "Bob's")
         await(fn -> shown(c.a, c.place) == "Bob's" end)
 
         a = back(c, gone(c.a), {1, "Ann"}, [])
         stamp = stamp(c, 1)
-        assert_push_event(a, "b:recovery", %{answers: [[_key, ^stamp, "Bob's", true]]})
+        assert_push_event(a, "b:recovery", %{forget: [_key], stamps: [^stamp]})
         both_show(c, a, "Bob's")
         await(fn -> told?(a) end)
       end

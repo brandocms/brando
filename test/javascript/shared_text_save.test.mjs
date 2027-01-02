@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import * as Y from '../../assets/node_modules/yjs/dist/yjs.mjs'
 import { textSession } from '../../assets/src/Presence/textSession.js'
 import * as sharedText from '../../assets/src/Presence/sharedText.js'
+import { forget, unstoredOn } from '../../assets/src/Presence/unstored.js'
 import saveForm, { flushPendingEdits, guardCollection } from '../../assets/src/hooks/Form/saveForm.js'
 
 // A form with real Y.Text bindings. Only bind replies are delivered: an
@@ -23,7 +24,7 @@ function setup(t) {
       addEventListener: (event, fn) => { handlers[event] = fn },
     }
     const form = Object.assign(new EventTarget(), {
-      id: 'entry', title: 'Original', elements: [], dataset: { saveEvent: 'save_form' },
+      id: 'entry', title: 'Original', elements: [], dataset: { saveEvent: 'save_form', entry: 'entry' },
       closest: () => root, isConnected: true, getAttribute: () => null,
     })
     const hook = {
@@ -48,7 +49,7 @@ function setup(t) {
     const open = (name, tiptap) => {
       const input = Object.assign(new EventTarget(), {
         name: 'entry[' + name + ']', value: '', form, isConnected: true,
-        matches: () => true, closest: () => null,
+        matches: () => true, closest: () => null, hasAttribute: () => false,
       })
       session.bind(input, tiptap)
       const emit = type => {
@@ -108,17 +109,20 @@ test('a repeated save collects once, after edits made while waiting, and reads t
 })
 
 test('a page that is back asks for the text once the server has answered, and a save waits for what was typed', async t => {
-  const make = setup(t)
-  let unheard = true
-  const { open, save, sent, hook } = make()
-  hook.draftRecovery = { unheard: () => unheard, number: () => 1, sent() {}, takenBack() {} }
-  await Promise.resolve()
+  const { open, save, sent, hook, form, session } = setup(t)()
+  const buffer = unstoredOn('entry', () => form)
+  t.after(() => forget('entry'))
+  hook.draftRecovery = { number: () => 1, sent() {}, takenBack() {} }
   const title = open('title')
+  buffer.lost()
+  buffer.typed(title.input, 's:1')
+  await session.ready
   title.type('a')
   await save({ stay: true })
   assert.throws(() => title.answer(), 'nothing is asked for yet')
 
-  unheard = false
+  const [{ key, stamp }] = buffer.again().inputs
+  buffer.answered([[key, stamp, true]])
   title.emit('brando:heard')
   title.answer()
   await Promise.resolve()
@@ -128,7 +132,7 @@ test('a page that is back asks for the text once the server has answered, and a 
 test('what is typed and taken back before the text is there is held no longer', async t => {
   const { open, hook, sent } = setup(t)()
   const taken = []
-  hook.draftRecovery = { unheard: () => false, number: () => 1, sent() {}, takenBack: input => taken.push(input.name) }
+  hook.draftRecovery = { number: () => 1, sent() {}, takenBack: input => taken.push(input.name) }
   await Promise.resolve()
   for (const [name, values] of [['back', ['a', '']], ['kept', ['a']], ['untouched', []]]) {
     const field = open(name)
@@ -150,7 +154,7 @@ const holding = () => {
     again.push(held.value)
     sent({ value }, ++numbers)
   }
-  return { again, draftRecovery: { unheard: () => false, takenBack() {}, number: () => ++numbers, sent, sentBack } }
+  return { again, draftRecovery: { takenBack() {}, number: () => ++numbers, sent, sentBack } }
 }
 
 const textOf = value => {

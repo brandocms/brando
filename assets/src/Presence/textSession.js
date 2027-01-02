@@ -1,6 +1,6 @@
 import { draw } from './drawn.js'
 import { plainText, TEXTS } from './plainText.js'
-import { blockItems, rowKeys } from './unstored.js'
+import { blockItems, rowKeys, unheard } from './unstored.js'
 import saveForm, { flushInput } from '../hooks/Form/saveForm.js'
 import { beside } from '../hooks/PushSource/index.js'
 
@@ -177,7 +177,7 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
     // the text has nothing of that before. What is typed meanwhile, and until this is
     // answered, goes in the shared text then.
     field.connect = () => {
-      if (!library || field.asked || field.composed || hook.draftRecovery?.unheard(input)) return
+      if (!library || field.asked || field.composed || unheard(input)) return
       if (!field.reconcile()) return
       field.asked = true
       push({ bind: true }).then(([result]) => {

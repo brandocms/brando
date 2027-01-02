@@ -13,10 +13,11 @@ export default app => ({
     this.locale = this.el.dataset.locale
     this.serverValue = this.el.dataset.value
     this.initialize()
-    this.el.addEventListener('brando:heard', () => this.updated())
+    this.el.addEventListener('brando:heard', ({ detail }) => this.updated(detail.instead))
   },
 
-  updated() {
+  // `instead`: what its editor chose isn't there, also where that is what it showed before
+  updated(instead) {
     // The named input lives inside the ignored Flatpickr subtree, so
     // LiveView never renames it. A subform row's inputs are named by
     // position, which changes when a row above it is removed; keep the name
@@ -28,7 +29,7 @@ export default app => ({
     if (unheard(this.$targetEl)) return
 
     const value = this.el.dataset.value
-    if (value === this.serverValue) {
+    if (value === this.serverValue && !instead) {
       if (this.el.dataset.stored !== this.stored) this.drawn()
       return
     }

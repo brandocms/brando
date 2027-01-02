@@ -29,7 +29,8 @@
 //
 // It runs in Node too (`test/javascript/pending_inputs.test.mjs`).
 
-import { draw } from './drawn.js'
+import { draw, write } from './drawn.js'
+import { drawing, own as ownText } from './theirs.js'
 
 // An element taken out of the page lost the focus in the same patch
 const REMOVAL_BLUR_MS = 100
@@ -191,12 +192,14 @@ export default function pendingInputs({
     // input waits for an answer, `from` is a copy that LiveView keeps what it draws in.
     const shown = from.isConnected === false ? onPage(from.id) ?? from : from
     if (unheard(shown, to)) {
+      if (!('ownText' in to.dataset)) rendered.set(shown, to.value)
       retain(shown, to)
       keep(shown, to)
       // It is its editor's (`theirs.js`), also what they type before the page has the copy
-      if (shown.dataset && 'ownText' in shown.dataset) to.dataset.ownText = ''
+      ownText(to)
       return
     }
+    if (from.tagName !== 'SELECT') drawing(from, to)
 
     // While its editor is in use, a value the server rendered before the
     // last keystrokes (one this editor typed since the server last agreed,
@@ -290,7 +293,7 @@ export default function pendingInputs({
       if (!input) return
       const older = unheard(input) || server === undefined || input.value === server || typed.includes(input.value)
       if (held && input.value !== value && older && holds(input)) {
-        input.value = value
+        write(input, value)
         input.dispatchEvent(new Event('input', { bubbles: true }))
         input.closest('[phx-hook="Brando.TipTap"]')?.dispatchEvent(new CustomEvent('brando:tiptap:sync'))
       }

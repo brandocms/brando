@@ -229,9 +229,14 @@ export default function draftRecovery(hook) {
   hook.handleEvent('b:recovery', event => {
     if (!ours(event)) return
     const unheard = buffer.unheardInputs
-    if (event.answers) buffer.answered(event.answers, showIn)
+    const instead = new Set()
+    const show = (input, value) => {
+      instead.add(input)
+      showIn(input, value)
+    }
+    if (event.answers) buffer.answered(event.answers, show)
     if (event.stored || event.saved) buffer.stored(event.stored, event.keep)
-    if (event.forget) buffer.release(event.forget, event.stamps, event.shows, showIn)
+    if (event.forget) buffer.release(event.forget, event.stamps, event.shows, show)
     if (event.hold) buffer.hold(event.hold)
     if (event.leads_to) leadsTo = event.leads_to
     // Another of the editor's tabs takes over editing, or the page is led to the
@@ -247,11 +252,11 @@ export default function draftRecovery(hook) {
     onLeave()
     tryAgain()
     showPending()
-    // No reply to a change will come for these. A widget draws what the server has from now
-    // on, and a shared text is asked for (`textSession.js`).
+    // No reply to a change will come for these. A widget draws what the server has where its
+    // own hasn't gone in (`instead`), and a shared text is asked for (`textSession.js`).
     for (const input of unheard.filter(input => !buffer.unheard(input))) {
       pendingInputs.answered(input)
-      input.dispatchEvent(new Event('brando:heard', { bubbles: true }))
+      input.dispatchEvent(new CustomEvent('brando:heard', { bubbles: true, detail: { instead: instead.has(input) } }))
     }
   })
   // The form before this one went as LiveView drew the page again, with typing
@@ -270,7 +275,6 @@ export default function draftRecovery(hook) {
       showPending()
     },
     follows: buffer.follows,
-    unheard: input => buffer.unheard(input),
     takenBack(input) {
       buffer.takenBack(input)
       showPending()

@@ -709,16 +709,6 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   @doc "`SharedText.value/2` for a row's input."
   def value(socket, address), do: with({_key, _spec, _leaf, held} <- held(socket, address), do: held[:value])
 
-  @doc "`SharedText.there/2` for a row's input. Of a row that is gone there is nothing."
-  def there(socket, address) do
-    ctx = context(socket)
-
-    with {{:leaf, list, row, _name} = key, _spec, _leaf, held} <- held(socket, address),
-         true <- Recovery.shown?(ctx, list, row) and Grants.access(ctx.grants, key) == :write,
-         do: {:ok, held[:value]},
-         else: (_ -> :error)
-  end
-
   @doc """
   The register of a value in a row, by what `Brando.Translations.Sync` names the row: its uid,
   or a variable's key. Nil when the form has no such row, and for a variable's media.

@@ -10,7 +10,7 @@
 // is gone with a reload, and stays when LiveView navigates.
 import draftRecovery from '../../assets/src/hooks/Form/draftRecovery.js'
 import { draw as drawInput, write } from '../../assets/src/Presence/drawn.js'
-import { blockItems } from '../../assets/src/Presence/unstored.js'
+import { blockItems, unheard } from '../../assets/src/Presence/unstored.js'
 
 const origin = 'https://example.com'
 let stream = null
@@ -46,32 +46,37 @@ const rowOf = rows => rows.reduce((around, attrs) =>
   ({ dataset: dataset(attrs), parentElement: { closest: () => around } }), null)
 
 function drawForm(form, { attrs, inputs }) {
-  Object.assign(form, { attrs, dataset: dataset(attrs) })
+  Object.assign(form, { attrs, id: attrs.id, dataset: dataset(attrs) })
+  // What LiveView would draw, in a form of its own
+  const next = { attrs, dataset: dataset(attrs), id: attrs.id, getAttribute: name => attrs[name] }
+  next.elements = inputs.map(input => ({
+    ...input,
+    form: next,
+    dataset: {},
+    matches: () => TEXTS.includes(input.type),
+    classList: { contains: name => name === 'tiptap-text' && input.rich },
+    hasAttribute: name => name === 'phx-change' && input.own,
+    closest(selector) {
+      if (selector === '[data-row-key]') return rowOf(input.rows)
+      return selector === '[data-block-field]' && input.field ? { dataset: { blockField: input.field } } : null
+    },
+  }))
+  next.elements.namedItem = name => next.elements.find(input => input.name === name) || null
   const values = new Map()
-  const drawn = inputs.map(({ value, ...input }) => {
-    const known = form.elements.find(({ element, type }) => element === input.element && type === input.type)
+  const drawn = next.elements.map(to => {
+    const known = form.elements.find(({ element, type }) => element === to.element && type === to.type)
     const element = known || { form, isConnected: true, dataset: {}, dispatchEvent() {} }
-    Object.assign(element, input, {
-      matches: () => TEXTS.includes(input.type),
-      classList: { contains: name => name === 'tiptap-text' && input.rich },
-    })
-    values.set(element, value)
-    return Object.assign(element, {
-      hasAttribute: name => name === 'phx-change' && input.own,
-      closest(selector) {
-        if (selector === '[data-row-key]') return rowOf(input.rows)
-        return selector === '[data-block-field]' && input.field ? { dataset: { blockField: input.field } } : null
-      },
-    })
+    // A page that is back keeps what it has until the server has answered
+    // (`Presence/pendingInputs.js`)
+    if (!known || !unheard(element, to)) values.set(element, to.value)
+    const { value, form: _next, dataset: _dataset, ...input } = to
+    return Object.assign(element, input)
   })
   for (const input of form.elements) if (!drawn.includes(input)) input.isConnected = false
   form.elements = drawn
   form.elements.namedItem = name => drawn.find(input => input.name === name) || null
-  // A rich text's input is hidden, and drawn by its editor. A page that is back keeps what it
-  // has until the server has answered (`Presence/pendingInputs.js`).
-  for (const [element, value] of values) {
-    if (element !== focused && !recovery?.unheard(element)) drawInput(element, value)
-  }
+  // A rich text's input is hidden, and drawn by its editor
+  for (const [element, value] of values) if (element !== focused) drawInput(element, value)
 }
 
 // LiveView goes on with an element of the same ID

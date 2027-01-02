@@ -1350,18 +1350,6 @@ defmodule BrandoAdmin.Components.Form.SharedText do
          else: (_ -> nil)
   end
 
-  @doc """
-  `{:ok, value}` of the entry's field at `address`, for its page, or `:error` when this editor
-  doesn't see it there: a page can send any name.
-  """
-  def there(socket, [field | language] = address) do
-    with %{} = member <- membership(socket),
-         key when key != nil <- entry_key(member, field, List.first(language)),
-         true <- is_map_key(member.visible, key),
-         do: {:ok, value(socket, address)},
-         else: (_ -> :error)
-  end
-
   @doc "What the entry's field at `address` has here, unsaved or saved."
   def value(socket, [field | language]) do
     with %{} = member <- membership(socket),

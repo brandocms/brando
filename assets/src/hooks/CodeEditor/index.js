@@ -16,18 +16,19 @@ export default (app) => ({
     this.serverValue = this.el.dataset.value
     this.initialize()
     this.edits = trackFieldEdits(this.$input)
-    this.el.addEventListener('brando:heard', () => this.updated())
+    this.el.addEventListener('brando:heard', ({ detail }) => this.updated(detail.instead))
     // A toolbar click leaves CodeMirror, but LiveView's debounced change
     // belongs to the hidden textarea, which never receives a real blur.
     this.view.contentDOM.addEventListener('blur', () => flushInput(this.$input))
   },
 
-  updated() {
+  // `instead`: what its editor wrote isn't there, also where that is what it showed before
+  updated(instead) {
     // Until the server has answered a page that is back, it shows what its editor wrote
     if (unheard(this.$input)) return
 
     const value = this.el.dataset.value ?? ''
-    const echo = value === this.serverValue || this.edits?.returned(value)
+    const echo = !instead && (value === this.serverValue || this.edits?.returned(value))
     this.serverValue = value
     if (echo) {
       // A patch may restore the textarea's server HTML while the editor still

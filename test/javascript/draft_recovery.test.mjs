@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import draftRecovery from '../../assets/src/hooks/Form/draftRecovery.js'
 import publishInput from '../../assets/src/hooks/PublishInput/index.js'
+import { unheard } from '../../assets/src/Presence/unstored.js'
 
 // The page's side of storing what is typed (`hooks/Form/draftRecovery.js`): it
 // numbers what goes to the server, holds the typing until the server says a
@@ -469,7 +470,7 @@ test('a page that is back with another form and nothing held takes typing as any
   assert.deepEqual(after.again(), [])
   const title = input(main, 'page[title]')
   after.type(title, 'Typed since')
-  assert.equal(after.recovery.unheard(title), false)
+  assert.equal(unheard(title), false)
 })
 
 // "Save and continue" on a new entry, whose answer never came. The page draws a

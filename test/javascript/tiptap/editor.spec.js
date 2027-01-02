@@ -87,7 +87,7 @@ test('a text typed in without a connection takes what a colleague has made of it
   await setup(page, { type: 'rich_text', content: '<p>Harbour</p>', activate: false })
   const drawn = value => page.evaluate(value => {
     const { current: { input }, pending } = harness
-    const to = { name: input.name, value, setAttribute() {} }
+    const to = Object.assign(document.createElement('input'), { type: 'hidden', name: input.name, value })
     pending.patching(input, to)
     return to.value
   }, value)

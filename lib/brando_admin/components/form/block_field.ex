@@ -664,8 +664,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       apart: apart |> Enum.reverse() |> Enum.map(&with_item(socket, &1))
     )
 
-    left = for {%{key: key}, _edits} <- apart, do: key
-    answers = TypedInput.answers(inputs, &there(socket, &1), &(&1 in left))
+    answers = TypedInput.answers(inputs, apart, &in_block?(socket, &1))
     socket = push_event(socket, "b:recovery", %{id: socket.assigns.form_id, answers: answers})
 
     # Once each: a container is shown with all that was typed in it
@@ -2810,16 +2809,14 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     end
   end
 
-  # What an input of the page has now, when that is something else than it sent
-  defp there(_socket, %{list: {_list, _drawn}}), do: nil
-
-  defp there(socket, %{uid: uid} = input) do
+  # Whether the block has what the page sent
+  defp in_block?(socket, %{uid: uid} = input) do
     with {:ok, params} <- block_params(socket, uid),
          {:ok, address, _path} <- PageInput.input_path(input.path, input.rows, params) do
-      value = with {:ok, value} <- Ops.fetch_part(params, address), do: value
-      TypedInput.another(input, if(value != :error, do: value))
+      value = with :error <- Ops.fetch_part(params, address), do: {:ok, nil}
+      TypedInput.shows?(elem(value, 1), input.value)
     else
-      _gone -> nil
+      _gone -> false
     end
   end
 

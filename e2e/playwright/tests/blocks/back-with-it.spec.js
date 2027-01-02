@@ -172,7 +172,7 @@ test.describe('A page that is back from a server that stopped', () => {
 
   test.describe('a number, a choice, a date and a colour', () => {
     const openRow = async (...pages) => {
-      const row = { title: 'Row', sequence: 0, status: 'published', amount: 1, kind: 'exhibition', size: 's', starts_on: '2027-01-01', color: '#112233', featured: false, confirmed: false }
+      const row = { title: 'Row', sequence: 0, status: 'published', amount: 1, kind: 'exhibition', size: 's', starts_on: '2027-02-01', color: '#112233', featured: false, confirmed: false }
       const { id } = await post(pages[0], '/__e2e/db/factory', {
         schema: 'E2eProject.Projects.Client', creator_id: 1, fields: ['id'],
         attributes: { name: 'Harbour', slug: 'harbour', language: 'en', status: 'published', inline_rows: [row] },
@@ -214,6 +214,7 @@ test.describe('A page that is back from a server that stopped', () => {
 
     for (const [when, bos] of [
       ['a colleague has changed since the page sent them', { amount: '7', size: 'l', day: '07', color: '#aa3322', on: false }],
+      ['a colleague has set back to what it was since the page sent them', { amount: '1', size: 's', day: '01', color: '#112233', on: false }],
       // A checkbox has two ways to go, and both go the same
       ['a colleague has changed too in the gap', { amount: '7', size: 'l', day: '07', color: '#aa3322', on: true }],
     ]) {
@@ -249,6 +250,44 @@ test.describe('A page that is back from a server that stopped', () => {
         await both(bos)
       })
     }
+  })
+
+  test("an option's value and label, and the type of its field, show what a colleague has made of them since", async ({ page: ann, secondUserPage: bo }) => {
+    const { id } = await post(ann, '/__e2e/db/factory', {
+      schema: 'Brando.Forms.Form', creator_id: 1, fields: ['id'],
+      attributes: {
+        title: 'Options', key: 'options', status: 'published', language: 'en',
+        fields: [{ key: 'service', type: 'select', label: 'Service', option_values: ['web', 'app'], option_labels: { web: 'Website', app: 'App' } }],
+      },
+    })
+    const entry = await open({ schema: 'Brando.Forms.Form', id, url: `/admin/config/forms/update/${id}` }, [ann, bo])
+    const options = page => page.locator('.form-field-options tbody input')
+    const type = page => page.locator('select[name$="[type]"]')
+    const both = async (...values) => {
+      for (const page of [ann, bo]) {
+        await expect.poll(async () => [await type(page).inputValue(), ...await options(page).evaluateAll(inputs => inputs.map(({ value }) => value))]).toEqual(values)
+      }
+    }
+    // The label of one option, and the value of the other
+    const change = async (page, kind, label, value) => {
+      await options(page).nth(1).fill(label)
+      await options(page).nth(2).fill(value)
+      await options(page).nth(2).blur()
+      await type(page).selectOption(kind)
+    }
+    for (const page of [ann, bo]) {
+      await page.locator('.var-chip', { hasText: 'service' }).click()
+      await expect(options(page).first()).toBeVisible()
+      await syncLV(page)
+    }
+    entry.lines[0].deafen()
+    await change(ann, 'radio', 'Site by Ann', 'ios')
+    await both('radio', 'web', 'Site by Ann', 'ios', 'App')
+    await dropConnection(ann)
+    await change(bo, 'select', 'Site by Bo', 'android')
+    await workStored(bo)
+    await start(ann)
+    await both('select', 'web', 'Site by Bo', 'android', 'App')
   })
 
   // The page is back, and the server is slow: first with the answer to what the page sent,

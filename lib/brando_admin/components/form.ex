@@ -2746,7 +2746,7 @@ defmodule BrandoAdmin.Components.Form do
 
   # A save, recovery or row/asset operation needs its new DOM in the
   # same response as the event that uses it (scroll to an error, focus a
-  # new row, remount a widget). A fresh reference invalidates any typing
+  # new row, remount a widget, answer a page that is back). A fresh reference invalidates any typing
   # update still queued for the previous form, even after a reset to the
   # very same values.
   defp assign_fields_seed(socket, delivery) do
@@ -8070,9 +8070,9 @@ defmodule BrandoAdmin.Components.Form do
       for(inputs <- in_lists(socket, main), do: Enum.map(inputs, &with_theirs(socket, &1, streams)))
       |> Enum.reduce({socket, others}, &take_inputs(&1, &2, streams))
 
-    socket = stand_on_new(socket)
-    left = for {input, _edits} <- apart, %{"key" => key} <- input.sent, do: key
-    socket = answer(socket, TypedInput.answers(main, &there(socket, &1), &(&1 in left)))
+    # The page shows what it is drawn with where something else stays than it sent
+    socket = socket |> stand_on_new() |> assign_fields_seed(:now)
+    socket = answer(socket, TypedInput.answers(main, apart, &went_in?(socket, &1)))
 
     fields = Enum.map(socket.assigns.form_blueprint.blocks, &to_string(&1.name))
     {known, gone} = Enum.split_with(blocks, &(&1.field in fields))
@@ -8093,18 +8093,10 @@ defmodule BrandoAdmin.Components.Form do
   defp answer(socket, []), do: socket
   defp answer(socket, answers), do: push_event(socket, "b:recovery", %{id: socket.assigns.id, answers: answers})
 
-  # What an input of the page has now, when that is something else than it sent
-  defp there(_socket, %{list: list}) when list != nil, do: nil
-
-  defp there(socket, input) do
+  # Whether the entry has what the page sent. What can't be asked of it hasn't gone in.
+  defp went_in?(socket, input) do
     placed = placed(socket, input)
-
-    module = if match?(["rows" | _], placed.address), do: EntryRows, else: SharedText
-
-    with true <- placed.named? and placed.column? and not typed_in?(socket, placed),
-         {:ok, value} <- module.there(socket, placed.address),
-         do: TypedInput.another(placed, value),
-         else: (_ -> nil)
+    placed.named? and placed.column? and typed_in?(socket, placed)
   end
 
   # With what a colleague has in its part of a value with several, as hours or the labels
