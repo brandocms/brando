@@ -176,6 +176,8 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:tab_release, nil)
      # Its editor may not change the entry any more (`BrandoAdmin.Authorization.closed?/0`)
      |> assign(:closed?, false)
+     # Who deleted the entry, when it is
+     |> assign(:deleted, nil)
      # What a page that is back brings, until the blocks are there
      |> assign(:returned, nil)
      |> assign(:page_token, nil)
@@ -387,6 +389,8 @@ defmodule BrandoAdmin.Components.Form do
   # (`@read_only_events`), its block fields send no ops, uploads finishing
   # there are not attached (`LiveView.Form.Hooks`), and what its page typed
   # offline goes to a draft the editing tab offers (`keep_typing_apart/2`).
+
+  def update(%{event: "entry_deleted", deleted: deleted}, socket), do: {:ok, assign(socket, :deleted, deleted)}
 
   def update(%{event: "closed"}, socket),
     do: {:ok, socket |> tell_block_fields_access(false) |> assign(closed?: true, tab_editing?: false)}
@@ -1495,10 +1499,18 @@ defmodule BrandoAdmin.Components.Form do
   defp entry_opened(socket, entry) do
     socket
     |> assign(:entry, entry)
+    |> assign(:deleted, deleted(entry))
     |> find_copy()
     |> finish_form_update()
     |> announce_join()
   end
+
+  defp deleted(%schema{id: id, deleted_at: %{}}) do
+    by = schema |> Brando.Activity.trashed_by([id]) |> Map.get(id)
+    %{name: by && by.name, for_good?: false}
+  end
+
+  defp deleted(_entry), do: nil
 
   ## Working copies
   #
@@ -4737,6 +4749,7 @@ defmodule BrandoAdmin.Components.Form do
           </div>
 
           <TabNotice.closed :if={@closed?} id={"#{@id}-closed"} type={@schema} />
+          <TabNotice.deleted :if={@deleted && !@closed?} id={"#{@id}-deleted"} type={@schema} deleted={@deleted} />
 
           <.live_component
             :if={@layout == :entry}

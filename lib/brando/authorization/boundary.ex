@@ -378,6 +378,7 @@ defmodule Brando.Authorization.Boundary do
       Brando.Activity.restored(restored, user)
       Brando.Notes.entry_restored(schema, entry)
       Brando.Cache.entry_changed(restored)
+      Brando.EditSession.tell_deleted(restored, nil)
       {:ok, restored}
     end
   end
