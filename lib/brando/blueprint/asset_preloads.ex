@@ -20,17 +20,7 @@ defmodule Brando.Blueprint.AssetPreloads do
   """
   @spec for_schema(module()) :: list()
   def for_schema(schema) do
-    gallery_object_schema = @gallery_object_schema
-    gallery_schema = @gallery_schema
-
-    gallery_objects_query =
-      from gallery_object in gallery_object_schema,
-        order_by: [asc: gallery_object.sequence, asc: gallery_object.id],
-        preload: [:image, video: :thumbnail]
-
-    gallery_query =
-      from gallery in gallery_schema,
-        preload: [gallery_objects: ^gallery_objects_query]
+    gallery_query = gallery()
 
     Enum.reduce(Assets.__assets__(schema), [], fn asset, preloads ->
       case asset.type do
@@ -39,5 +29,19 @@ defmodule Brando.Blueprint.AssetPreloads do
         _type -> preloads
       end
     end)
+  end
+
+  @doc "A gallery with its pictures, as `for_schema/1` loads one."
+  @spec gallery() :: Ecto.Query.t()
+  def gallery do
+    gallery_object_schema = @gallery_object_schema
+    gallery_schema = @gallery_schema
+
+    gallery_objects_query =
+      from gallery_object in gallery_object_schema,
+        order_by: [asc: gallery_object.sequence, asc: gallery_object.id],
+        preload: [:image, video: :thumbnail]
+
+    from gallery in gallery_schema, preload: [gallery_objects: ^gallery_objects_query]
   end
 end

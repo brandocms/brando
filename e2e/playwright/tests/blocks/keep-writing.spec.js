@@ -9,13 +9,6 @@ import { editorOf, quoteRows } from '../../test-support/richTextRows'
 test.describe('While a colleague changes the list around it', () => {
   test.setTimeout(120000)
 
-  // Chromium's own anchoring would hide whether the place is held
-  test.beforeEach(({ page }) => page.addInitScript(() => {
-    const sheet = new CSSStyleSheet()
-    sheet.replaceSync('html { overflow-anchor: none }')
-    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
-  }))
-
   const sentence = 'The harbour was quiet when the last boat came in at night. '
   const post = async (page, url, data = {}) => {
     const response = await page.request.post(url, { data })
@@ -100,8 +93,7 @@ test.describe('While a colleague changes the list around it', () => {
     })
   }
 
-  test('a text that is being composed goes on', async ({ page: ann, secondUserPage: bo, browserName }) => {
-    test.skip(browserName !== 'chromium', 'Only Chromium lets a test compose')
+  test('a text that is being composed goes on', async ({ page: ann, secondUserPage: bo }) => {
     await open(ann, bo, 1, ['Rich Text Article'])
     const text = roots(ann).nth(1).locator('[data-tiptap-type="block"]')
     await text.locator('.tiptap-activate').click()

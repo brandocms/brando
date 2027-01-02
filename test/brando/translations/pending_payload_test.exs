@@ -378,6 +378,23 @@ defmodule Brando.Translations.PendingPayloadTest do
 
   # What each language sets on its blocks is compared with nothing, so setting
   # it leaves the pending version as it is
+  # It was without its pictures, and so computed again each time anybody asked for it
+  test "a version with a gallery that no form casts is computed once", c do
+    alias Brando.SyncGalleryTest.Article
+
+    image = Factory.insert(:image, creator_id: c.user.id)
+
+    gallery = %Brando.Galleries.Gallery{
+      gallery_objects: [%Brando.Galleries.GalleryObject{image_id: image.id, sequence: 0}]
+    }
+
+    source = %Article{title: "Kilde", slug: "kilde", language: :no, status: :draft, creator_id: c.user.id}
+    source = Repo.insert!(%{source | photos: gallery})
+    {:ok, target} = Translations.create_target(Article, source.id, :en, c.user)
+    version = fn -> Translations.editor_state(Article, target.id).pending.id end
+    assert version.() == version.()
+  end
+
   describe "a block's own settings, set on the translation since the version was computed," do
     @texts %{
       "body" => %{"type" => "text", "data" => %{"text" => "<p>Tekst</p>"}},

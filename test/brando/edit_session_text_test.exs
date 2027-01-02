@@ -47,7 +47,7 @@ defmodule Brando.EditSessionTextTest do
   end
 
   test "a bind can locate a peer deletion in repeated UTF-16 text until the next edit" do
-    ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate(), :en)
+    ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate())
     {:ok, pid, _, _} = EditSession.join_text(ref, [])
     bind = {:bind, @key, :plain, "🌱aaaa"}
     {:ok, first} = EditSession.text(pid, bind)
@@ -65,7 +65,7 @@ defmodule Brando.EditSessionTextTest do
 
   test "redelivery preserves a deletion at either end, but replacing an identical character clears it" do
     for index <- [0, 3] do
-      ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate(), :en)
+      ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate())
       {:ok, pid, _, _} = EditSession.join_text(ref, [])
       bind = {:bind, @key, :plain, "aaaa"}
       {:ok, first} = EditSession.text(pid, bind)
@@ -134,9 +134,9 @@ defmodule Brando.EditSessionTextTest do
     assert "Title" == Yex.Text.to_string(Doc.get_text(text.doc, title.name))
   end
 
-  test "the read-only opener cannot seed or edit, and languages and tenants have separate documents" do
+  test "the read-only opener cannot seed or edit, and tenants have separate documents" do
     id = Ecto.UUID.generate()
-    ref = EditSession.ref(Brando.Pages.Page, id, :en)
+    ref = EditSession.ref(Brando.Pages.Page, id)
     {:ok, pid, _, %{}} = EditSession.join_text(ref, read_only: true)
     assert :error = EditSession.text(pid, {:bind, @key, :plain, "wrong"})
     assert :sys.get_state(pid).text == nil
@@ -147,17 +147,15 @@ defmodule Brando.EditSessionTextTest do
     assert :error = EditSession.text(pid, {:update, @key, field.name, update, nil})
     assert %{} == EditSession.text(pid, :values)
 
-    {:ok, other, _, %{}} = EditSession.join_text(EditSession.ref(Brando.Pages.Page, id, :no), [])
-    refute pid == other
     Brando.Test.Support.put_test_env(:tenancy_mode, :multi)
     Brando.Tenant.put_prefix("tenant_acme_production")
     EditSession.put_content({:ok, nil})
-    {:ok, tenant, _, %{}} = EditSession.join_text(EditSession.ref(Brando.Pages.Page, id, :en), [])
+    {:ok, tenant, _, %{}} = EditSession.join_text(EditSession.ref(Brando.Pages.Page, id), [])
     refute pid == tenant
   end
 
   test "the first writers racing to join get the same seed and root" do
-    ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate(), :en)
+    ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate())
     {:ok, pid, _, _} = EditSession.join_text(ref, read_only: true)
 
     writers =
@@ -186,7 +184,7 @@ defmodule Brando.EditSessionTextTest do
   end
 
   test "a join queued behind the grace timer joins the replacement process" do
-    ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate(), :en)
+    ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate())
     {:ok, pid, _, _} = EditSession.join_text(ref, [])
     # Deliver the stop message ourselves below. The zero-grace test
     # timer could otherwise stop the session before we suspend it.
@@ -233,7 +231,7 @@ defmodule Brando.EditSessionTextTest do
   end
 
   defp block_session do
-    ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate(), :en)
+    ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate())
     base = Ops.from_entry_blocks([%{id: 1, block: %{id: 2, uid: "a"}}])
     {:ok, %{session: pid}} = EditSession.join(ref, :blocks, {base, base})
     {:ok, ^pid, _, _} = EditSession.join_text(ref, [])
@@ -265,7 +263,7 @@ defmodule Brando.EditSessionTextTest do
     }
 
     base = Ops.from_entry_blocks([%{id: 1, block: block}])
-    ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate(), :en)
+    ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate())
     {:ok, %{session: pid}} = EditSession.join(ref, :blocks, {base, base})
     {:ok, ^pid, _, _} = EditSession.join_text(ref, [])
     bind = fn name -> EditSession.text(pid, {:bind, {:block, :blocks, "a", [{"vars", name}, "value"]}, :plain, name}) end
@@ -301,7 +299,7 @@ defmodule Brando.EditSessionTextTest do
   defp rows_session(list, rows) do
     block = %{id: 2, uid: "a", vars: [var(7, "title")], refs: [], table_rows: []}
     base = fn rows -> Ops.from_entry_blocks([%{id: 1, block: Map.put(block, String.to_atom(list), rows)}]) end
-    ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate(), :en)
+    ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate())
     {:ok, %{session: pid}} = EditSession.join(ref, :blocks, {base.(rows), base.(rows)})
     {:ok, ^pid, _, _} = EditSession.join_text(ref, [])
     {pid, base}
@@ -401,7 +399,7 @@ defmodule Brando.EditSessionTextTest do
   end
 
   test "a delayed save can normalize only the leaves that still match its own write" do
-    ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate(), :en)
+    ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate())
     {:ok, pid, _, _} = EditSession.join_text(ref, [])
     title = {:bind, @key, :plain, "Title"}
     {:ok, %{name: name} = first} = EditSession.text(pid, title)
@@ -439,7 +437,7 @@ defmodule Brando.EditSessionTextTest do
   end
 
   test "a save takes edits made during access checks and asks about newly edited fields" do
-    ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate(), :en)
+    ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate())
     {:ok, pid, _, _} = EditSession.join_text(ref, [])
     assert {%{}, %{}, _} = EditSession.text(pid, {:collect_for_save, %{}, []})
 
@@ -467,7 +465,7 @@ defmodule Brando.EditSessionTextTest do
   end
 
   test "a writer lost after collection protects an undo only until grace expires" do
-    ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate(), :en)
+    ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate())
     {:ok, pid, _, _} = EditSession.join_text(ref, [])
     :sys.replace_state(pid, &%{&1 | grace_ms: 30_000})
     bind = {:bind, @key, :plain, "Title"}
@@ -515,7 +513,7 @@ defmodule Brando.EditSessionTextTest do
   end
 
   test "a retried outside read adds only the association an editor has bound a row of since" do
-    ref = EditSession.ref(Brando.SyncTest.Article, Ecto.UUID.generate(), :en)
+    ref = EditSession.ref(Brando.SyncTest.Article, Ecto.UUID.generate())
     {:ok, pid, _, _} = EditSession.join_text(ref, [])
     {:ok, title} = EditSession.text(pid, {:bind, @key, :plain, "Title"})
     stored = %Brando.SyncTest.Article{title: "Title"}
@@ -542,7 +540,7 @@ defmodule Brando.EditSessionTextTest do
   @quote_text {:leaf, [:quotes], "new-quote", :text}
 
   defp quote_session do
-    ref = EditSession.ref(Brando.SyncTest.Article, Ecto.UUID.generate(), :en)
+    ref = EditSession.ref(Brando.SyncTest.Article, Ecto.UUID.generate())
     {:ok, pid, _, _} = EditSession.join_text(ref, user_id: 1)
     order = %{key: {:order, [:quotes], nil, nil}, place: {"new-quote", nil}, base: [], initial: []}
     member = %{key: {:member, [:quotes], "new-quote", nil}, value: :present, initial: :absent}
@@ -602,7 +600,7 @@ defmodule Brando.EditSessionTextTest do
   end
 
   test "a successful scalar write invalidates an outside read before the form callback returns" do
-    ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate(), :en)
+    ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate())
     {:ok, pid, _, _} = EditSession.join_text(ref, [])
     bind = {:bind, @key, :plain, "Title"}
     {:ok, %{name: name} = field} = EditSession.text(pid, bind)

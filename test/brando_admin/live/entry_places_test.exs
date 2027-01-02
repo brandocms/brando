@@ -21,6 +21,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
 
   alias Brando.EditSession
   alias Brando.SyncTest.Article
+  alias Ecto.Changeset
 
   setup :article_with_places
 
@@ -242,8 +243,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
       end
     end
 
-    # Known: an alt text for an entry's picture that is gone is nowhere. What is typed in a
-    # block that is gone its page is asked for, which has no script here
+    # What is typed in a block that is gone its page is asked for, which has no script here
     # (`gone_block_typing_test.exs`).
     for behind <- [:page, :form] do
       @tag behind: behind
@@ -253,7 +253,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
         for place <- places, do: type_in_gone(c, {a, b}, place, [by("Bob", place)])
         agree([a, b], Map.take(everywhere(["one", "three"]), places))
         ended(c, [a, b])
-        assert not_kept(c, :bob, by("Bob")) == if(c.behind == :page, do: [:picture, :block], else: [:block])
+        assert not_kept(c, :bob, by("Bob")) == [:block]
       end
     end
 
@@ -263,8 +263,9 @@ defmodule BrandoAdmin.EntryPlacesTest do
         test "is offered what they type in a #{place} that is gone at once (behind: the #{behind})", c do
           {a, b} = editors(c)
           type_in_gone(c, {a, b}, c.place, ["begun", by("Bob", c.place)])
-          settle(b)
-          b |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+          notice = "[data-testid=draft-notice] button[phx-click=draft_open]"
+          await_selector(b, notice)
+          b |> element(notice) |> render_click()
           panel = b |> element("[data-testid=draft-panel]") |> render()
           assert panel =~ by("Bob", c.place)
           # Once, as it was in the end
@@ -720,6 +721,33 @@ defmodule BrandoAdmin.EntryPlacesTest do
     end
   end
 
+  test "a text that something else has written stays beside what an editor has typed in another", c do
+    a = open(c, :ann)
+    places = [:cell, :block_picture, :picked]
+    for place <- places, do: type(a, place, 0, by("Ann", place))
+    write_elsewhere(c.article)
+    expected = Map.take(everywhere([by("Ann"), "elsewhere", "three"]), places)
+    agree([a], expected)
+    save(a)
+    saved(c, expected)
+  end
+
+  defp write_elsewhere(%{id: id} = article) do
+    blocks = for %{block: block} <- EditSession.saved_rows(Article, id).blocks, into: %{}, do: {block.uid, block}
+    %{vars: [cell]} = Enum.at(blocks["table"].table_rows, 1)
+    cell |> Changeset.change(value: "elsewhere") |> Repo.update!()
+
+    [%{data: %{data: data} = album} = ref] = blocks["album"].refs
+    titles = List.update_at(data.gallery_object_overrides, 1, &%{&1 | title: "elsewhere"})
+    ref |> Changeset.change(data: %{album | data: %{data | gallery_object_overrides: titles}}) |> Repo.update!()
+
+    picks = Repo.preload(blocks["picks"], block_identifiers: :identifier)
+    entry = picks.block_identifiers |> Enum.sort_by(& &1.sequence) |> Enum.at(1) |> Map.fetch!(:identifier)
+    metas = Map.put(picks.identifier_metas, "#{inspect(entry.schema)}_#{entry.entry_id}", %{"note" => "elsewhere"})
+    picks |> Changeset.change(identifier_metas: metas) |> Repo.update!()
+    EditSession.sync_saved(article)
+  end
+
   describe "things that are gone" do
     test "from the stored entry stay away, whatever an editor had done to them", c do
       a = open(c, :ann)
@@ -740,7 +768,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
       second = &(&1 |> Enum.sort_by(fn row -> row.sequence end) |> Enum.at(1))
       Repo.delete!(second.(stored.items))
       Repo.delete!(second.(stored.photos.gallery_objects))
-      stored |> Ecto.Changeset.change(quotes: List.delete_at(stored.quotes, 1)) |> Repo.update!()
+      stored |> Changeset.change(quotes: List.delete_at(stored.quotes, 1)) |> Repo.update!()
       blocks = for %{block: block} <- EditSession.saved_rows(Article, id).blocks, into: %{}, do: {block.uid, block}
       Repo.delete!(blocks["two"])
       Repo.delete!(second.(blocks["table"].table_rows))
@@ -761,7 +789,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
 
     defp turn_round_elsewhere(%{id: id} = article) do
       stored = Article |> Repo.get!(id) |> Repo.preload([:items, photos: :gallery_objects])
-      stored |> Ecto.Changeset.change(quotes: Enum.reverse(stored.quotes)) |> Repo.update!()
+      stored |> Changeset.change(quotes: Enum.reverse(stored.quotes)) |> Repo.update!()
       entry_blocks = EditSession.saved_rows(Article, id).blocks
       apart = ~w(table album picks)
       [table, album, picks] = for uid <- apart, %{block: %{uid: ^uid} = block} <- entry_blocks, do: block
@@ -776,7 +804,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
             Repo.preload(picks, :block_identifiers).block_identifiers
           ],
           {row, n} <- rows |> Enum.sort_by(& &1.sequence, :desc) |> Enum.with_index(),
-          do: row |> Ecto.Changeset.change(sequence: n) |> Repo.update!()
+          do: row |> Changeset.change(sequence: n) |> Repo.update!()
 
       EditSession.sync_saved(article)
     end

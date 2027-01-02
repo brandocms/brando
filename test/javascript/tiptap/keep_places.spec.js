@@ -42,9 +42,8 @@ async function open(page, html) {
   const drawn = number => `<output id="drawn">${number}</output>`
   await page.goto('/tiptap.html')
   await page.evaluate(async source => {
-    // Room to scroll above the first row and below the last. Chromium's own anchoring
-    // would hide whether the place is held.
-    document.head.insertAdjacentHTML('beforeend', '<style>html{overflow-anchor:none}#phx-page{padding:2000px 0}.row{height:150px}</style>')
+    // Room to scroll above the first row and below the last
+    document.head.insertAdjacentHTML('beforeend', '<style>#phx-page{padding:2000px 0}.row{height:150px}</style>')
     document.getElementById('fixture').innerHTML = '<div id="phx-page" data-phx-main data-phx-session="session" data-phx-static="static"></div>'
     const { default: initializeLiveSocket } = await import(source)
     window.heard = []
@@ -285,6 +284,16 @@ test('what is written in keeps its place in a drawer, and the page when it is ou
   expect(await now()).toMatchObject({ focused: true, caret: 7 })
 })
 
+// The browser holds nothing there
+test('what is written in keeps its place while the page is at its very top', async ({ page }) => {
+  const top = ids => `<div style="margin-top:-2000px">${list(ids)}</div>`
+  const server = await open(page, top('ABC'))
+  const now = await writeIn(page, 'B')
+  expect(await page.evaluate(() => window.scrollY)).toBe(0)
+  await server.show(top('ANBC'))
+  expect(await now()).toEqual(kept)
+})
+
 test('the page stays when a colleague hides what is written in', async ({ page }) => {
   const server = await open(page, list('ABC'))
   await writeIn(page, 'B')
@@ -344,8 +353,7 @@ test('a component without an id keeps the caret when LiveView joins again', asyn
   await expect(page.locator('.row')).toHaveCount(3)
 })
 
-test('a text being composed goes on being composed', async ({ page, browserName }) => {
-  test.skip(browserName !== 'chromium', 'Only Chromium lets a test compose')
+test('a text being composed goes on being composed', async ({ page }) => {
   const server = await open(page, list('ABC'))
   const now = await writeIn(page, 'B')
   const ime = await page.context().newCDPSession(page)

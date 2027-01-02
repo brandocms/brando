@@ -548,8 +548,13 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   # What a draft still has once the restored edits have left it is offered again
   defp moved(%{assigns: %{draft: draft}} = socket, moving) do
     case Map.filter(draft.taken, fn {source, left} -> left > 0 or source in moving end) do
-      taken when taken == draft.taken -> socket
-      taken -> socket |> put_draft(%{draft | taken: taken}) |> refresh() |> put_away_left()
+      taken when taken == draft.taken ->
+        socket
+
+      taken ->
+        done = Map.keys(draft.taken) -- Map.keys(taken)
+        with %{writer: writer} <- SharedText.draft(socket), do: Drafts.let_go(done, writer)
+        socket |> put_draft(%{draft | taken: taken}) |> refresh() |> put_away_left()
     end
   end
 

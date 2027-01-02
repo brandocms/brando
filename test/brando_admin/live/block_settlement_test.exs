@@ -30,6 +30,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
   test "a save that stores everything leaves nothing pending", c do
     type(c.a, "one", "<p>One by Ann</p>")
     describe(c.b, "two", "Two by Bob")
+    await(fn -> description(c.a, "two") == "Two by Bob" end)
     save(c.a)
 
     assert stored(c.article) == [

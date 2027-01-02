@@ -686,6 +686,8 @@ defmodule BrandoAdmin.Components.Form.Rows.Changes do
   def op(ctx, list, {:put, row, values}, opts),
     do: Enum.flat_map(present(ctx, list, row), &put(ctx, list, &1, values, opts))
 
+  def op(ctx, list, {:typed, row, values}, opts), do: put(ctx, list, name(ctx, list, row), values, opts)
+
   def op(ctx, list, {:deliver, row, ref, values}, opts),
     do: if(dropped?(ctx, list, ref), do: [], else: op(ctx, list, {:put, row, values}, opts))
 

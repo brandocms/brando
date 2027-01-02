@@ -1850,10 +1850,10 @@ defmodule Brando.EditSessionTest do
       editors =
         for prefix <- prefixes do
           open_site(prefix)
-          ref = EditSession.ref_for(%Brando.Pages.Page{id: id, language: :en})
-          assert {:ok, pid, _, %{}} = EditSession.join_text(ref, user_id: 41, language: :en)
+          ref = EditSession.ref_for(%Brando.Pages.Page{id: id})
+          assert {:ok, pid, _, %{}} = EditSession.join_text(ref, user_id: 41)
           assert node(pid) == node()
-          assert EditSession.whereis(EditSession.ref(Brando.Pages.Page, id, :en)) == pid
+          assert EditSession.whereis(EditSession.ref(Brando.Pages.Page, id)) == pid
           edit = %{key: :title, value: prefix, initial: "Original", source: :input, identity: nil}
           assert {:ok, %{title: _}} = EditSession.text(pid, {:fields, [edit]})
           {pid, prefix, ref.topic}

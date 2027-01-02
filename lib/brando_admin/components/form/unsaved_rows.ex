@@ -34,13 +34,10 @@ defmodule BrandoAdmin.Components.Form.UnsavedRows do
           key = Recovery.key(ctx, operation),
           saved = Registers.stored(ctx.read, key),
           (saved != :unloaded and EditSession.Recovery.checksum(saved) != bases[address]) or
-            another_editors?(ctx.registers[key], user_id),
+            Entry.others?(ctx.registers[key], user_id),
           do: address
     end
   end
-
-  defp another_editors?(%{pending?: true} = held, user_id), do: not Entry.authored?(held, user_id)
-  defp another_editors?(_, _), do: false
 
   @doc "The addresses of `edits` that have nothing the rows don't have as they are saved."
   def saved(socket, edits, payload), do: had(socket, edits, payload, &Recovery.saved?/2)

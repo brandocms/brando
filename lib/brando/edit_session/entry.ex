@@ -86,6 +86,9 @@ defmodule Brando.EditSession.Entry do
 
   def authored?(_, _), do: false
 
+  @doc "Whether somebody else than `user_id` has unsaved work in a register."
+  def others?(held, user_id), do: match?(%{pending?: true}, held) and not authored?(held, user_id)
+
   # Whose change to a register an editor's page hasn't shown, with what there is now,
   # `{:by, author_id, value}`, or nil when their own is the last, or it still has what
   # the page showed (`shows?`, `TypedInput.shown/2`). To have typed in a text before
@@ -620,7 +623,7 @@ defmodule Brando.EditSession.Entry do
     Map.new(notice, fn {key, marker} ->
       stored = Text.stored(entry, key)
 
-      if marker[:retired?] || not Text.safe?(key, stored, rich),
+      if marker[:retired?] || (stored != :unloaded and not Text.safe?(key, stored, rich)),
         do: {key, retire(marker)},
         else: {key, confirmed_field(marker, stored)}
     end)
