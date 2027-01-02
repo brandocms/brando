@@ -1,4 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
+import { replies } from '../../test-support/latency'
 import { awaitBlockDebounce, syncLV } from '../../utils'
 
 // Removing a row before adding one, and inserting a row between two, are in
@@ -293,6 +294,41 @@ test.describe('Block Table Rows', () => {
     await page.getByRole('link', { name: 'Table Rows Reconnect' }).click()
     await syncLV(page)
     await expect.poll(names).toEqual(['Charlie', 'Bob'])
+  })
+
+  // The answer to what was typed in the cell before draws this one as it was. It is left,
+  // and the next change sends the whole block, before this one has its own answer.
+  test('a cell keeps what is typed in it while the one before is answered', async ({ page }) => {
+    const server = await replies(page)
+    const cell = name => page.locator('.table-rows .table-row').getByRole('textbox', { name })
+    await page.goto('/admin/pages/create')
+    await syncLV(page)
+    await page.getByRole('button', { name: 'Add block' }).click()
+    await page.getByRole('button', { name: 'TABLES' }).click()
+    await page.getByRole('button', { name: 'Person List' }).click()
+    await page.getByTestId('add-table-row').click()
+    await cell('Name').click()
+    await syncLV(page)
+
+    server.hold()
+    const answer = server.replyTo('validate_block')
+    const answered = server.received(answer)
+    await page.keyboard.type('Alice')
+    await page.keyboard.press('Tab')
+    await answered
+    // Nothing of it is sent before the cell is left, however long this takes
+    await cell('Role').evaluate(input => input.setAttribute('phx-debounce', 'blur'))
+    await page.keyboard.type('Developer')
+    server.releaseThrough(answer)
+    await expect(cell('Name')).toHaveAttribute('value', 'Alice')
+
+    const next = server.sent(message => message.includes('Alicia'))
+    await cell('Name').fill('Alicia')
+    await next
+    server.release()
+    await syncLV(page)
+    await expect(cell('Name')).toHaveValue('Alicia')
+    await expect(cell('Role')).toHaveValue('Developer')
   })
 
   // SortableJS takes hold of no row while it glides to its place, for 150 ms after a drop

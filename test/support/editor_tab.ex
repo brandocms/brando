@@ -110,12 +110,8 @@ defmodule Brando.Test.EditorTab do
   @doc "Its editor goes to the block `uid`: those before it that wait are drawn with it."
   @spec reach(t(), String.t()) :: t()
   def reach(%{online?: true, in_turn?: true} = tab, uid) do
-    if has_element?(tab.view, "[data-uid='#{uid}'] > [data-block-waits]") do
-      ask_for_blocks(tab, uid)
-      draw(tab)
-    else
-      tab
-    end
+    if has_element?(tab.view, "[data-uid='#{uid}'] > [data-block-waits]"), do: ask_for_blocks(tab, uid)
+    draw(tab)
   end
 
   def reach(tab, _uid), do: tab

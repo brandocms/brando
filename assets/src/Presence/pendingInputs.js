@@ -9,8 +9,10 @@
 // A value the server sends that this editor never typed is another
 // editor's: it is noted, and when this editor leaves the field without
 // typing again, the input takes it (last arrival wins). The server's answer
-// to one of this editor's own earlier keystrokes is not noted, and a value
-// equal to the input's clears the note: the server holds what is shown.
+// to one of this editor's own earlier keystrokes is not noted, nor is what the
+// server had there before, drawn again by an answer to something typed
+// elsewhere in the block. A value equal to the input's clears the note: the
+// server holds what is shown.
 //
 // A block that mounts again (moved to another row, by this editor or
 // another) is a new element: what was typed into the old one in the last
@@ -25,7 +27,7 @@
 //
 // It runs in Node too (`test/javascript/pending_inputs.test.mjs`).
 
-import { draw } from './drawn.js'
+import { draw, drawnIn } from './drawn.js'
 
 export const PENDING_INPUT_MS = 2000
 // An element taken out of the page lost the focus in the same patch
@@ -63,8 +65,16 @@ export default function pendingInputs({ now = () => Date.now(), activeElement = 
   const typedValues = new WeakMap()
   const richChanges = new WeakMap()
   const serverValue = new WeakMap()
-  // What the server last rendered into a block's input
+  // What the server last rendered into a block's input, and what the page noted it to have
+  // there by then (`drawn.js`)
   const rendered = new WeakMap()
+  // What the server had in `input` last. It says of what was typed that it has it, and
+  // doesn't render that: the page's note is the later one when it is another by now.
+  const had = input => {
+    const { value, noted } = rendered.get(input) ?? {}
+    const note = drawnIn(input)
+    return rendered.has(input) && (note === undefined || note === noted) ? value : note
+  }
   // block uid → { at, inputs: [{ name, value, server, typed, focus }] }, from a block that went
   const carried = new Map()
   const forget = uid => {
@@ -185,18 +195,18 @@ export default function pendingInputs({ now = () => Date.now(), activeElement = 
 
     if (from === active && from.value !== to.value) retain(from, to)
     if (!blockInput(from)) return
-    rendered.set(from, to.value)
+    const before = had(from)
+    rendered.set(from, { value: to.value, noted: drawnIn(from) })
     const focused = from === active
     const richText = !focused && editorInUse(from, active)
-    if (!focused && !richText) return
-
-    if (from.value === to.value) {
+    // Out of use it shows what is drawn, also before `left` has had its turn
+    if ((!focused && !richText) || from.value === to.value) {
       serverValue.delete(from)
       return
     }
 
     const own = (typedValues.get(from) || []).includes(to.value)
-    if (!own) serverValue.set(from, { value: to.value, at: now() })
+    if (!own && to.value !== before) serverValue.set(from, { value: to.value, at: now() })
 
     const typedAt = lastInput.get(from)
     if (richText && (own || (typedAt && now() - typedAt < PENDING_INPUT_MS))) {
@@ -223,10 +233,7 @@ export default function pendingInputs({ now = () => Date.now(), activeElement = 
 
   // The element of block `uid` went (its hook was destroyed): the inputs
   // typed into in the last moments are kept for the block that takes its
-  // place, with what the server had in them (the value attribute a focused
-  // input keeps from before its focus, or a later render; a hidden input's
-  // attribute is its value, so only a render tells) and what this editor
-  // typed.
+  // place, with what the server had in them and what this editor typed.
   const went = (blockEl, uid) => {
     if (!uid || (mountedIn.get(blockEl) ?? page) !== page) return
     const inputs = ownInputs(blockEl)
@@ -234,7 +241,7 @@ export default function pendingInputs({ now = () => Date.now(), activeElement = 
       .map(input => ({
         name: input.name,
         value: serverValue.get(input)?.value ?? input.value,
-        server: rendered.has(input) ? rendered.get(input) : input.type === 'hidden' ? undefined : input.defaultValue,
+        server: had(input),
         typed: typedValues.get(input) || [],
         focus: input === focusedEl?.deref() || (input === blurred?.el.deref() && now() - blurred.at < REMOVAL_BLUR_MS),
       }))
