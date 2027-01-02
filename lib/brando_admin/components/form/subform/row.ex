@@ -60,8 +60,10 @@ defmodule BrandoAdmin.Components.Form.Subform.Row do
   # What an input that reads the whole row can show of it: not what tells the
   # form which row it is, nor its place among the others, which `FieldState` has
   # for one of the site's own.
-  defp content(%{source: %{changes: changes}, params: params} = row),
-    do: {row.data, Map.delete(changes, :sequence), row.errors, Map.drop(params, ~w(id _key _persistent_id _row_name))}
+  defp content(%{data: data, source: %{changes: changes}, params: params, errors: errors}) do
+    params = Map.drop(params, ~w(id _key _persistent_id _row_name))
+    {Map.delete(data, :sequence), Map.delete(changes, :sequence), errors, params}
+  end
 
   def render(assigns) do
     # The inputs are drawn again by what they show, and then with this form

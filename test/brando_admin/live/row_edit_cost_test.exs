@@ -155,6 +155,23 @@ defmodule BrandoAdmin.RowEditCostTest do
     end
   end
 
+  # Each row after it has another place, and an input that reads all of its row
+  test "a save after a row is taken out draws none of the others" do
+    [view, _] = editors(4)
+    edit(:remove, view)
+    settle(view)
+    :erlang.trace(browser(view), true, [:receive])
+    push_save(view, "tour_form", %{"stay" => true})
+    settle(view)
+    :erlang.trace(browser(view), false, [:receive])
+
+    assert [%{sequence: 0}, %{sequence: 1}, %{sequence: 2}] = Repo.all(from s in TourStop, order_by: s.sequence)
+
+    there = rows(view)
+    assert map_size(there) == 3
+    assert for(patch <- received(view), cid <- cids(patch), is_map_key(there, cid), do: cid) == []
+  end
+
   test "a letter in a row asks once what its editor may do, and the next one asks again" do
     [a, b] = editors(2)
     assert roles_read(a, fn -> change(a, 1, "One") end) == 1
