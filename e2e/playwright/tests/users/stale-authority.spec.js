@@ -97,9 +97,13 @@ test('an entry form is closed, with what was typed, when its editor may change n
     const review = page.getByRole('dialog', { name: 'Review changes' })
     await expect(review).toBeVisible()
 
+    const place = () => title.evaluate(input => Math.round(input.getBoundingClientRect().top))
+    const before = await place()
+
     await fixture(sandboxUserAgent, 'set-role', { id: user.id, role: 'user' })
     await expect(page.getByTestId('closed-notice')).toContainText('You can no longer change this entry.')
     await expect(review).toBeHidden()
+    expect(await place()).toBe(before)
 
     await title.click()
     await page.keyboard.type('gas')
@@ -110,10 +114,10 @@ test('an entry form is closed, with what was typed, when its editor may change n
     await expect(page.locator('.toast')).toHaveCount(0)
 
     // LiveView tries again 10, 50, 100, 150 and 200 ms after it has lost the connection
-    const before = sockets.length
+    const connections = sockets.length
     await sockets.at(-1).close({ code: 4001, reason: 'e2e: connection lost' })
     await page.waitForTimeout(1000)
-    expect(sockets.length).toBe(before)
+    expect(sockets.length).toBe(connections)
     expect(await page.evaluate(() => window.staleAuthorityMarker)).toBe(true)
     await expect(title).toHaveValue('Typed before the demotion')
     await expect(page.locator('.toast')).toHaveCount(0)

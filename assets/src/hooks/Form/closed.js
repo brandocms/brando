@@ -48,9 +48,24 @@ export default function keepClosed(hook) {
   }
 }
 
+// What is written in, or is the first to be seen, stays where it is as the form is drawn the
+// last time: lines come and go above it
+function stayAt(form) {
+  const top = el => el.getBoundingClientRect().top
+  const written = form.querySelector(':is(.tiptap, input, textarea):focus')
+  const seen = written || [...form.querySelectorAll('.entry-block, .field-wrapper')].find(el => top(el) > 0)
+  if (!seen) return
+  const before = top(seen)
+  new MutationObserver((_changes, drawn) => {
+    drawn.disconnect()
+    window.scrollBy({ top: top(seen) - before, behavior: 'instant' })
+  }).observe(form, { attributeFilter: ['data-closed'] })
+}
+
 // The form has no process any more. What lies over the text goes, as nothing can close it. And
 // once the connection is lost the page doesn't come back: it would be another page then.
 export function closedForGood(form, liveSocket) {
+  stayAt(form)
   document.body.click()
   document.querySelectorAll(':popover-open').forEach(menu => menu.hidePopover())
   document.querySelectorAll('.modal, .drawer').forEach(el => {
