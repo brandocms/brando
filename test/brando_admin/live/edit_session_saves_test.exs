@@ -8,7 +8,6 @@ defmodule BrandoAdmin.EditSessionSavesTest do
 
   import Brando.EditSessionEditors
   import Brando.EditSessionRejoin
-  import Brando.Test.EditSessionFlushes, only: [stored: 2]
   import Ecto.Query, only: [from: 2, where: 3]
 
   alias Brando.Content.Proposals
