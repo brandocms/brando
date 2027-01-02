@@ -1,0 +1,1 @@
+- A footnote in a block that a working copy brings back from its revision is the block’s own. Its marker pointed at the note of the block that was there before.
