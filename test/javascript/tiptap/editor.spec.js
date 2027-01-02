@@ -40,6 +40,29 @@ test('dormant preview keeps the exact form value until keyboard activation', asy
   expect(await page.evaluate(() => harness.current.editor.can().undo())).toBe(true)
 })
 
+// As in any editor. Who opens a text to add a sentence isn't to begin before its first word
+test('the cursor is where the text was clicked, and after its last word otherwise', async ({ page }) => {
+  const content = '<p>Harbour</p><p>Open at night</p>'
+  const preview = page.locator('.tiptap-preview-content')
+  const open = async click => {
+    await setup(page, { content, activate: false })
+    await click()
+    await expect(page.locator('.tiptap[contenteditable=true]')).toBeFocused()
+    await page.keyboard.type('!')
+    return html(page)
+  }
+  const last = '<p>Harbour</p><p>Open at night!</p>'
+  expect(await open(() => page.locator('.tiptap-activate').click())).toBe(last)
+  expect(await open(async () => {
+    const line = await preview.locator('p').last().boundingBox()
+    await page.mouse.click(line.x + 4, line.y + line.height + 4)
+  })).toBe(last)
+  expect(await open(async () => {
+    const line = await preview.locator('p').first().boundingBox()
+    await page.mouse.click(line.x + line.width - 4, line.y + line.height / 2)
+  })).toBe('<p>Harbour!</p><p>Open at night</p>')
+})
+
 test('dormant replacements, patches and configuration changes reach the eventual editor', async ({ page }) => {
   await setup(page, { activate: false })
   await page.evaluate(() => {
