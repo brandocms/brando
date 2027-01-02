@@ -1766,6 +1766,59 @@ defmodule BrandoAdmin.SharedTextTest do
 
   def pause_commit(_, _, _, _), do: :ok
 
+  # It is typed over what is being saved, though the entry had it when it was typed
+  test "a title set back while a colleague saves another stays when a version is computed", c do
+    {article, _, a, b} = article_forms(c)
+    pid = EditSession.whereis(EditSession.ref_for(article))
+    type_article_title(a, "Ann's")
+    await(fn -> get_in(article_params(b), ~w(article title)) == "Ann's" end)
+    saving = pause_after_commit(a)
+    assert_receive :committed, 5_000
+
+    before_announcement(a, saving, fn ->
+      type_article_title(b, article.title)
+      await(fn -> held(pid, :title).value == article.title end)
+      assert %{title: "Ann's"} = stored = Repo.reload!(article)
+      assert EditSession.on_version(pid, stored) == :ok
+      assert held(pid, :title).value == article.title
+    end)
+
+    for view <- [a, b], do: await(fn -> get_in(article_params(view), ~w(article title)) == article.title end)
+    assert held(pid, :title).pending?
+    save(b, "article", article_params(b))
+    assert Repo.reload!(article).title == article.title
+  end
+
+  test "a text set back in a block while a colleague saves another stays when something else writes it", c do
+    alias Brando.EditSessionEditors, as: Editors
+
+    page = Brando.ProposalFixtures.context().identity
+    [a, b] = for conn <- [c.conn, c.other_conn], do: conn |> live_form("/admin/pages/update/#{page.id}") |> elem(0)
+    [%{block: %{uid: uid}} | _] = EditSession.saved_rows(Page, page.id).blocks
+    was = Editors.shown_text(a, uid)
+    Editors.type(a, uid, "<p>Ann's</p>")
+    await(fn -> Editors.shown_text(b, uid) == "<p>Ann's</p>" end)
+    saving = pause_after_commit(a, "page")
+    assert_receive :committed, 5_000
+
+    before_announcement(a, saving, fn ->
+      Editors.type(b, uid, was)
+      EditSession.sync_saved(page)
+      # It is there all the while, and not only once her page has told of her save
+      {:ok, %{state: %{authors: authors}}} =
+        page |> EditSession.ref_for() |> EditSession.whereis() |> EditSession.fetch(:blocks)
+
+      assert is_map_key(authors, uid)
+    end)
+
+    for view <- [a, b], do: await(fn -> Editors.shown_text(view, uid) == was end)
+    b |> submit_async("page") |> Task.await()
+
+    assert hd(EditSession.saved_rows(Page, page.id).blocks).block.refs
+           |> hd()
+           |> get_in([Access.key(:data), Access.key(:data), Access.key(:text)]) == was
+  end
+
   test "a late callback sees a replacement before the last writer's context returns", c do
     third_write(c, :after_commit)
   end

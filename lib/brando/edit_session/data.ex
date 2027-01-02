@@ -395,6 +395,11 @@ defmodule Brando.EditSession.Data do
     end)
   end
 
+  @doc "Whether somebody has read `field` for a save that isn't over (`mark_save/4`)."
+  @spec saving?(t(), field()) :: boolean()
+  def saving?(%__MODULE__{fields: fields}, field),
+    do: Enum.any?(fields[field].marks, fn {client, _mark} -> is_pid(client) end)
+
   @doc "The blocks that something was done in since `client` read `field` for its save (`mark_save/4`)."
   @spec since_mark(t(), field(), term()) :: [String.t()]
   def since_mark(%__MODULE__{fields: fields}, field, client) do

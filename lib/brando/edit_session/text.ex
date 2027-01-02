@@ -461,7 +461,7 @@ defmodule Brando.EditSession.Text do
   defp decision({:working_copy, replaced, writes}, key, %{operation: op} = field, value) do
     written? = Enum.any?(writes, fn {_, write} -> write[key] == {{field.name, field.rev}, field.value} end)
     # Typing that ends at what was stored is nobody's change, as in `outside_value/3`
-    back? = field.initial == field.value and not chosen?(field)
+    back? = earlier(key, field, writes) == %{} and field.initial == field.value and not chosen?(field)
     unsaved? = value == :unloaded or (pending?(field) and not written? and not back?)
     if replaced[key] != op and unsaved?, do: :keep, else: :take
   end
@@ -490,14 +490,12 @@ defmodule Brando.EditSession.Text do
   # returns we may already see its normalization. Move the baseline
   # but retain the saved revision so a distinct outside value can be
   # accepted once we know what the earlier writer actually stored.
-  defp outside(key, field, value, writes) do
-    version = {field.name, field.rev}
+  defp outside(key, field, value, writes), do: outside_value(field, value, earlier(key, field, writes))
 
-    earlier =
-      for {token, write} <- writes, {other, result} <- [write[key]], other != version, into: %{}, do: {token, result}
-
-    outside_value(field, value, earlier)
-  end
+  # The saves under way that have the field as it was before
+  defp earlier(key, %{name: name, rev: rev}, writes),
+    do:
+      for({token, write} <- writes, {other, result} <- [write[key]], other != {name, rev}, into: %{}, do: {token, result})
 
   defp outside_value(field, value, earlier) when earlier == %{} do
     same? = field.initial == field.value and not chosen?(field)

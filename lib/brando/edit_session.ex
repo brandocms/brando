@@ -1011,8 +1011,10 @@ defmodule Brando.EditSession do
         data = marked(session.data, field, pid, purpose)
         session = %{session | data: data}
         info = info(session, field, pid)
-        # In a working copy what the entry has is a change too (`Text.chosen?/1`)
-        saved = if copy?(elem(session.key, 2)), do: %{}, else: Map.get(session.recovery.saved, field, %{})
+        # In a working copy what the entry has is a change too (`Text.chosen?/1`). So it is when
+        # a save is under way: what the entry has is about to be another.
+        known? = not copy?(elem(session.key, 2)) and not Data.saving?(session.data, field)
+        saved = if known?, do: Map.get(session.recovery.saved, field, %{}), else: %{}
         info = if purpose == :settle, do: Map.merge(info, %{base: Data.base(data, field), saved: saved}), else: info
         {:reply, {:ok, info}, session}
     end
