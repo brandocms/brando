@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import pendingInputs from '../../assets/src/Presence/pendingInputs.js'
-import { draw, write } from '../../assets/src/Presence/drawn.js'
+import { agree, draw, write } from '../../assets/src/Presence/drawn.js'
 
 // What a block input does while another editor's changes arrive
 // (`assets/src/Presence/pendingInputs.js`, #2992).
@@ -192,6 +192,55 @@ test('nor is what an input was made with', () => {
   rich.editor.focus = null
   inputs.left(rich)
   assert.equal(rich.value, '<p>Mine</p>')
+})
+
+// The server draws no block's own typing back: it says that it has it
+test('a change back to that is taken once the server has said that it has what was typed', () => {
+  const { clock, inputs } = setup()
+  const el = input('Before')
+  el.defaultValue = 'Before'
+  clock.active = el
+  patch(inputs, el, 'Before')
+  el.value = 'Mine'
+  inputs.typed(el)
+  agree(el, 'Mine')
+  clock.now += 50
+  patch(inputs, el, 'Before')
+  clock.active = null
+  inputs.left(el)
+  assert.equal(el.value, 'Before')
+
+  const rich = input('', { richText: true })
+  rich.type = 'hidden'
+  draw(rich, '<p>Before</p>')
+  clock.active = {}
+  rich.editor.focus = clock.active
+  patch(inputs, rich, '<p>Before</p>')
+  write(rich, '<p>Mine</p>')
+  inputs.typed(rich)
+  agree(rich, '<p>Mine</p>')
+  clock.now += 50
+  patch(inputs, rich, '<p>Before</p>')
+  clock.active = null
+  rich.editor.focus = null
+  inputs.left(rich)
+  assert.equal(rich.value, '<p>Before</p>')
+})
+
+test("a colleague's value that was typed over is not taken when it is drawn again", () => {
+  const { clock, inputs } = setup()
+  const el = input('Before')
+  el.defaultValue = 'Before'
+  clock.active = el
+  patch(inputs, el, 'Theirs')
+  clock.now += 50
+  el.value = 'Mine'
+  inputs.typed(el)
+  clock.now += 50
+  patch(inputs, el, 'Theirs')
+  clock.active = null
+  inputs.left(el)
+  assert.equal(el.value, 'Mine')
 })
 
 test("a colleague's value drawn twice is still taken", () => {
