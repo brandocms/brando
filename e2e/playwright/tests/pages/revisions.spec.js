@@ -73,13 +73,13 @@ test.describe('Entry revisions', () => {
     await drawer.locator('#preview-revision-1').click()
     await page.getByRole('button', { name: 'Open working copy' }).click()
 
-    // A page of its own, with the drawer open as it was
+    // A page of its own, and nothing over it
     await expect(page).toHaveURL(/\?revision=1&copy=[0-9a-f-]{36}$/)
     const notice = page.getByTestId('working-copy-notice')
     await expect(notice).toContainText('Revision 1 is open as a working copy.')
     await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Revision working copy')
     await expect(page.locator('.entry-block textarea').first()).toHaveValue('Working-copy block')
-    await expect(drawer.locator('#preview-revision-1')).toBeVisible()
+    await expect(drawer).toBeHidden()
 
     await page.getByLabel('Title', { exact: true }).fill('Changed in the copy')
     await workStored(page)
@@ -94,8 +94,9 @@ test.describe('Entry revisions', () => {
     await page.goForward()
     await expect(notice).toBeVisible()
     await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Changed in the copy')
-    await expect(drawer.locator('#preview-revision-1')).toBeVisible()
 
+    await page.getByRole('button', { name: 'History', exact: true }).click()
+    await drawer.getByRole('tab', { name: /Revisions/ }).click()
     const revisionRow = drawer.locator('#revision-line-1')
     await revisionRow.getByTestId('circle-dropdown-button').click()
     await revisionRow.getByRole('button', { name: 'Activate revision' }).click()

@@ -664,10 +664,6 @@
         display: none;
       }
 
-      .avatar-placeholder {
-        width: 16px;
-        height: 16px;
-      }
     }
 
     /* A quiet coloured edge identifies each editor without a halo or badge. */
@@ -955,6 +951,25 @@
     &::before {
       transition: none;
     }
+  }
+}
+
+/* The notices that come while their editor works: over the page, under the bar, and nothing
+   moves for them. Their place is before the bar in the page and sticks where the bar does, so
+   they are always as far below it as the bar is high (the Form hook measures it). */
+.form-over {
+  position: sticky;
+  top: 5px;
+  z-index: 3;
+  height: 0;
+
+  > div {
+    position: relative;
+    top: calc(var(--form-toolbar-offset, 13px) - 5px);
+  }
+
+  .draft-recovery .draft-recovery-notice {
+    margin-bottom: 8px;
   }
 }
 
@@ -1277,6 +1292,14 @@ html.not-mac .shortcut-other { display: inline; }
 
   .field-presence-user {
     display: flex;
+    gap: 4px;
+
+    &[data-name]::after {
+      content: attr(data-name);
+      color: var(--brando-muted);
+      font: var(--brando-text-2xs)/16px var(--brando-font-sans);
+      white-space: nowrap;
+    }
 
     .avatar {
       position: relative;
@@ -1289,10 +1312,7 @@ html.not-mac .shortcut-other { display: inline; }
 
       /* Field presence clones the toolbar avatar into this smaller circle. */
       .avatar-placeholder {
-        display: block;
-        width: 10px;
-        height: 10px;
-        margin: 1px;
+        font-size: var(--brando-text-2xs);
       }
 
       /* Pulsing glow on a pseudo-element so we animate opacity (GPU-composited)

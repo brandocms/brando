@@ -123,7 +123,7 @@ defmodule BrandoAdmin.Components.Form.Input.Vars do
               phx-target={@myself}
             >
               <.icon name="list-plus" />
-              {gettext("Add entry")}
+              {gettext("Add row")}
             </button>
             <span :if={!@empty_subform} class="subform-table-count">
               {ngettext("1 variable", "%{count} variables", @count)}

@@ -312,8 +312,8 @@ defmodule BrandoAdmin.LateRejoinTest do
       refute offered?(c.a)
       save(c.b)
       flush_all()
-      await(fn -> has_element?(c.a, "[data-testid=draft-notice]") end)
-      c.a |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
+      await(fn -> has_element?(c.a, "[data-testid=taken-out]") end)
+      c.a |> element("[data-testid=taken-out] button[phx-click=draft_open]") |> render_click()
       assert c.a |> element("[data-testid=draft-panel]") |> render() =~ "Ann&#39;s"
     end
 

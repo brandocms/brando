@@ -23,7 +23,7 @@ async function threeRows(page, { norwegian = false } = {}) {
   // All three rows first: on main, Add straight after typing was lost too
   // (the last test here).
   for (const count of [1, 2, 3]) {
-    await table(page).getByRole('button', { name: norwegian ? 'Ny rad' : 'Add entry' }).click()
+    await table(page).getByRole('button', { name: norwegian ? 'Legg til rad' : 'Add row' }).click()
     await expect(rows(page)).toHaveCount(count)
     await syncLV(page)
   }
@@ -113,12 +113,12 @@ test('Add straight after typing in a row adds a row and keeps the text', async (
   await page.getByRole('textbox', { name: 'Name' }).fill(`Row add ${Date.now()}`)
   await page.getByRole('button', { name: 'Inline fields' }).click()
   await syncLV(page)
-  await table(page).getByRole('button', { name: 'Add entry' }).click()
+  await table(page).getByRole('button', { name: 'Add row' }).click()
   await expect(rows(page)).toHaveCount(1)
   await syncLV(page)
   // Focus stays in the field: its change and the add leave together.
   await titleOf(rows(page).first()).fill('A')
-  await table(page).getByRole('button', { name: 'Add entry' }).click()
+  await table(page).getByRole('button', { name: 'Add row' }).click()
   await expect(rows(page)).toHaveCount(2)
   await syncLV(page)
   await titleOf(rows(page).nth(1)).fill('B')

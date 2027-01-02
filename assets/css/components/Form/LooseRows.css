@@ -1,7 +1,8 @@
-/* Text typed in a row that is gone (`Form.LooseRows`). */
+/* Text typed in a row that is gone (`Form.LooseRows`) */
 .loose-rows {
-  margin-bottom: 20px;
-  padding: 24px;
+  max-height: 50vh;
+  overflow-y: auto;
+  padding: 16px 20px;
   border: 1px solid var(--brando-line);
   border-radius: 10px;
   background: var(--brando-surface-shaded);

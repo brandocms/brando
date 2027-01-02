@@ -700,7 +700,7 @@ test.describe('Shared text', () => {
       await user.goto(url)
       await syncLV(user)
     }
-    await page.getByRole('button', { name: 'Add entry', exact: true }).click()
+    await page.getByRole('button', { name: 'Add row', exact: true }).click()
     await ready(name(page))
     await name(page).fill('Child')
     await expect(name(other)).toHaveValue('Child')
@@ -797,7 +797,7 @@ test.describe('Shared text', () => {
     await page.getByRole('button', { name: 'Open working copy' }).click()
     await expect(page.getByTestId('working-copy-notice')).toBeVisible()
     await expect(page.locator('[data-text-session]')).toHaveCount(0)
-    await drawer.getByRole('button', { name: 'Close' }).click()
+    await expect(drawer).toBeHidden()
     await expect(title(page)).toHaveValue('Restored garden')
     await expect(field.locator('.tiptap-text')).toHaveValue('<p>HEEx body</p>')
     await save(page)

@@ -39,6 +39,11 @@ defmodule BrandoAdmin.Components.Form.Rows.RecoveryTest do
     assert place(ctx()) == %{at: 1, label: "Prices"}
   end
 
+  test "nor by one that its editor doesn't see, such as an id of the site's own" do
+    spec = %{schema: Link, columns: [:note, :label], inputs: %{label: %{type: :text}}}
+    assert Rows.label(spec, &%{note: "28sdOC69n6aCpmmBrK1fwh", label: "Prices"}[&1]) == "Prices"
+  end
+
   test "a colleague's unsaved text is not used" do
     ctx = EntryRows.apply_edits(%{}, [leaf(ctx(), :label, "Theirs")], %{user_id: 21, form: nil}, 1) |> ctx()
 

@@ -540,7 +540,7 @@ defmodule BrandoAdmin.Components.Form.Translation do
   """
   def source_changes(assigns) do
     ~H"""
-    <div id={@id} class={["draft-recovery", told?(@state) && "draft-recovery--over"]} role="status">
+    <div id={@id} class="draft-recovery" role="status">
       <div :if={told?(@state)} class="draft-recovery-notice draft-typed-over" data-testid="source-changes">
         <div class="draft-notice-content">
           <span class="draft-heading-icon"><Brando.HTML.Icon.icon name="languages" class="draft-icon" /></span>

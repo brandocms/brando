@@ -5,6 +5,8 @@ defmodule BrandoAdmin.Hooks do
   import Phoenix.Component
   import Phoenix.LiveView
 
+  alias BrandoAdmin.Components.Form.WorkingCopy
+
   def on_mount(:urls, _, %{"user_token" => token}, socket) do
     socket =
       socket
@@ -45,7 +47,7 @@ defmodule BrandoAdmin.Hooks do
       # A view can be present at another view's URL: the frontend editor
       # tracks itself at the admin form of the entry it edits (see
       # `BrandoAdmin.FrontendEdit.EditorLive`).
-      path = socket.assigns[:presence_path] || uri.path
+      path = socket.assigns[:presence_path] || present_at(socket, uri.path)
       previous = socket.assigns[:previous_presence_path]
 
       if previous && previous != path do
@@ -168,6 +170,16 @@ defmodule BrandoAdmin.Hooks do
   def handle_info(_event, socket) do
     {:cont, socket}
   end
+
+  # An editor in a working copy is there, and not in the entry
+  defp present_at(%{assigns: %{schema: schema, entry_id: id}}, path) when not is_nil(id) do
+    case WorkingCopy.place(schema, id) do
+      ^id -> path
+      copy -> path <> "?" <> copy
+    end
+  end
+
+  defp present_at(_socket, path), do: path
 
   defp assign_uri_presences(socket, path) do
     socket = assign(socket, presences: %{}, presence_ids: %{})

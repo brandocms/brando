@@ -53,7 +53,7 @@ defmodule BrandoAdmin.SEOSettingsLiveTest do
     assert view |> element(".seo-search-preview") |> render() =~ "Brando CMS: A CMS of sorts."
     assert view |> element(".seo-preview-title") |> render() =~ ~r/>\s*Brando CMS\s*</
 
-    view |> element("#seo_form_form button", "Add entry") |> render_click()
+    view |> element("#seo_form_form button", "Add row") |> render_click()
     # A new redirect starts as an example rule: /example/:slug to /new/:slug.
     assert has_element?(view, "input[name='seo[redirects][0][from]'][value='/example/:slug']")
 
@@ -170,7 +170,7 @@ defmodule BrandoAdmin.SEOSettingsLiveTest do
     {:ok, view, _html} = live(conn, "/admin/config/seo")
     render_async(view)
 
-    add = element(view, "#seo_form_form button", "Add entry")
+    add = element(view, "#seo_form_form button", "Add row")
     render_click(add)
     settle(view)
 

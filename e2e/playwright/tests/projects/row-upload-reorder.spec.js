@@ -66,7 +66,7 @@ test.describe('subform rows', () => {
     await syncLV(page)
     for (const title of ['First', 'Second']) {
       const count = await rows(page).count()
-      await page.locator('.subform--table').getByRole('button', { name: 'Add entry' }).click()
+      await page.locator('.subform--table').getByRole('button', { name: 'Add row' }).click()
       await expect(rows(page)).toHaveCount(count + 1)
       await titleOf(rows(page).nth(count)).fill(title)
       await syncLV(page)

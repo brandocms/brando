@@ -18,6 +18,7 @@ defmodule BrandoAdmin.Dates do
   its title. Naive datetimes are taken as UTC, as Ecto stores them.
   """
   use Phoenix.Component
+  use Gettext, backend: Brando.Gettext
 
   alias Brando.Utils.Datetime
 
@@ -43,6 +44,18 @@ defmodule BrandoAdmin.Dates do
     if DateTime.to_date(local) == today,
       do: Calendar.strftime(local, "%H:%M"),
       else: short(datetime)
+  end
+
+  @doc "`today at 18:40`, `yesterday at 18:40` or `28 Sep at 18:40`, in a sentence"
+  def said(datetime) do
+    today = Brando.timezone() |> DateTime.now!() |> DateTime.to_date()
+    time = short_time(datetime)
+
+    case Date.diff(today, datetime |> local() |> DateTime.to_date()) do
+      0 -> gettext("today at %{time}", time: time)
+      1 -> gettext("yesterday at %{time}", time: time)
+      _ -> gettext("%{day} at %{time}", day: day(datetime), time: time)
+    end
   end
 
   @doc "`28. sep. 2026 kl. 18:40`, or `28 Sep 2026, 18:40` in English"

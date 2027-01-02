@@ -80,7 +80,7 @@ test('recovery shows block and gallery moves, preserves accompanying edits and l
     return state.drafts.some(copy => JSON.stringify(copy).includes('Closing story, revised'))
   }, { timeout: 25000 }).toBe(true)
   await page.reload()
-  await page.getByRole('button', { name: 'Review recovery copy', exact: true }).click()
+  await page.getByRole('button', { name: 'Have a look', exact: true }).click()
   const preview = page.locator('.draft-content-preview')
   const orders = preview.locator('.draft-order-diff')
   await expect(orders).toHaveCount(2)
@@ -116,7 +116,7 @@ test('recovery shows block and gallery moves, preserves accompanying edits and l
   await preview.screenshot({ path: testInfo.outputPath('recovery-order-mobile.png') })
 
   await page.setViewportSize({ width: 1440, height: 2400 })
-  await page.getByRole('button', { name: 'Restore recovery copy', exact: true }).click()
+  await page.getByRole('button', { name: 'Bring it back', exact: true }).click()
   await expect(page.getByTestId('draft-panel')).toHaveCount(0)
   await expect(headers.first()).toHaveValue('Closing story, revised')
   await expect.poll(() => objects.evaluateAll(nodes => nodes.map(node => node.id))).toEqual([...beforeIds].reverse())

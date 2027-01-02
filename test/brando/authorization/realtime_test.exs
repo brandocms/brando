@@ -318,11 +318,67 @@ defmodule Brando.Authorization.RealtimeTest do
     assert_receive {BrandoAdmin.Presence, {:presence, %{user_joined: _}}}
     {:ok, _} = Brando.Content.create_identifier(Page, c.page)
 
-    assert {:ok, _} = Brando.Pages.update_page(c.page.id, %{title: "Saved"}, c.editor)
+    assert {:ok, _} = Brando.Pages.update_page(c.page.id, %{title: "Saved"}, c.owner)
 
-    assert_push "toast", %{type: :mutation, payload: %{user: user}}
-    assert Jason.decode!(Jason.encode!(user)) == %{"name" => c.editor.name}
+    assert_push "toast", %{type: :mutation, payload: told}
+    message = "#{c.owner.name} updated the page “Saved”"
+    assert Jason.decode!(Jason.encode!(told)) == %{"name" => c.owner.name, "message" => message}
 
+    Process.unlink(joined.channel_pid)
+    close(joined)
+  end
+
+  describe "what others change" do
+    setup c do
+      {:ok, _} = Brando.Content.create_identifier(Page, c.page)
+      :ok
+    end
+
+    test "is told in the language of the one who reads it", c do
+      joined = join_lobby(c, language: :no)
+      Gettext.put_locale("en")
+      assert {:ok, _} = Brando.Pages.update_page(c.page.id, %{title: "Om oss"}, c.owner)
+      assert_push "toast", %{payload: %{message: message}}
+      assert message == "#{c.owner.name} oppdaterte side «Om oss»"
+      leave_lobby(joined)
+    end
+
+    test "isn't told the one who did it, nor one who has turned it off", c do
+      mine = join_lobby(c, [])
+      assert {:ok, _} = Brando.Pages.update_page(c.page.id, %{title: "Mine"}, c.editor)
+      refute_push "toast", _
+      leave_lobby(mine)
+
+      off = join_lobby(c, config: %Brando.Users.UserConfig{show_mutation_notifications: false})
+      assert {:ok, _} = Brando.Pages.update_page(c.page.id, %{title: "Theirs"}, c.owner)
+      refute_push "toast", _
+      leave_lobby(off)
+    end
+
+    # A form sends its blocks and its own stamps along with every save
+    test "isn't told when nothing is changed", c do
+      joined = join_lobby(c, [])
+
+      same =
+        Ecto.Changeset.change(c.page,
+          updated_at: NaiveDateTime.add(c.page.updated_at, 60),
+          rendered_blocks: "<p>Same</p>"
+        )
+
+      assert {:ok, _} = Brando.Pages.update_page(same, c.owner)
+      refute_push "toast", _
+      leave_lobby(joined)
+    end
+  end
+
+  defp join_lobby(c, changes) do
+    Brando.Repo.update!(Ecto.Changeset.change(c.editor, changes))
+    params = %{url: "/admin", scope_token: Realtime.token(c.scope)}
+    {:ok, _, joined} = subscribe_and_join(admin_socket(c.editor, "lobby"), BrandoAdmin.LobbyChannel, "lobby", params)
+    joined
+  end
+
+  defp leave_lobby(joined) do
     Process.unlink(joined.channel_pid)
     close(joined)
   end
