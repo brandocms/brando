@@ -242,8 +242,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
       end
     end
 
-    # Known: an alt text for an entry's picture that is gone is nowhere. What is typed in a
-    # block that is gone its page is asked for, which has no script here
+    # What is typed in a block that is gone its page is asked for, which has no script here
     # (`gone_block_typing_test.exs`).
     for behind <- [:page, :form] do
       @tag behind: behind
@@ -253,7 +252,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
         for place <- places, do: type_in_gone(c, {a, b}, place, [by("Bob", place)])
         agree([a, b], Map.take(everywhere(["one", "three"]), places))
         ended(c, [a, b])
-        assert not_kept(c, :bob, by("Bob")) == if(c.behind == :page, do: [:picture, :block], else: [:block])
+        assert not_kept(c, :bob, by("Bob")) == [:block]
       end
     end
 

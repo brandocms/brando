@@ -352,7 +352,7 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     assert Enum.at(stored(c.entry), 1).config == Map.delete(config, "alt")
   end
 
-  test "settings whose picture a colleague took out are refused, and say so", c do
+  test "settings whose picture a colleague took out are refused, and their texts are there to copy", c do
     [quay, ferry, _] = c.images
     {a, b} = editors(c)
     last = List.last(keys(a))
@@ -361,6 +361,8 @@ defmodule BrandoAdmin.GalleryPlacementsTest do
     await(fn -> last not in keys(a) end)
     hook(a, "save_config", %{"config" => %{"alt" => "Too late"}}, ".gallery-object-config-fields")
     assert_push_event(a, "b:toast", %{message: "The text was not saved." <> _})
+    settle(a)
+    assert a |> element("[data-testid=loose-rows]") |> render() =~ "Too late"
     ends_with(c, [a, b], [{quay.id, "First"}, {ferry.id, "Second"}])
   end
 

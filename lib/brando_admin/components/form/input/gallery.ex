@@ -59,7 +59,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
   # data config_modal, :map — the picture whose settings are open, as they were then
 
   def update(%{event: "update_object_config", key: key, config: config}, socket) do
-    socket = if find(socket, key), do: put_config(socket, key, config), else: BrandoAdmin.Toast.picture_gone(socket)
+    socket = if find(socket, key), do: put_config(socket, key, config), else: typed_in_gone(socket, key, config)
     {:ok, assign(socket, :config_modal, nil)}
   end
 
@@ -772,7 +772,7 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
           if name = text_config_key(object, kind), do: put_config(socket, key, %{name => text}), else: socket
 
         nil ->
-          BrandoAdmin.Toast.picture_gone(socket)
+          typed_in_gone(socket, params["key"], %{kind => value})
       end
 
     {:noreply, assign(socket, :text_editor, nil)}
@@ -904,6 +904,13 @@ defmodule BrandoAdmin.Components.Form.Input.Gallery do
     else
       _ -> socket
     end
+  end
+
+  # The picture was taken out meanwhile. The texts are their editor's to have back.
+  defp typed_in_gone(socket, key, settings) do
+    texts = Map.filter(settings, fn {name, text} -> name in ~w(title caption alt credits) and text not in [nil, ""] end)
+    socket = if key && texts != %{}, do: edit(socket, [{:typed, key, %{config: texts}}]), else: socket
+    BrandoAdmin.Toast.picture_gone(socket)
   end
 
   # A picture by its key or its name, or by its place among those drawn
