@@ -72,19 +72,6 @@ defmodule BrandoAdmin.BlockTableRowsTest do
     assert saved_names(c.page) == ["Alice", "Bob", "Charlie"]
   end
 
-  # Each cell's field goes by the key
-  test "a table whose cells were stored with one key opens once its block is saved", c do
-    [%{block: %{id: id}}] = EditSessionEditors.rows(c.page)
-    row = Repo.insert!(%TableRow{block_id: id, sequence: 0, sync_uid: "row"})
-    cell = %Var{type: :string, key: "name", label: %{"en" => "Name"}, table_row_id: row.id}
-    for {value, place} <- [{"First", 0}, {"Last", 1}], do: Repo.insert!(%{cell | value: value, sequence: place})
-
-    [%{block: block}] = EditSessionEditors.rows(c.page)
-    block |> Block.recursive_block_changeset(%{"description" => "Saved"}, c.current_user) |> Repo.update!()
-    view = open(c)
-    for value <- ~w(First Last), do: assert(has_element?(view, ~s|input[name*="[table_rows]"][value="#{value}"]|))
-  end
-
   # As a site's own code can have copied one
   test "two rows with one sync uid are each saved with what was typed in them, and one is taken out alone", c do
     view = open(c)

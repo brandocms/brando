@@ -20,7 +20,8 @@ defmodule Brando.Content.VarGuard do
   value is refused, except in a copy, which leaves it empty.
 
   Of two vars with one key only the last prints, and nothing that goes by the key can tell
-  them apart. So each is stored under a key of its own, whoever writes it (`name_vars/1`).
+  them apart. So each is stored under a key of its own, whoever writes it (`name_vars/1`), and
+  the editor gives one that is stored past that its key as it reads it (`name_stored/1`).
 
   Restoring a revision is the one write that keeps a var without a definition
   (`hold/3`). A module save (`Brando.Content.Blocks.sync_module/2`) and resolving a stale
@@ -30,8 +31,14 @@ defmodule Brando.Content.VarGuard do
 
   On the Globals screen, `global_values/2` lets through values only.
   """
+  import Ecto.Query, only: [from: 2]
+
+  alias Brando.Content.Block
   alias Brando.Content.Proposals
+  alias Brando.Content.TableRow
+  alias Brando.Content.Var
   alias Brando.Content.Var.ValidateValue
+  alias Brando.Repo
   alias Ecto.Changeset
 
   # What the Globals screen fills in. The rest of a global is its definition,
@@ -266,7 +273,8 @@ defmodule Brando.Content.VarGuard do
   The block changeset `block` with `own_keys/3` for its vars and for those of each table row,
   in the order they are read in. The cast leaves it to the write
   (`Ecto.Changeset.prepare_changes/2`), so a form and the edit session have the keys that were
-  sent. What was stored past it (by a raw write) gets its keys by the next save of its block.
+  sent. What was stored past it (by a raw write) gets its keys by the next save of its block,
+  or as the editor reads it (`name_stored/1`).
   """
   @spec name_vars(Changeset.t()) :: Changeset.t()
   def name_vars(%Changeset{} = block) do
@@ -289,6 +297,32 @@ defmodule Brando.Content.VarGuard do
   end
 
   @doc """
+  The saved entry blocks `rows` with `own_keys/3` for the vars of each block and table row in
+  them. A new key is written there and then, so that whoever reads the var next has the same one.
+  """
+  @spec name_stored(rows) :: rows when rows: term()
+  def name_stored([_ | _] = rows), do: Enum.map(rows, &name_stored/1)
+  def name_stored(%{block: %Block{} = block} = entry_block), do: %{entry_block | block: name_stored(block)}
+  def name_stored(%TableRow{} = row), do: store_keys(row)
+
+  def name_stored(%Block{} = block),
+    do: store_keys(%{block | table_rows: name_stored(block.table_rows), children: name_stored(block.children)})
+
+  def name_stored(none_or_not_loaded), do: none_or_not_loaded
+
+  defp store_keys(%{vars: [_, _ | _] = vars} = owner) do
+    vars =
+      own_keys(vars, & &1.key, fn %{id: id} = var, key ->
+        Repo.update_all(from(v in Var, where: v.id == ^id), set: [key: key])
+        %{var | key: key}
+      end)
+
+    %{owner | vars: vars}
+  end
+
+  defp store_keys(owner), do: owner
+
+  @doc """
   The block changeset `changeset` with its saved vars following a module change
   (`Brando.Content.RefGuard.module_changed?/1`), the block's and its table
   rows', mentioned in the params or not: a var the new module or its table
@@ -302,7 +336,7 @@ defmodule Brando.Content.VarGuard do
   end
 
   defp follow_saved_vars(%Changeset{data: block} = changeset) do
-    %{vars: vars, table_rows: rows} = Brando.Repo.preload(block, [:vars, table_rows: :vars])
+    %{vars: vars, table_rows: rows} = Repo.preload(block, [:vars, table_rows: :vars])
     module = module(changeset)
     definitions = by_key((module || %{vars: []}).vars)
     cell_definitions = by_key((module && Proposals.table_vars(module)) || [])

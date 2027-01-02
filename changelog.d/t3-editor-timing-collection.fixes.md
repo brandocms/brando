@@ -4,8 +4,6 @@
 
 - Saves, previews, reviews and revisions include media picked for a new block or table row and images removed just beforehand.
 
-- When several media variables in a block share a key, each keeps its own selection on save.
-
 - If you replace an image, video or file in a block variable and immediately remove it, the variable stays empty after saving.
 
 - Previews, reviews and revisions show the new order immediately after you reorder gallery images.
