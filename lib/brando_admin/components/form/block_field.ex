@@ -1039,8 +1039,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp join(socket, seed, opts) do
     blocks = BlockIdentity.index(seed.revision)
-    brought_back = Map.new(blocks, fn {uid, block} -> {uid_in_copy(socket, uid), block} end)
-    socket = assign(socket, :restored_blocks, Map.merge(brought_back, blocks))
+    socket = assign(socket, :restored_blocks, Map.merge(brought_back(socket, blocks), blocks))
 
     case EditSession.seed(session_ref(socket), socket.assigns.block_field, fn -> join_with_copy(socket, seed, opts) end) do
       :seeded -> join_session(socket, opts)
@@ -1969,20 +1968,13 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp remap_var_markers(var, _mapping), do: var
 
-  # Its sync uid (and its table rows') would be the original's: a new block
-  # takes its own when it is cast.
+  # To the entry's translations it is the block it was, and so are its table rows (`sources`
+  # in `Ops`): the sync uids stay
   defp rename_block(%{} = block, suffix) do
     block
-    |> without_sync_uids()
     |> Map.update("uid", nil, &(&1 <> suffix))
     |> Map.update("refs", [], fn refs -> Enum.map(refs, &Map.put(&1, "uid", Brando.Utils.generate_uid())) end)
     |> Map.update("children", [], fn children -> Enum.map(children, &rename_block(&1, suffix)) end)
-  end
-
-  defp without_sync_uids(block) do
-    block
-    |> Map.delete("sync_uid")
-    |> Map.update("table_rows", [], fn rows -> Enum.map(rows, &Map.delete(&1, "sync_uid")) end)
   end
 
   defp reinsert(socket, {:root, params, authors, kept}) do
@@ -2208,13 +2200,13 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     else
       added = new.order -- old.order
       removed = old.order -- new.order
-      changed = Enum.uniq(Ops.changed_roots(old, new, hint) ++ Enum.filter(also, &(&1 in new.order)))
 
       base =
         Keyword.get_lazy(opts, :base, fn ->
           socket.assigns[:session_base] || Ops.from_entry_blocks(socket.assigns.entry_blocks || [])
         end)
 
+      changed = Enum.uniq(Ops.changed_roots(old, new, hint) ++ roots_with(also, base, new))
       mounted? = Keyword.get(opts, :mounted?, true)
       seeds = socket.assigns.seed_forms
 
@@ -2240,6 +2232,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       end
     end
   end
+
+  # Where the roots `uids` of the rows are now, and what those have in them, which can be in
+  # another block
+  defp roots_with(uids, base, ops),
+    do: for(root <- uids, uid <- [root | Ops.descendants(base, root)], Ops.known?(ops, uid), do: Ops.root_of(ops, uid))
 
   defp with_seeds(seeds, socket, ops, uids),
     do: for(uid <- uids, not is_map_key(seeds, uid), into: seeds, do: {uid, materialized_form(socket, ops, uid)})
@@ -2539,11 +2536,12 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp copied(socket, %{drafts: nil, revision: revision}) do
     rows = socket.assigns.entry_blocks || []
     changesets = working_copy_changesets(socket, revision || rows, rows)
-    {Ground.replace(rows, changesets, own_operation(socket), socket.assigns.current_user.id, whole: true), []}
+    ops = Ground.replace(rows, changesets, own_operation(socket), socket.assigns.current_user.id, whole: true)
+    {%{ops | synced?: socket.assigns.source_locked}, []}
   end
 
   defp copied(socket, %{drafts: drafts, revision: revision}) do
-    rows = Ops.from_entry_blocks(socket.assigns.entry_blocks || [])
+    rows = %{Ops.from_entry_blocks(socket.assigns.entry_blocks || []) | synced?: socket.assigns.source_locked}
     {restored, ops} = Enum.map_reduce(drafts, rows, &draft_again(&1, &2, revision || [], socket))
     {ops, restored}
   end
@@ -2559,7 +2557,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     do: Enum.reduce(found.ops, ops, &Ground.next!(&2, Ops.keyed(&2, &1), own_operation(socket)))
 
   # A block of the revision with work in it, that somebody has taken out of the entry
-  # since, comes back with that work, as a new one
+  # since, comes back with that work, as a new one. Where a translation has it again, only
+  # what has work in it does, and what that is in: the draft says nothing of the rest
   defp bring_back(%{block: %{uid: uid}} = row, {ops, edits, brought}, draft, socket) do
     held = Ops.from_entry_blocks([row])
     {own, rest} = Map.split(edits, [uid | Ops.descendants(held, uid)])
@@ -2570,12 +2569,23 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       socket = assign(socket, :entry_blocks, [row])
       found = edits_again(socket, draft, own, held)
       params = socket |> root_changeset(made(held, found, socket), uid) |> Ops.snapshot()
+      again? = ops.synced? and Ops.stored?(ops, Map.get(row.block, :sync_uid) || uid)
+      params = if again?, do: Map.update!(params, "block", &with_work(&1, own)), else: params
       new = params |> strip_row_ids() |> Map.update!("block", &as_new_block(&1, socket))
       at = min(row.sequence || length(ops.order), length(ops.order))
 
       {Ground.next!(ops, {:insert, new["block"]["uid"], at, new}, own_operation(socket)), rest,
        [%{found | ops: []} | brought]}
     end
+  end
+
+  defp with_work(block, own) do
+    Map.update(block, "children", [], fn children ->
+      for child <- children,
+          child = with_work(child, own),
+          child["children"] != [] or is_map_key(own, child["uid"]),
+          do: child
+    end)
   end
 
   # A draft's `edits`, as ops on `now`, with what stays in it
@@ -2625,6 +2635,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     %{block_module: block_module, current_user: %{id: user_id}} = socket.assigns
     by_uid = Map.new(rows, &{&1.block.uid, &1})
     restored = BlockIdentity.index(revision_blocks)
+    brought_back = brought_back(socket, restored)
 
     Enum.map(revision_blocks, fn entry_block ->
       params = Ground.saved_params(entry_block, user_id)
@@ -2632,7 +2643,12 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       case by_uid[entry_block.block.uid] do
         nil ->
           params = params |> strip_row_ids() |> Map.update!("block", &as_new_block(&1, socket))
-          block_module |> struct(%{}) |> Map.put(:block, empty_block()) |> block_module.changeset(params, user_id, true)
+
+          block_module
+          |> struct(%{})
+          |> Map.put(:block, empty_block())
+          |> block_module.changeset(params, user_id, true)
+          |> BlockIdentity.keep_entry_block(%{}, brought_back)
 
         # The cast gives a block the entry no longer has a new sync uid, and
         # the copy is shown, and saved, as cast: it takes the revision's here.
@@ -2646,9 +2662,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp empty_block, do: %Brando.Content.Block{vars: [], refs: [], table_rows: [], children: [], block_identifiers: []}
 
+  # A revision's blocks that the entry hasn't any more, by what they are called in the copy
+  defp brought_back(socket, blocks), do: Map.new(blocks, fn {uid, block} -> {uid_in_copy(socket, uid), block} end)
+
   defp as_new_block(%{} = block, socket) do
     block
-    |> Map.delete("sync_uid")
     |> Map.update!("uid", &uid_in_copy(socket, &1))
     |> Map.update("refs", [], fn refs ->
       Enum.map(refs, &Map.put(&1, "uid", uid_in_copy(socket, &1["uid"] || "#{block["uid"]}:#{&1["name"]}")))
@@ -3246,16 +3264,32 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> BlockIdentity.keep_entry_block(identities, restored_blocks(socket, ops, identities))
   end
 
-  # One that another stored block is by now, and stays, gets a sync uid of its own
-  defp restored_blocks(%{assigns: %{restored_blocks: blocks}}, ops, identities) when blocks != %{} do
+  # A new block that is brought back has the sync uid of the one it was, unless that one is
+  # there too, or one before it was brought back of it. Any other has its own uid, unless
+  # that is the name of one that was brought back of it.
+  defp restored_blocks(socket, ops, identities) do
     there = for {uid, %{sync_uid: sync_uid}} <- identities, Ops.known?(ops, uid), into: MapSet.new(), do: sync_uid
 
-    Map.new(blocks, fn {uid, block} ->
-      {uid, if(Map.get(block, :sync_uid) in there, do: Map.put(block, :sync_uid, nil), else: block)}
-    end)
+    {blocks, _there} =
+      for uid <- Enum.flat_map(ops.order, &[&1 | Ops.descendants(ops, &1)]),
+          ops.statuses[uid] == :inserted,
+          reduce: {socket.assigns[:restored_blocks] || %{}, there} do
+        {blocks, there} ->
+          block = blocks[uid] || %{}
+          name = new_name(uid, Map.get(block, :sync_uid) || ops.sources[uid], ops, there)
+          {Map.put(blocks, uid, Map.put(block, :sync_uid, name)), MapSet.put(there, name)}
+      end
+
+    blocks
   end
 
-  defp restored_blocks(_socket, _ops, _identities), do: %{}
+  defp new_name(uid, was, ops, there) do
+    cond do
+      was not in [nil, uid] and was not in there and not Ops.known?(ops, was) -> was
+      uid in there -> Brando.Utils.generate_uid()
+      true -> uid
+    end
+  end
 
   # The texts `{key, uid, path}` as the store has them (`TextFill.read/2`),
   # by key, `:error` for a block or text the store no longer has. Each root

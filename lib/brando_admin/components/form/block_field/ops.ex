@@ -52,6 +52,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     name, so an op made by someone who still had it changes nothing, whatever
     order they arrive in, after a save and after a rejoin too
     (`put_table_rows/4`).
+  * `sources` says by the sync uid which block one is, where that isn't its own uid: the
+    source's, in a translation, and the one it was, for a block that is brought back under
+    another uid. A working copy of a synchronized translation (`synced?`) has each of the
+    source's blocks once, and each of them: a new one takes the place of the stored one,
+    whichever comes first, and gets what that has in it and it has not.
   * Deleting a `:persisted` block records it (and its persisted descendants)
     in `deleted`; `:inserted` blocks just drop. The state keeps what the delete
     took in `bins`, so `{:restore, snapshot}` undoes one, subtree and all, as
@@ -97,6 +102,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
             diffs: %{},
             statuses: %{},
             db_ids: %{},
+            sources: %{},
+            synced?: false,
             row_order: %{},
             removed_rows: %{},
             keys: %{},
@@ -116,6 +123,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
           diffs: %{optional(uid()) => params()},
           statuses: %{optional(uid()) => status()},
           db_ids: %{optional(uid()) => {entry_block_id :: term() | nil, block_id :: term() | nil}},
+          sources: %{optional(uid()) => sync_uid :: String.t()},
+          synced?: boolean(),
           row_order: %{optional(uid()) => %{optional(String.t()) => [params()]}},
           removed_rows: %{optional(uid()) => MapSet.t({String.t(), String.t()})},
           keys: %{optional(uid()) => FractionalKey.t()},
@@ -212,6 +221,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
         | order: state.order ++ [uid],
           statuses: Map.put(state.statuses, uid, :persisted),
           db_ids: Map.put(state.db_ids, uid, {entry_block.id, entry_block.block.id}),
+          sources: put_source(state.sources, entry_block.block),
           row_order: put_row_order(state.row_order, entry_block.block)
       }
 
@@ -238,6 +248,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
           child_order: Map.update(state.child_order, parent_uid, [child.uid], &(&1 ++ [child.uid])),
           statuses: Map.put(state.statuses, child.uid, :persisted),
           db_ids: Map.put(state.db_ids, child.uid, {nil, child.id}),
+          sources: put_source(state.sources, child),
           row_order: put_row_order(state.row_order, child)
       }
 
@@ -246,6 +257,48 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   end
 
   defp register_persisted_children(state, _block_without_loaded_children), do: state
+
+  defp put_source(sources, %{uid: uid, sync_uid: name}) when name not in [nil, uid], do: Map.put(sources, uid, name)
+  defp put_source(sources, _block), do: sources
+
+  # Which ones a new block, `uid`, and those in it are. Typing makes the block's own of the
+  # sync uid it came with, so that is kept beside it.
+  defp put_sources(state, uid) do
+    new = [uid | descendants(state, uid)]
+    named = for block <- new, name = own_diff(state, block)["sync_uid"], name != block, into: %{}, do: {block, name}
+    state = %{state | sources: Map.merge(named, state.sources)}
+    name = &Map.get(state.sources, &1, &1)
+    own = if state.synced?, do: Map.new(new, &{name.(&1), &1}), else: %{}
+
+    # Not one that the new one is in by now: it would go with that
+    taken =
+      for {stored, :persisted} <- state.statuses,
+          new = own[name.(stored)],
+          new not in descendants(state, stored),
+          into: %{},
+          do: {stored, new}
+
+    state = Enum.reduce(taken, state, &put_children(&2, &1, taken))
+    Enum.reduce(taken, state, fn {stored, _new}, state -> carry_apply(state, {:delete, stored}) end)
+  end
+
+  # What is in the stored block and not in the new one goes in that, where it stood
+  defp put_children(state, {stored, new}, taken) do
+    {state, _after} =
+      for child <- Map.get(state.child_order, stored, []), reduce: {state, 0} do
+        {state, at} ->
+          state = if taken[child], do: state, else: carry_apply(state, {:move_to_parent, child, new, at})
+          here = Enum.find_index(Map.get(state.child_order, new, []), &(&1 == Map.get(taken, child, child)))
+          {state, if(here, do: here + 1, else: at)}
+      end
+
+    state
+  end
+
+  @doc "Whether a block that is stored has the `name` (`sources`)."
+  @spec stored?(t(), String.t()) :: boolean()
+  def stored?(%__MODULE__{sources: sources, statuses: statuses}, name),
+    do: Enum.any?(statuses, fn {uid, status} -> status == :persisted and Map.get(sources, uid, uid) == name end)
 
   # A block's lists of rows, and the field that names one. A row has its name from
   # when it is made, whatever ID it gets.
@@ -393,7 +446,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
         {order, keys} = place(state.order, state.keys, uid, at)
         state = %{state | order: order, keys: keys, statuses: Map.put(state.statuses, uid, :inserted)}
 
-        {:ok, state |> mark(uid, :inserted, by) |> register_params(uid, params, :entry_block, by)}
+        {:ok, state |> mark(uid, :inserted, by) |> register_params(uid, params, :entry_block, by) |> put_sources(uid)}
     end
   end
 
@@ -409,7 +462,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
         {:error, {:duplicate_uid, uid}}
 
       true ->
-        {:ok, attach_child(state, parent_uid, uid, at, params, by)}
+        {:ok, state |> attach_child(parent_uid, uid, at, params, by) |> put_sources(uid)}
     end
   end
 
@@ -1402,7 +1455,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
     acc = state |> moved_children(old_base) |> Enum.reduce(acc, &carry_move(&1, &2, state))
     # A deletion takes what is in a block with it, and not what was moved out before
-    acc = Enum.reduce(state.deleted, acc, &carry_delete/2)
+    acc = state.deleted |> Enum.reject(&nobodys?(state, &1, :removed)) |> Enum.reduce(acc, &carry_delete/2)
 
     {carried, conflicts} = acc
     carried = carry_order(carried, state, old_base, new_base)
@@ -1428,11 +1481,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       | row_bins: Map.merge(held.row_bins, carried.row_bins, fn _uid, one, other -> Map.merge(one, other) end)
     }
 
+  # That a new block took the place of a stored one (`put_sources/2`) is done again with the
+  # block, on the rows there are then
+  defp nobodys?(state, uid, part), do: state.synced? and not is_map_key(marks(state, uid), part)
+
   # Persisted blocks the editors moved to another parent.
   defp moved_children(state, old_base) do
     state.parents
     |> Enum.filter(fn {uid, parent} ->
-      state.statuses[uid] == :persisted and Map.has_key?(old_base.statuses, uid) and old_base.parents[uid] != parent
+      state.statuses[uid] == :persisted and Map.has_key?(old_base.statuses, uid) and old_base.parents[uid] != parent and
+        not nobodys?(state, uid, :place)
     end)
     |> Enum.map(&elem(&1, 0))
     |> Enum.sort_by(&depth(state, &1))
@@ -1776,6 +1834,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
     carried.child_order
     |> Map.keys()
+    # In one in a stored one's place they are as that has them (`put_children/3`)
+    |> Enum.reject(&(carried.synced? and carried.statuses[&1] == :inserted))
     |> Enum.reduce(carried, fn parent, acc ->
       current = Map.get(acc.child_order, parent, [])
 
@@ -3654,6 +3714,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   Give `base`, rows that were just loaded, the keys `state` already uses
   for the same blocks, so ops that name those keys still land where their
   editors meant. Blocks only `base` knows get keys between their neighbours.
+  Which block a new one is (`sources`) comes along.
   """
   @spec adopt_keys(t(), t()) :: t()
   def adopt_keys(%__MODULE__{} = base, %__MODULE__{} = state) do
@@ -3662,7 +3723,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       |> Enum.reduce(Map.merge(base.keys, state.keys), &FractionalKey.rekey/2)
       |> Map.take(Map.keys(base.statuses))
 
-    %{base | keys: keys}
+    new = for {uid, :inserted} <- state.statuses, not known?(base, uid), do: uid
+    sources = state.sources |> Map.take(new) |> Map.merge(base.sources)
+    %{base | keys: keys, sources: sources, synced?: base.synced? or state.synced?}
   end
 
   defp clamp(:end, list), do: length(list)

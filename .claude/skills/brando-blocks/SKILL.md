@@ -276,8 +276,8 @@ A table row is named by its `sync_uid` from the moment it is added
 (`add_table_row`), before any save and in every editor's form. The row posts it as
 a hidden input, and the cast keeps it for a row without an id
 (`Block.table_row_changeset/5`), each once per block; a saved row's is its own.
-So params for a copy of a block have to leave it out (`rename_block/2`,
-`as_new_block/2`, `Blocks.duplicate_table_row/2`).
+So params for a duplicate of a block have to leave it out
+(`Blocks.duplicate_table_row/2`). A block that is brought back keeps them.
 
 - `Block.TableRows` has the rows of a block's form and their keys (`keys/1`,
   `row-<sync uid>`), which name them to uploads, pickers and `owned_row_media`,
@@ -930,6 +930,11 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   never pass over the `:error` of an operation yourself. Work in a block that is gone goes to its
   author's draft: a translation has the blocks of its source, so nothing is brought back as a new one. A working copy, and an editor on
   the website alone, has no version.
+- **A block that is brought back under another uid is the block it was** to the translations:
+  one that a working copy has from its revision, and a `-kept` one. `Ops.sources` says by the
+  sync uid which, and the save stores that, unless the block itself is there too
+  (`restored_blocks/3` in `BlockField`). In a working copy of a synchronized translation it takes
+  the place of the stored one, whichever comes first (`Ops.synced?`).
 - **Every change has an author.** `Ops.authors` holds, per block, who last changed each
   field, its place, its insertion or its removal, and with which operation
   (`BlockField.Authors`: the account, the named form, and an id `<client stream>:<seq>`).

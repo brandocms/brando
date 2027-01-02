@@ -40,6 +40,7 @@ defmodule BrandoAdmin.Components.Form do
   alias Brando.Blueprint.ErrorTranslator
   alias Brando.Blueprint.Forms, as: BlueprintForms
   alias Brando.Blueprint.Sensitive
+  alias Brando.Content.BlockIdentity
   alias Brando.Content.Blocks
   alias Brando.Drafts.Restore
   alias Brando.EditSession
@@ -982,12 +983,9 @@ defmodule BrandoAdmin.Components.Form do
 
   # The other fields answer too, to a save that is over
   def update(%{event: "provide_root_blocks", root_changesets: :unavailable}, socket) do
-    if socket.assigns.processing do
-      {:noreply, socket} = refused_save_with_blocks(socket, :no_block_session)
-      {:ok, assign(socket, :save_collecting_since, nil)}
-    else
-      {:ok, socket}
-    end
+    if socket.assigns.processing,
+      do: {:ok, socket |> refused_save(:no_block_session) |> assign(:save_collecting_since, nil)},
+      else: {:ok, socket}
   end
 
   def update(%{event: "provide_root_blocks", tag: {:rows, ref}, block_field: field, root_changesets: roots}, socket) do
@@ -2298,7 +2296,7 @@ defmodule BrandoAdmin.Components.Form do
     do: LockedFields.lock_rows(changeset, socket.assigns.schema, socket.assigns[:form_blueprint], superuser?)
 
   # The one place entry params become a changeset (validate, commit_tiptap,
-  # recover_form and both save paths, which go through `cast_entry_params/4`).
+  # recover_form and the save, which goes through `cast_entry_params/4`).
   # Also returns the fields whose value was kept over the browser's old form,
   # sent before a value the server gave the field reached it
   # (`drop_echoes/4`).
@@ -5662,32 +5660,10 @@ defmodule BrandoAdmin.Components.Form do
      })}
   end
 
-  @decorate span("brando.form.save",
-              schema: [:socket, :assigns, :schema],
-              entry_id: [:socket, :assigns, :entry_id]
-            )
-  def handle_event(
-        "save",
-        params,
-        %{
-          assigns: %{
-            has_blocks?: true,
-            all_blocks_received?: true
-          }
-        } = socket
-      ) do
-    socket = assign(socket, save_token: nil, save_collecting_since: nil)
-
-    case cast_save(take_row_event(socket, params, nil), params) do
-      {:ok, socket, cast} -> write_with_blocks(socket, params, cast)
-      :busy -> refused_save_with_blocks(socket, :try_again)
-    end
-  end
-
   # An edit in a transformer's row reaches this form in a message of its own,
   # which can be behind the save: a form with one collects too.
   def handle_event("save", params, %{assigns: assigns} = socket)
-      when assigns.has_blocks? or (assigns.form_blueprint.transformers != [] and not assigns.all_blocks_received?) do
+      when (assigns.has_blocks? or assigns.form_blueprint.transformers != []) and not assigns.all_blocks_received? do
     if is_nil(socket.assigns[:save_token]) and collecting_save?(socket),
       do: {:noreply, socket},
       else:
@@ -5701,24 +5677,14 @@ defmodule BrandoAdmin.Components.Form do
               schema: [:socket, :assigns, :schema],
               entry_id: [:socket, :assigns, :entry_id]
             )
-  def handle_event(
-        "save",
-        params,
-        %{assigns: %{has_blocks?: false}} = socket
-      ) do
-    # The token of the `b:submit` this write answers is used up, as in the
-    # save with blocks: the same token again is a save that wrote already.
+  def handle_event("save", params, socket) do
+    # The token of the `b:submit` this write answers is used up: the same
+    # token again is a save that wrote already.
     socket = assign(socket, save_token: nil, save_collecting_since: nil)
 
     case cast_save(take_row_event(socket, params, nil), params) do
-      {:ok, socket, cast} ->
-        write_without_blocks(socket, params, cast)
-
-      :busy ->
-        if FrontendEditor.frontend?(socket), do: FrontendEditor.save_failed(socket, :try_again)
-
-        {:noreply,
-         socket |> assign(:processing, false) |> assign(:all_blocks_received?, false) |> refused_save_error(:try_again)}
+      {:ok, socket, cast} -> write(socket, params, cast)
+      :busy -> {:noreply, refused_save(socket, :try_again)}
     end
   end
 
@@ -6692,13 +6658,8 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  defp write_with_blocks(socket, params, %{snapshot: snapshot, superuser?: superuser?} = cast) do
-    schema = socket.assigns.schema
-    current_user = socket.assigns.current_user
-    form_blueprint = socket.assigns.form_blueprint
-    save_redirect_target = save_target(socket)
-    block_changesets = socket.assigns.block_changesets
-    block_map = socket.assigns.block_map
+  defp write(%{assigns: assigns} = socket, params, %{snapshot: snapshot, superuser?: superuser?} = cast) do
+    %{schema: schema, current_user: current_user} = assigns
 
     changeset =
       cast.changeset
@@ -6712,83 +6673,54 @@ defmodule BrandoAdmin.Components.Form do
 
     # The blocks join the entry only here, after its changeset ran, so the
     # creator trait is asked again whether this save edited anything — before
-    # rendering, which would otherwise read as an edit.
-    new_changeset =
-      block_changesets
+    # rendering, which would otherwise read as an edit. And the stamp it put
+    # can be gone: where a colleague has saved since this editor did, it is
+    # what the form showed before (`drop_echoes/4`).
+    changeset =
+      assigns.block_changesets
       |> assoc_all_block_fields(changeset)
       |> lock_rows(socket, superuser?)
       |> Brando.Trait.Creator.stamp_if_edited(schema, current_user)
+      |> BlockIdentity.guard_names()
 
-    new_changeset = guard_review(socket.assigns[:review_guard], new_changeset, current_user, :save)
-    socket = assign(socket, :review_guard, nil)
-    fence = Blocks.render_fence(new_changeset)
-
-    {rendered_changeset, render_failures} = render_blocks_for_save(block_map, new_changeset)
-
-    socket = Translation.put_review(socket, params, snapshot[:operations])
-    if FrontendEditor.frontend?(socket), do: FrontendEditor.saving(socket)
+    changeset = guard_review(assigns[:review_guard], changeset, current_user, :save)
+    {fence, changeset, render_failures} = render_for_save(socket, changeset)
 
     save = %{
       text_snapshot: snapshot,
       schema: schema,
       current_user: current_user,
-      form_blueprint: form_blueprint,
-      save_redirect_target: save_redirect_target,
+      form_blueprint: assigns.form_blueprint,
+      save_redirect_target: save_target(socket),
       mutation_type: mutation_type,
       entry_or_default: cast.entry,
-      changeset: rendered_changeset,
-      blocks: socket.assigns.collected_blocks,
+      changeset: changeset,
+      blocks: assigns.collected_blocks,
       render_failures: render_failures
     }
 
-    # A background render that stored while this one rendered gets another
-    # after the save
-    SharedText.with_row_ids(socket, rendered_changeset, save, fn socket, prepared, save ->
-      fence
-      |> Blocks.store_fenced(prepared, &save_entry(socket, context, mutation_type, singular, &1, snapshot))
-      |> stored_with_blocks(socket, save)
+    socket =
+      socket
+      |> assign(:review_guard, nil)
+      |> Translation.put_review(params, snapshot[:operations])
+      |> FrontendEditor.saving()
+
+    SharedText.with_row_ids(socket, changeset, save, fn socket, prepared, save ->
+      result =
+        Blocks.store_fenced(fence, prepared, &save_entry(socket, context, mutation_type, singular, &1, snapshot))
+
+      socket |> FrontendEditor.stored(result) |> stored(result, save)
     end)
   end
 
-  defp write_without_blocks(socket, params, %{snapshot: snapshot, superuser?: superuser?} = cast) do
-    schema = socket.assigns.schema
-    current_user = socket.assigns.current_user
-    form_blueprint = socket.assigns.form_blueprint
-    save_redirect_target = save_target(socket)
+  # A background render that stored while this one rendered gets another after
+  # the save. An entry without blocks has nothing to render.
+  defp render_for_save(%{assigns: %{has_blocks?: false}}, changeset), do: {nil, changeset, []}
 
-    changeset =
-      cast.changeset
-      |> Brando.Utils.set_action()
-      |> Brando.Trait.run_trait_before_save_callbacks(schema, current_user)
-      |> lock_rows(socket, superuser?)
-
-    singular = schema.__naming__().singular
-    context = schema.__modules__().context
-
-    mutation_type = (get_field(changeset, :id) && :update) || :create
-
-    socket = Translation.put_review(socket, params, snapshot[:operations])
-
-    save = %{
-      text_snapshot: snapshot,
-      schema: schema,
-      current_user: current_user,
-      form_blueprint: form_blueprint,
-      save_redirect_target: save_redirect_target,
-      mutation_type: mutation_type,
-      entry_or_default: cast.entry,
-      changeset: changeset
-    }
-
-    changeset = guard_review(socket.assigns[:review_guard], changeset, current_user, :save)
-    socket = assign(socket, :review_guard, nil)
-    if FrontendEditor.frontend?(socket), do: FrontendEditor.saving(socket)
-
-    SharedText.with_row_ids(socket, changeset, save, fn socket, prepared, save ->
-      socket
-      |> save_entry(context, mutation_type, singular, prepared, snapshot)
-      |> stored_without_blocks(socket, save)
-    end)
+  defp render_for_save(socket, changeset) do
+    fence = Blocks.render_fence(changeset)
+    {changeset, failures} = render_blocks_for_save(socket.assigns.block_map, changeset)
+    {fence, changeset, failures}
   end
 
   defp toggle_revisions(nil, _id, myself), do: JS.push("toggle_revisions_drawer_status", target: myself)
@@ -6810,35 +6742,40 @@ defmodule BrandoAdmin.Components.Form do
 
   defp upload_file_count(_count), do: 0
 
-  defp stored_with_blocks({:ok, entry}, socket, save), do: saved_entry_with_blocks(socket, entry, save)
+  defp stored(socket, {:ok, entry}, save), do: saved_entry(socket, entry, save)
 
-  defp stored_with_blocks({:error, {:source_controlled, paths}}, socket, _save),
-    do: source_controlled_save_with_blocks(socket, paths)
+  # A synchronized translation that changed what its source controls
+  defp stored(socket, {:error, {:source_controlled, paths}}, _save),
+    do: {:noreply, socket |> failed_save() |> source_controlled_error(paths)}
 
-  defp stored_with_blocks({:error, reason}, socket, _save)
-       when reason in [:forbidden, :try_again, :text_unavailable, :content_replaced],
-       do: refused_save_with_blocks(socket, reason)
+  defp stored(socket, {:error, {:already_saved, id}}, _save), do: open_saved_entry(socket, id)
+  defp stored(socket, {:error, :copy_over}, _save), do: {:noreply, leave_copy(socket)}
 
-  defp stored_with_blocks({:error, {:already_saved, id}}, socket, _save), do: open_saved_entry(socket, id)
+  defp stored(socket, {:error, %Changeset{} = changeset}, save) do
+    log_rejected_save(changeset)
 
-  defp stored_with_blocks({:error, :copy_over}, socket, _save), do: {:noreply, leave_copy(socket)}
+    {:noreply,
+     socket
+     |> failed_save()
+     |> assign(:save_mode, nil)
+     |> put_rejected_form(changeset, save)
+     |> push_errors(changeset, save.form_blueprint, save.schema)}
+  end
 
-  defp stored_with_blocks({:error, {:module_in_trash, _} = reason}, socket, _save),
-    do: refused_save_with_blocks(socket, reason)
-
-  defp stored_with_blocks({:error, %Changeset{} = changeset}, socket, save),
-    do: failed_save_with_blocks(socket, changeset, save)
+  # The context refused the account (a role or grant that may not write this
+  # entry), or Postgres cancelled the save: one of `refused_save_text/1`
+  defp stored(socket, {:error, reason}, _save),
+    do: {:noreply, socket |> failed_save() |> refused_save_error(reason)}
 
   @decorate span("brando.form.after_save",
               schema: [:save, :schema],
               entry_id: [:entry, :id],
               save_target: [:save, :save_redirect_target]
             )
-  defp saved_entry_with_blocks(socket, entry, save) do
+  defp saved_entry(socket, entry, save) do
     save = record_written_rows(socket, entry, save)
     %{schema: schema, current_user: current_user} = save
 
-    if FrontendEditor.frontend?(socket), do: FrontendEditor.saved(socket, entry)
     {socket, save} = render_failed_after_save(socket, entry, save)
 
     Brando.Blueprint.AfterSave.run(schema, entry, save.changeset, current_user)
@@ -6852,7 +6789,7 @@ defmodule BrandoAdmin.Components.Form do
     socket = remember_saved_rows(socket, entry, save)
 
     tell_saved(socket, save)
-    finish_save(socket, entry, baseline, save, &redirect_after_save_with_blocks(&1, entry, save))
+    finish_save(socket, entry, baseline, save, &redirect_after_save(&1, entry, save))
   end
 
   # A form that stays open says itself that it is saved (`DraftRecovery`), but not where a
@@ -6889,10 +6826,11 @@ defmodule BrandoAdmin.Components.Form do
 
     lines = Enum.map(failures, &render_failure_line/1)
     items = Enum.map_join(lines, "", &("<li>" <> Alert.escape(&1) <> "</li>"))
-    if FrontendEditor.frontend?(socket), do: FrontendEditor.render_failed(socket, lines)
 
     socket =
-      push_event(socket, "b:alert", %{
+      socket
+      |> FrontendEditor.render_failed(lines)
+      |> push_event("b:alert", %{
         title: gettext("Saved, but the page was not updated"),
         html: "<p>" <> Alert.escape(intro) <> "</p><ul>" <> items <> "</ul>",
         type: "error"
@@ -6916,7 +6854,7 @@ defmodule BrandoAdmin.Components.Form do
       else: gettext("%{block}: %{error}", block: block, error: message)
   end
 
-  defp redirect_after_save_with_blocks(socket, entry, save) do
+  defp redirect_after_save(socket, entry, save) do
     %{schema: schema, mutation_type: mutation_type} = save
 
     # Leaving the editor: the block fields that would hand the saved rows to
@@ -6929,7 +6867,9 @@ defmodule BrandoAdmin.Components.Form do
     maybe_redirected_socket =
       case save.save_redirect_target do
         :self ->
-          refresh_saved_entry_with_blocks(socket, entry, save)
+          # Only here is the button drawn again, and it is `disabled` while the
+          # flag is set: left on, it locks the form until the page is reloaded
+          socket |> refresh_saved_entry(entry, save) |> assign(:processing, false)
 
         :listing ->
           # if redirect_on_save is set in form, use this
@@ -6949,11 +6889,14 @@ defmodule BrandoAdmin.Components.Form do
     assign(maybe_redirected_socket, :save_redirect_target, default_save_target(socket))
   end
 
-  defp refresh_saved_entry_with_blocks(socket, entry, %{schema: schema, mutation_type: :create} = save) do
+  # Without blocks, the page opens anew on the entry
+  defp refresh_saved_entry(%{assigns: %{has_blocks?: false}} = socket, entry, %{schema: schema, mutation_type: :create}),
+    do: push_navigate(socket, to: schema.__admin_route__(:update, [entry.id]))
+
+  defp refresh_saved_entry(socket, entry, %{schema: schema, mutation_type: :create} = save) do
     update_url = schema.__admin_route__(:update, [entry.id])
 
     socket
-    |> assign(:processing, false)
     |> assign(:all_blocks_received?, false)
     |> assign(:entry_id, entry.id)
     |> assign_refreshed_entry()
@@ -6970,12 +6913,11 @@ defmodule BrandoAdmin.Components.Form do
     |> push_patch(to: update_url)
   end
 
-  defp refresh_saved_entry_with_blocks(socket, entry, %{schema: schema} = save) do
+  defp refresh_saved_entry(socket, entry, %{schema: schema} = save) do
     maybe_refresh_revisions(socket, schema)
 
     # update entry!
     socket
-    |> assign(:processing, false)
     |> assign(:all_blocks_received?, false)
     |> assign(:entry_id, entry.id)
     |> leave_saved_copy()
@@ -7022,30 +6964,20 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  defp source_controlled_save_with_blocks(socket, paths) do
-    if FrontendEditor.frontend?(socket), do: FrontendEditor.save_failed(socket, :source_controlled)
+  # A save that has nothing to write, or may not yet
+  defp refused_save(socket, reason),
+    do: socket |> FrontendEditor.stored({:error, reason}) |> failed_save() |> refused_save_error(reason)
+
+  # The form stays open with what was typed. The next save reads the blocks
+  # again rather than writing the ones this save collected: another editor's
+  # save may have written some of them since (a retry after two overlapping
+  # saves).
+  defp failed_save(socket) do
     if socket.assigns.entry, do: EditSession.save_failed(SharedText.session_ref(socket.assigns))
 
-    {:noreply,
-     socket
-     |> assign(:processing, false)
-     |> assign(:all_blocks_received?, false)
-     |> clear_blocks_root_changesets()
-     |> source_controlled_error(paths)}
-  end
-
-  # The save collected the blocks first, so it reaches the context outside the
-  # event that started it; a refusal there must not crash the form.
-  defp refused_save_with_blocks(socket, reason) do
-    if FrontendEditor.frontend?(socket), do: FrontendEditor.save_failed(socket, reason)
-    if socket.assigns.entry, do: EditSession.save_failed(SharedText.session_ref(socket.assigns))
-
-    {:noreply,
-     socket
-     |> assign(:processing, false)
-     |> assign(:all_blocks_received?, false)
-     |> clear_blocks_root_changesets()
-     |> refused_save_error(reason)}
+    socket
+    |> assign(processing: false, all_blocks_received?: false)
+    |> clear_blocks_root_changesets()
   end
 
   defp refused_save_error(socket, reason) do
@@ -7100,94 +7032,6 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  defp failed_save_with_blocks(socket, changeset, save) do
-    log_rejected_save(changeset)
-    if socket.assigns.entry, do: EditSession.save_failed(SharedText.session_ref(socket.assigns))
-
-    if FrontendEditor.frontend?(socket),
-      do: FrontendEditor.save_failed(socket, {:invalid, changeset |> traverse_errors(& &1) |> Map.keys()})
-
-    # The next save reads the blocks again rather than writing the ones this
-    # save collected: another editor's save may have written some of them
-    # since (a retry after two overlapping saves).
-    {:noreply,
-     socket
-     |> assign(:processing, false)
-     |> assign(:save_mode, nil)
-     |> assign(:all_blocks_received?, false)
-     |> clear_blocks_root_changesets()
-     |> put_rejected_form(changeset, save)
-     |> push_errors(changeset, save.form_blueprint, save.schema)}
-  end
-
-  defp stored_without_blocks(result, socket, save) do
-    %{schema: schema, form_blueprint: form_blueprint} = save
-    if FrontendEditor.frontend?(socket), do: FrontendEditor.stored(socket, result)
-
-    case result do
-      {:ok, entry} ->
-        saved_entry(socket, entry, save)
-
-      {:error, %Changeset{} = changeset} ->
-        log_rejected_save(changeset)
-
-        # A rejected save leaves the editor on the form by definition, so this
-        # path always renders the button and must clear `processing`: errors
-        # under a spinner that never stops (say a `one_of` listing_image/
-        # listing_video constraint) read as "saving is broken" rather than
-        # "fix these fields".
-        #
-        {:noreply,
-         socket
-         |> assign(:processing, false)
-         |> assign(:save_mode, nil)
-         |> assign(:all_blocks_received?, false)
-         |> put_rejected_form(changeset, save)
-         |> push_errors(changeset, form_blueprint, schema)}
-
-      # A synchronized translation that changed what its source controls. The
-      # block-editor clause above refuses it the same way; without this an
-      # entry without blocks crashed the form instead.
-      {:error, {:source_controlled, paths}} ->
-        {:noreply,
-         socket
-         |> assign(:processing, false)
-         |> assign(:all_blocks_received?, false)
-         |> source_controlled_error(paths)}
-
-      # The context refused the account: a role or grant that may not write
-      # this entry, or Postgres cancelled the save. The form stays open with
-      # what was typed.
-      {:error, {:already_saved, id}} ->
-        open_saved_entry(socket, id)
-
-      {:error, :copy_over} ->
-        {:noreply, leave_copy(socket)}
-
-      {:error, reason} when reason in [:forbidden, :try_again, :text_unavailable, :content_replaced] ->
-        {:noreply,
-         socket
-         |> assign(:processing, false)
-         |> assign(:all_blocks_received?, false)
-         |> refused_save_error(reason)}
-    end
-  end
-
-  defp saved_entry(socket, entry, save) do
-    save = record_written_rows(socket, entry, save)
-    %{schema: schema, current_user: current_user} = save
-
-    Brando.Blueprint.AfterSave.run(schema, entry, save.changeset, current_user)
-
-    socket = after_translation_save(socket, schema, entry)
-    maybe_run_form_after_save(save.form_blueprint, entry, current_user)
-    baseline = announce_save(socket, entry, save)
-    # No block field is here to do so
-    socket = socket |> take_along(entry, :all) |> remember_saved_rows(entry, save)
-    tell_saved(socket, save)
-    finish_save(socket, entry, baseline, save, &redirect_after_save(&1, entry, save))
-  end
-
   defp finish_save(socket, entry, baseline, save, continue) do
     socket = socket |> assign(:take_after_save?, false) |> Drafts.saved(baseline)
 
@@ -7198,60 +7042,6 @@ defmodule BrandoAdmin.Components.Form do
     else
       {:noreply, maybe_offer_permalink_redirect(socket, save, entry, continue)}
     end
-  end
-
-  defp redirect_after_save(socket, entry, save) do
-    %{schema: schema, mutation_type: mutation_type} = save
-
-    maybe_redirected_socket =
-      case save.save_redirect_target do
-        :self ->
-          refresh_saved_entry(socket, entry, save)
-
-        :listing ->
-          # if redirect_on_save is set in form, use this
-          redirect_fn =
-            save.form_blueprint.redirect_on_save ||
-              fn _socket, _entry, _mutation_type ->
-                schema.__admin_route__(:list, [schema.__modules__().admin_list_view])
-              end
-
-          push_navigate(socket, to: Callback.call(redirect_fn, [socket, entry, mutation_type]))
-
-        :new ->
-          # redirect to "create new"
-          push_navigate(socket, to: schema.__admin_route__(:create, []))
-      end
-
-    # `:processing` is cleared here rather than per-branch: `:listing` and
-    # `:new` navigate away, so only `:self` ever renders the button again —
-    # and it was the one branch that forgot. The button is `disabled` while
-    # the flag is set, so a stuck flag does not just look wrong, it locks
-    # the form until the page is reloaded. Its sibling clause above sets
-    # the flag in each `:self` sub-branch; one place is harder to forget.
-    maybe_redirected_socket
-    |> assign(:save_redirect_target, default_save_target(socket))
-    |> assign(:processing, false)
-  end
-
-  defp refresh_saved_entry(socket, entry, %{schema: schema, mutation_type: :create}) do
-    generated_route = schema.__admin_route__(:update, [entry.id])
-
-    push_navigate(socket, to: generated_route)
-  end
-
-  defp refresh_saved_entry(socket, entry, %{schema: schema}) do
-    maybe_refresh_revisions(socket, schema)
-
-    # update entry! A revision's working copy is saved: it is the entry now.
-    socket
-    |> assign(:all_blocks_received?, false)
-    |> assign(:entry_id, entry.id)
-    |> leave_saved_copy()
-    |> assign_refreshed_entry()
-    |> assign_refreshed_form()
-    |> join_text()
-    |> TranslationFill.refresh(saved: true)
   end
 
   # Crop was already applied via the HTTP replace_crop endpoint.
@@ -7570,12 +7360,7 @@ defmodule BrandoAdmin.Components.Form do
     socket = assign(socket, save_token: nil, save_inputs: nil, review_guard: nil, save_mode: nil)
 
     if collected? do
-      if socket.assigns.entry, do: EditSession.save_failed(SharedText.session_ref(socket.assigns))
-
-      socket
-      |> assign(processing: false, all_blocks_received?: false, save_collecting_since: nil)
-      |> clear_blocks_root_changesets()
-      |> take_after_save()
+      socket |> failed_save() |> assign(:save_collecting_since, nil) |> take_after_save()
     else
       socket
     end
