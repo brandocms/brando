@@ -607,10 +607,14 @@ sender first, before the first compile.
   every variable of a block, a table row, a module and a table template a key of
   its own. Where several have the key `photo`, the last one prints, and keeps
   it. The others become `photo__2`, `photo__3` and so on, or the next number
-  that is free, and keep their place and value. Pages print the same, and an old
-  revision comes back with the same keys. The migration logs how many it has
-  renamed, and in which modules and table templates. To see beforehand in how
-  many places there are any, run this in the schema of each environment:
+  that is free, and keep their place and value. So do two that come in later,
+  with an old revision, import or recovery copy. Pages print the same, but a
+  template that prints or compares a variable's own key in a loop
+  (`{{ var.key }}`) shows the new one. The editor's preview in the block list
+  showed the first of two, and shows the one that prints from now on. The
+  migration logs how many it has renamed, and in which modules and table
+  templates. To see beforehand in how many places there are any, run this in the
+  schema of each environment:
 
   ```sql
   SELECT count(*) FROM (
