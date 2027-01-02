@@ -7077,6 +7077,12 @@ defmodule BrandoAdmin.Components.Form do
 
   defp refused_save_text({:module_in_trash, refusal}), do: Brando.Content.module_in_trash_message(refusal)
 
+  # A reason of the site's own context, which has no words for an editor
+  defp refused_save_text(reason) do
+    Logger.error("A save was refused: #{inspect(reason)}")
+    gettext("The entry could not be saved. What you have written is still in the form.")
+  end
+
   # The errors only: the changes hold what was typed, passwords and email addresses too.
   defp log_rejected_save(changeset) do
     Logger.error(

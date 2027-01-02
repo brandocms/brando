@@ -108,6 +108,27 @@ defmodule Brando.Content.BlocksCrossParentMoveTest do
     |> Brando.Repo.update()
   end
 
+  # The rows are read one level of blocks at a time. A child another save moves in between is
+  # there twice, and the store goes by the last.
+  test "a child that was read under two parents moves on as the store has it" do
+    block = &struct!(Brando.Content.Block, [vars: [], refs: [], table_rows: [], children: []] ++ &1)
+    child = &block.(uid: "childC", id: &1, type: :module, description: &2)
+
+    rows =
+      for {uid, id, children} <- [
+            {"containerA", 1, [child.(11, "where it was")]},
+            {"containerB", 2, [child.(12, "where it is")]},
+            {"containerD", 3, []}
+          ],
+          do: %Brando.Pages.Page.Blocks{id: id, block: block.(uid: uid, id: id, type: :container, children: children)}
+
+    ops = rows |> Ops.from_entry_blocks() |> move(%{uid: "childC"}, "containerD")
+    {:ok, params} = Ops.materialize_root(ops, "containerD")
+    assert %{"block" => %{"children" => [%{"id" => 12}]}} = params
+    assert %{"block" => %{"children" => [moved]}} = BlockField.fill_moved(params, rows, :system)
+    assert moved["description"] == "where it is"
+  end
+
   test "outline cross-parent move of a persisted child survives save" do
     user = Factory.insert(:random_user)
     {page, _} = insert_page_with_containers(user)

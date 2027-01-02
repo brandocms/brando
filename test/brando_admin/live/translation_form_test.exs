@@ -1676,7 +1676,7 @@ defmodule BrandoAdmin.TranslationFormTest do
 
     # It can be ending by itself
     def stop_session(c) do
-      if pid = Brando.EditSession.whereis(Brando.EditSession.ref(Article, c.target.id, "en")),
+      if pid = Brando.EditSession.whereis(Brando.EditSession.ref(Article, c.target.id)),
         do: DynamicSupervisor.terminate_child(Brando.EditSession.Supervisor, pid)
     end
 
@@ -1892,7 +1892,7 @@ defmodule BrandoAdmin.TranslationFormTest do
     end
 
     defp session_blocks(c) do
-      session = Brando.EditSession.whereis(Brando.EditSession.ref(Article, c.target.id, "en"))
+      session = Brando.EditSession.whereis(Brando.EditSession.ref(Article, c.target.id))
       Brando.EditSession.Data.state(:sys.get_state(session).data, :blocks).order
     end
 
@@ -2958,7 +2958,7 @@ defmodule BrandoAdmin.TranslationFormTest do
     # 13. The session crashes and the editors rejoin
     # (`Brando.EditSessionRejoin`): the first form back brings the version there is.
     defp session_version(c) do
-      pid = Brando.EditSession.whereis(Brando.EditSession.ref(Article, c.target.id, "en"))
+      pid = Brando.EditSession.whereis(Brando.EditSession.ref(Article, c.target.id))
       :sys.get_state(pid).data.version
     end
 

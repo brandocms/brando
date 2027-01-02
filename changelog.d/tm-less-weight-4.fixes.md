@@ -1,0 +1,1 @@
+- **Saving an entry**: when a function of your own in the context refuses the save with a reason of its own, as `{:error, :quota_exceeded}`, the editor is told that the entry could not be saved, and goes on with what they have written. The page went down. The reason is in the log.
