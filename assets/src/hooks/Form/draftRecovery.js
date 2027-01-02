@@ -197,6 +197,7 @@ export default function draftRecovery(hook) {
       if (button.isConnected) hook.js().setAttribute(button, 'data-copy-state', 'failed')
     }
   }
+  hook.el.addEventListener('brando:save', buffer.saves)
   hook.el.addEventListener('formdata', onFormData)
   hook.el.addEventListener('phx:push', onPush)
   hook.el.addEventListener('focusout', onLeave)
@@ -215,6 +216,7 @@ export default function draftRecovery(hook) {
     }
     if (event.answers) buffer.answered(event.answers, show)
     if (event.stored || event.saved) buffer.stored(event.stored, event.keep)
+    if (event.leaves) buffer.saved()
     if (event.forget) buffer.release(event.forget, event.stamps, event.shows, show)
     if (event.hold) buffer.hold(event.hold)
     if (event.leads_to) buffer.leadsTo = documentAt(event.leads_to)
@@ -291,6 +293,7 @@ export default function draftRecovery(hook) {
     },
     destroy() {
       clearTimeout(retry)
+      hook.el.removeEventListener('brando:save', buffer.saves)
       hook.el.removeEventListener('formdata', onFormData)
       hook.el.removeEventListener('phx:push', onPush)
       hook.el.removeEventListener('focusout', onLeave)

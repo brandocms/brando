@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { replies, serverLatency } from '../../test-support/latency'
+import { replies } from '../../test-support/latency'
 import { syncLV } from '../../utils'
 
 // An entry with typing in it that the server hasn't stored asks before it's left, whichever
@@ -10,8 +10,11 @@ test.describe('Leaving an entry', () => {
 
   const title = page => page.getByLabel('Title', { exact: true })
   const name = page => page.locator('input[name="client[name]"]')
-  const stored = page => expect(page.locator('.draft-pending')).toHaveCount(0)
-  const sameDocument = page => page.evaluate(() => window.sameDocument === true)
+  // The page says that it holds something in the next frame
+  const stored = async page => {
+    await page.evaluate(() => new Promise(requestAnimationFrame))
+    await expect(page.locator('.draft-pending')).toHaveCount(0)
+  }
   // Does `leave`, and answers the question that it asks
   const asked = async (page, leave, answer) => {
     const question = page.waitForEvent('dialog')
@@ -64,7 +67,7 @@ test.describe('Leaving an entry', () => {
   })
 
   test('a button that leads away asks, and one can stay where the server has let go of the page', async ({ page }) => {
-    const latency = await serverLatency(page)
+    const line = await replies(page)
     const response = await page.request.post('/e2e/synchronized-translation', { data: {} })
     const url = `/admin/sync_test/articles/update/${(await response.json()).source_id}`
     await page.goto(url)
@@ -72,41 +75,46 @@ test.describe('Leaving an entry', () => {
     await page.evaluate(() => { window.sameDocument = true })
     const title = page.locator('input[name$="[title]"]').first()
 
-    latency.set(1000)
+    line.hold()
     await title.fill('Skrevet')
     await asked(page, () => page.evaluate(() => window.liveSocket.js().navigate('/admin')), 'dismiss')
+    line.release()
     await stored(page)
 
     // Typed on while the server opens the other language
     await page.locator('#content-language-trigger').click()
-    await page.locator('#content-language-options').getByRole('option', { name: /^English/ }).click()
-    await asked(page, () => title.fill('Skrevet videre'), 'dismiss')
-    latency.set(0)
+    const english = page.locator('#content-language-options').getByRole('option', { name: /^English/ })
+    await expect(english).toBeVisible()
+    line.hold()
+    await english.click()
+    await title.fill('Skrevet videre')
+    await asked(page, line.release, 'dismiss')
     await stored(page)
     await expect(page).toHaveURL(url)
     await expect(title).toHaveValue('Skrevet videre')
-    expect(await sameDocument(page)).toBe(true)
+    expect(await page.evaluate(() => window.sameDocument)).toBe(true)
     await title.fill('Og videre')
     await syncLV(page)
     await stored(page)
   })
 
   const newClient = async page => {
-    const latency = await serverLatency(page)
+    const line = await replies(page)
     await page.goto('/admin/projects/clients/create')
     await syncLV(page)
     await name(page).fill('Client')
     await expect(page.locator('input[name="client[slug]"]')).toHaveValue('client')
-    await syncLV(page)
-    latency.set(500)
-    return latency
+    await stored(page)
+    return line
   }
 
   test('what is typed during the first save goes along to the entry', async ({ page }) => {
-    await newClient(page)
+    const line = await newClient(page)
+    line.hold()
     await name(page).fill('Client, saved')
     await name(page).press('ControlOrMeta+s')
     await name(page).fill('Client, saved and on')
+    line.release()
     await expect(page).toHaveURL(/\/clients\/update\/\d+$/)
     await expect(name(page)).toHaveValue('Client, saved and on')
     await stored(page)
@@ -115,7 +123,7 @@ test.describe('Leaving an entry', () => {
   })
 
   test('a save that closes asks about nothing but what is typed after it', async ({ page }) => {
-    await newClient(page)
+    const line = await newClient(page)
     await name(page).press('ControlOrMeta+s')
     await expect(page).toHaveURL(/\/clients\/update\/\d+$/)
     await expect(name(page)).toHaveValue('Client')
@@ -124,14 +132,19 @@ test.describe('Leaving an entry', () => {
 
     await name(page).fill('Client, saved')
     await stored(page)
+    line.hold()
     await page.getByTestId('submit').click()
-    await asked(page, () => name(page).fill('Client, saved and on'), 'dismiss')
+    await name(page).fill('Client, saved and on')
+    await asked(page, line.release, 'dismiss')
     await stored(page)
     await expect(page).toHaveURL(url)
     await expect(name(page)).toHaveValue('Client, saved and on')
 
+    // Saved as it is typed: the server has answered nothing of it
+    line.hold()
     await name(page).fill('Client, closed')
     await page.getByTestId('submit').click()
+    line.release()
     await expect(page).toHaveURL('/admin/projects/clients')
     await expect(page.getByText('Client, closed')).toBeVisible()
   })

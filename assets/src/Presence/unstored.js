@@ -301,7 +301,7 @@ export default function unstored(main, number = counter()) {
   const carry = held => {
     const push = number()
     const inputs = held.map(([key, entry]) => {
-      const { input, sent, refused, inForm, pushed, unheard, drew, ...typed } = entry
+      const { input, sent, refused, inForm, saving, pushed, unheard, drew, ...typed } = entry
       const its = { key, ...typed, ...sentOf(entry) }
       if (unheard) entry.unheard = { stamp: entry.stamp, push }
       goes(entry, push)
@@ -524,6 +524,11 @@ export default function unstored(main, number = counter()) {
         entries.set(`${entry} ${key}`, { ...held, entry, sent: null })
       }
     },
+
+    // A save takes all that is held then, whatever push it was in. What is typed after it is
+    // held anew, and left when that save has gone through.
+    saves() { for (const entry of entries.values()) entry.saving = true },
+    saved() { drop(entry => entry.saving) },
 
     clear() { entries.clear() },
   }

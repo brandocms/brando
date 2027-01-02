@@ -424,7 +424,9 @@ connect again, as its process is gone by then.
 
 - A server that leads the page on with what is typed in it says so first (`leads_to` in
   `b:recovery`, `lead_on/2`, `lead_to/3`): nobody is asked then. One that leaves after a
-  save tells the page what it has of its typing (`Drafts.leaves/1`).
+  save says that too (`Drafts.leaves/1`), and the page lets go of all that it held when it
+  asked for the save. Don't count on the numbers that are `stored` there: a push is counted
+  by a message of its own, which comes after a save that is right behind it.
 - A button that the server answers by leading away has `data-leaves-form`, so that it is
   asked before the server acts.
 - Ask `lineIsLost()` and `pageIsOver()` before something that needs the server and would

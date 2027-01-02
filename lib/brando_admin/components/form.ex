@@ -6970,7 +6970,7 @@ defmodule BrandoAdmin.Components.Form do
 
   # Without blocks, the page opens anew on the entry
   defp refresh_saved_entry(%{assigns: %{has_blocks?: false}} = socket, entry, %{schema: schema, mutation_type: :create}),
-    do: lead_on(socket, schema.__admin_route__(:update, [entry.id]))
+    do: socket |> Drafts.leaves() |> lead_on(schema.__admin_route__(:update, [entry.id]))
 
   defp refresh_saved_entry(socket, entry, %{schema: schema, mutation_type: :create} = save) do
     update_url = schema.__admin_route__(:update, [entry.id])
