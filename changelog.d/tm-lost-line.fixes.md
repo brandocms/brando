@@ -1,0 +1,1 @@
+- An editor who opens an entry just after a colleague has left a field no longer finds that field locked.

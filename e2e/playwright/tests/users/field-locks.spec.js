@@ -107,6 +107,24 @@ test.describe('Field locks', () => {
   // What B types while the connection is lost (sleep, a network change) is
   // B's newest edit: LiveView rejoins with a new process and recovers the
   // form, and A, who holds the older title, gets B's.
+  // The page that opens hears where the others are from what each has written down, which
+  // they do a moment after they have moved
+  test('who opens an entry just after somebody has left a field finds it open', async ({ page: ann, secondUserPage: bo }) => {
+    const path = await openProject(bo)
+    const locks = ann.locator('.field-wrapper.field-locked')
+    const title = bo.getByLabel('Title', { exact: true })
+    await title.click()
+    await ann.goto(path)
+    await expect(locks).toHaveCount(1)
+
+    await ann.goto('/admin/projects/projects')
+    await syncLV(ann)
+    await title.blur()
+    await ann.goto(path)
+    await syncLV(ann)
+    await expect(locks).toHaveCount(0)
+  })
+
   test('typing done offline survives the reconnect', async ({ page, secondUserPage }) => {
     const path = await openProject(page)
     await routeLiveSocket(secondUserPage)

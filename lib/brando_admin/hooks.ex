@@ -164,7 +164,7 @@ defmodule BrandoAdmin.Hooks do
     else
       # Another of the user's sessions is still here, perhaps in a different
       # place (the admin form or the website).
-      {:halt, socket |> assign_uri_presence(presence) |> release_closed_tabs(presence)}
+      {:halt, socket |> assign_uri_presence(presence) |> follow_tabs(presence)}
     end
   end
 
@@ -220,27 +220,33 @@ defmodule BrandoAdmin.Hooks do
 
   defp push_active_fields(socket, presence, metas) do
     for %{active_field: field} = meta when is_binary(field) <- metas, reduce: socket do
-      socket -> push_event(socket, "b:set_active_field", %{user_id: presence.user.id, field: field, tab: meta[:tab]})
+      socket -> set_active_field(socket, %{user_id: presence.user.id, field: field, tab: meta[:tab]})
     end
   end
 
   # A tab of a user who still has others here closed: its field lock goes,
   # theirs stay. Updating a tab's meta (moving to another field) is a leave
-  # and a join of the same tab, which is still among `metas`, so this never
-  # undoes the field it moved to.
-  defp release_closed_tabs(socket, presence) do
-    case presence_user_id(presence) do
-      nil ->
-        socket
+  # and a join of the same tab. Who was here has heard that from the tab, and
+  # can have heard of more since. Who came before it was written down has the
+  # field it `was` in, and follows from there.
+  defp follow_tabs(socket, presence) do
+    user_id = presence_user_id(presence)
+    own? = match?(%{current_user: %{id: ^user_id}}, socket.assigns)
+    fields = Map.new(presence.metas, &{Map.get(&1, :tab), Map.get(&1, :active_field)})
 
-      user_id ->
-        open = MapSet.new(presence.metas, &Map.get(&1, :tab))
+    for %{tab: tab} = left when tab != nil and user_id != nil <- Map.get(presence, :left, []), reduce: socket do
+      socket ->
+        was = Map.get(left, :active_field)
 
-        for %{tab: tab} <- Map.get(presence, :left, []), tab != nil, not MapSet.member?(open, tab), reduce: socket do
-          socket -> push_event(socket, "b:set_active_field", %{user_id: user_id, field: nil, tab: tab})
+        case fields do
+          %{^tab => field} when field == was or own? -> socket
+          %{^tab => field} -> set_active_field(socket, %{user_id: user_id, field: field, was: was, tab: tab})
+          _closed -> set_active_field(socket, %{user_id: user_id, field: nil, tab: tab})
         end
     end
   end
+
+  defp set_active_field(socket, told), do: push_event(socket, "b:set_active_field", told)
 
   # A departure's user is nil for an account the presence fetcher can no
   # longer load (deleted). Its field locks reached other editors with its
