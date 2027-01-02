@@ -1127,3 +1127,64 @@ test('what was typed in a block is found again after the block has moved, and ha
   assert.equal(buffer.holds(variable(form({ block: 'b1' }), { key: 'role' })), false)
   assert.equal(buffer.holds(variable(form({ block: 'b2' }), { key: 'name' })), false)
 })
+
+// A colleague's is drawn in the new element, and what was typed is put back in it
+// (`pendingInputs.js`)
+test('what was typed in a block that moves goes on from what it was typed over', () => {
+  const buffer = unstored(() => form())
+  const variable = (ids, value) => {
+    const owner = form({ block: 'b1' })
+    for (const [name, value] of Object.entries(ids)) input(owner, `entry_block[block][vars][0][${name}]`, value, { type: 'hidden' })
+    return input(owner, 'entry_block[block][vars][0][value]', value)
+  }
+  const type = (el, value, stamp) => {
+    el.value = value
+    buffer.typed(el, stamp)
+  }
+  const before = variable({ id: '7', key: 'name' }, 'Saved')
+  type(before, 'Hers', 's:1')
+  buffer.sent(buffer.number(), { input: before })
+  type(before, 'Hers, and', 's:2')
+
+  before.isConnected = false
+  const after = variable({ key: 'name' }, 'By a colleague')
+  type(after, 'Hers, and', 's:3')
+  assert.deepEqual([buffer.says(after).was, buffer.says(after).pushed], ['Saved', [['s:1', 'Hers']]])
+  type(after, 'Hers, and on', 's:4')
+  assert.equal(buffer.says(after).was, 'Saved')
+  assert.equal(buffer.again().inputs.length, 1)
+
+  // That one has been seen
+  after.value = after.defaultValue = 'By a colleague, again'
+  type(after, 'By a colleague, again, and her', 's:5')
+  assert.equal(buffer.says(after).was, 'By a colleague, again')
+})
+
+test('what is typed in a row goes by the name its input has now', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const of = rowsOf(main, 'rowKey', '[data-row-key]')
+  of(0, 'page[links][0][label]', 'First')
+  const label = of(1, 'page[links][1][label]', 'Saved')
+  label.value = 'Hers'
+  buffer.typed(label, 's:1')
+  label.name = 'page[links][0][label]'
+  assert.deepEqual([buffer.says(label).name, buffer.says(label).was], ['page[links][0][label]', 'Saved'])
+})
+
+// A code field shows what was typed in it until that is stored, whatever its input is drawn with
+test('a widget that goes on showing what was typed in it has shown nothing else', () => {
+  const main = form()
+  const buffer = unstored(() => main)
+  const code = input(main, 'page[code]', 'Saved', { type: 'textarea' })
+  const type = (value, stamp) => {
+    code.value = value
+    buffer.typed(code, stamp)
+  }
+  type('Hers', 's:1')
+  code.value = code.defaultValue = 'By a colleague'
+  assert.equal(buffer.keeps(code), true)
+  code.value = 'Hers'
+  type('Hers, and on', 's:2')
+  assert.equal(buffer.says(code).was, 'Saved')
+})

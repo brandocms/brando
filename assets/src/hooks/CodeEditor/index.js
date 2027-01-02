@@ -50,8 +50,7 @@ export default (app) => ({
     return (transaction) => {
       this.view.update([transaction])
       if (transaction.changes.empty) return
-      this.typed = !transaction.annotation(serverUpdate)
-      if (this.typed) {
+      if (!transaction.annotation(serverUpdate)) {
         this.$input.value = this.view.state.sliceDoc()
         this.$input.dispatchEvent(new Event('input', { bubbles: true }))
       }
