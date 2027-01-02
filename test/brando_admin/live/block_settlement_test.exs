@@ -786,6 +786,51 @@ defmodule BrandoAdmin.BlockSettlementTest do
       assert %{"table" => %{"fields" => [%{"value" => "Alice by Ann"}]}} = stored_blocks(c.ann)
     end
 
+    # Ann writes in a row, and Bob saves the entry without it
+    defp saved_without(c) do
+      name_row(c.a, 1, "Carol by Ann")
+      flush_all()
+      remove_row(c.b, "table", 1)
+      save(c.b)
+      await(fn -> has_element?(c.a, "[data-testid=taken-out] button", "Have a look") end)
+    end
+
+    # Each page begins the next with all it knows of
+    defp session_dies(c, views) do
+      ref = EditSession.ref_for(c.article)
+      old = EditSession.whereis(ref)
+      Process.exit(old, :kill)
+      await(fn -> EditSession.whereis(ref) not in [nil, old] end)
+      for view <- views, do: settle(view)
+    end
+
+    for others <- [:alone, :with_a_colleague] do
+      test "isn't offered again when the session dies after its author has discarded it (#{others})", c do
+        saved_without(c)
+        assert offered(c.a) =~ "Carol by Ann"
+        c.a |> element("[data-testid=draft-panel] button[phx-click=draft_discard]") |> render_click()
+        assert drafts(c.ann) == []
+        if unquote(others) == :alone, do: kill_live(c.b)
+
+        session_dies(c, if(unquote(others) == :alone, do: [c.a], else: [c.a, c.b]))
+        assert drafts(c.ann) == []
+        refute has_element?(c.a, "[data-testid=taken-out]")
+      end
+    end
+
+    test "is on offer still when the session dies before its author has answered, and they have gone on", c do
+      saved_without(c)
+      name_row(c.a, 0, "Alice by Ann")
+      flush_all()
+      session_dies(c, [c.a, c.b])
+      save(c.a)
+      flush_all()
+      ended(c, [c.a, c.b])
+      a = open(c.conn, c.article)
+      assert row_names(a) == ["Alice by Ann"]
+      assert offered(a) =~ "Carol by Ann"
+    end
+
     for what <- [:row, :block] do
       test "is offered in the form its author still has open, once what it was in is saved away (#{what})", c do
         name_row(c.a, 1, "Carol by Ann")

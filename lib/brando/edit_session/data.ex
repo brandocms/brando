@@ -204,6 +204,8 @@ defmodule Brando.EditSession.Data do
     if nothing?(held, held_base) and held.removed_rows == %{} and behind == [] do
       {:joined, data}
     else
+      held = if nothing?(held, held_base), do: %{held | row_bins: %{}}, else: held
+
       # The session's rows, not the joiner's: a joiner whose blocks are the
       # session's may have loaded them before a save added rows to them.
       # The base keeps what names every block's rows for this (`keep_rows/2`).
@@ -224,9 +226,12 @@ defmodule Brando.EditSession.Data do
   end
 
   # A pending version's changes are in both. What was in a block or a row that somebody
-  # took out is its author's still, though the field shows nothing of it
-  defp nothing?(held, clean),
-    do: held == clean or (Ops.pristine?(held, clean) and held.bins == %{} and held.row_bins == %{})
+  # took out is its author's still, though the field shows nothing of it. Once the entry is
+  # saved without a row, that is in their draft, or they have discarded it.
+  defp nothing?(held, clean) do
+    rows_out = for {_uid, rows} <- held.row_bins, {_row, bin} <- rows, not bin.written?, do: bin
+    held == clean or (Ops.pristine?(held, clean) and held.bins == %{} and rows_out == [])
+  end
 
   # What a mark's rebase replays: kept only while a save is in flight.
   defp log(%{marks: marks}, _rev, _op) when marks == %{}, do: []
