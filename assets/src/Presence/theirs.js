@@ -45,9 +45,20 @@ export function drawing(from, to, show = from.closest('[phx-hook="Brando.Form"]'
   if (from.value === to.value || !inUse(from)) return
   mark(to)
   if (!show?.(from, to.value)) note(from, to.value)
+  if (noted(from)) seldom(to)
 }
 
-export const note = (input, value) => theirs.set(input, { value, over: input.value })
+// The server makes a draft of each push of a text that is kept apart. One goes out when its
+// editor has typed nothing for a second, or leaves the input.
+const PAUSE = 1000
+const seldom = input => {
+  if (input.getAttribute('phx-debounce') < PAUSE) input.setAttribute('phx-debounce', PAUSE)
+}
+
+export function note(input, value) {
+  theirs.set(input, { value, over: input.value })
+  seldom(input)
+}
 export const noted = input => theirs.has(input)
 export const forget = input => theirs.delete(input)
 

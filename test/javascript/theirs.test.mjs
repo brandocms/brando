@@ -1,20 +1,22 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
-import { drawing, forget, giveBack, leave, own, typedSince } from '../../assets/src/Presence/theirs.js'
+import { drawing, forget, giveBack, leave, note, own, typedSince } from '../../assets/src/Presence/theirs.js'
 
+const attributes = (attrs = { 'phx-debounce': '120' }) =>
+  ({ attrs, getAttribute(name) { return this.attrs[name] ?? null }, setAttribute(name, value) { this.attrs[name] = String(value) } })
 const input = value =>
-  ({ name: 'title', value, defaultValue: value, dataset: {}, isConnected: true, closest: () => null, contains(el) { return el === this } })
+  ({ ...attributes(), name: 'title', value, defaultValue: value, dataset: {}, isConnected: true, closest: () => null, contains(el) { return el === this } })
 
 // The input as the server has it
-const server = value => ({ value, defaultValue: value, dataset: {}, closest: () => null })
+const server = value => ({ ...attributes(), value, defaultValue: value, dataset: {}, closest: () => null })
 // LiveView's copy of it, in one of a card or a form that waits for an answer. What the server
 // draws goes in that, and with the answer in the page
-const copy = el => ({ ...el, dataset: { ...el.dataset }, isConnected: false })
+const copy = el => ({ ...el, attrs: { ...el.attrs }, dataset: { ...el.dataset }, isConnected: false })
 
 // As LiveView does: the input with the focus keeps its text, and gets the attributes
 function draw(from, to) {
   drawing(from, to)
-  from.dataset = { ...to.dataset }
+  Object.assign(from, { attrs: { ...to.attrs }, dataset: { ...to.dataset } })
   if (from !== document.activeElement) Object.assign(from, { value: to.value, defaultValue: to.defaultValue })
 }
 
@@ -63,6 +65,28 @@ test('an input that nobody has typed in shows a colleague\'s text, with the curs
     drawing(title, server('by Bo, at last'), show)
     assert.equal(title.value, 'by Bo, at last')
   }
+})
+
+test('what is typed over a colleague\'s text goes out once its editor pauses, and any other at once', () => {
+  const title = input('')
+  const waits = () => title.getAttribute('phx-debounce')
+  const { focus } = page()
+  focus(title)
+  type(title, 'by Ann')
+  draw(title, server('by Bo'))
+  assert.equal(waits(), '1000')
+  draw(title, server('by Bo'))
+  assert.equal(waits(), '1000')
+  draw(title, server('by Ann'))
+  assert.equal(waits(), '120')
+
+  // The server has kept it apart, and draws nothing
+  note(title, 'by Bo')
+  assert.equal(waits(), '1000')
+  // One that goes out when it is left
+  title.setAttribute('phx-debounce', 'blur')
+  note(title, 'by Bo')
+  assert.equal(waits(), 'blur')
 })
 
 // The input has the focus all the while, and the browser says that it has lost it

@@ -4,6 +4,9 @@ import draftRecovery from '../../assets/src/hooks/Form/draftRecovery.js'
 import publishInput from '../../assets/src/hooks/PublishInput/index.js'
 import { drawing } from '../../assets/src/Presence/theirs.js'
 
+// Those of an input, of which nothing is asked here
+const attributes = { getAttribute: () => null, setAttribute() {} }
+
 // The page's side of storing what is typed (`hooks/Form/draftRecovery.js`): it
 // numbers what goes to the server, holds the typing until the server says a
 // number is stored, and sends the rest again when it is back. What is held and
@@ -506,7 +509,7 @@ test('what an editor typed before the connection was lost doesn\'t keep a collea
   const e = editor(t)
   const given = () => new Promise(resolve => setTimeout(resolve))
   const title = Object.assign(input(e.main, 'page[title]'), {
-    isConnected: true, matches: () => true, contains: el => el === title, dispatchEvent() {},
+    isConnected: true, matches: () => true, contains: el => el === title, dispatchEvent() {}, ...attributes,
   })
   document.activeElement = title
   e.type(title, 'by Ann')
@@ -539,10 +542,10 @@ test('what an editor typed before the connection was lost doesn\'t keep a collea
 test('a block that is drawn with less than its editor has typed has nothing of a colleague\'s', t => {
   const e = editor(t)
   const title = Object.assign(input(form('block', 'u1'), 'child_block[title]', true), {
-    isConnected: true, matches: () => true, contains: el => el === title, dispatchEvent() {}, value: 'saved', defaultValue: 'saved',
+    isConnected: true, matches: () => true, contains: el => el === title, dispatchEvent() {}, ...attributes, value: 'saved', defaultValue: 'saved',
   })
   document.activeElement = title
-  const draw = value => drawing(title, { value, defaultValue: value, dataset: {} }, e.recovery.show)
+  const draw = value => drawing(title, { ...attributes, value, defaultValue: value, dataset: {} }, e.recovery.show)
 
   e.type(title, 'saved, and')
   draw('saved')

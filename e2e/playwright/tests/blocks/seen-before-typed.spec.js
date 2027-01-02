@@ -73,7 +73,8 @@ for (const [name, { modules, text, shows = (text, value) => expect(text).toHaveV
     await shows(theirs, `${before} Theirs.`)
     await expect(notice(page)).toHaveCount(0)
 
-    // All that they type on goes the same way, and they see mine as they leave
+    // All that they type on goes the same way, once they pause, and they see mine as they leave
+    await expect(peer.locator('[phx-debounce="1000"]')).toHaveCount(1)
     await peer.keyboard.type(' More.')
     await title(peer).focus()
     await shows(theirs, `${before} Mine.`)

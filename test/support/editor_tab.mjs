@@ -57,7 +57,7 @@ function drawForm(form, { attrs, inputs }) {
   Object.assign(form, { attrs, dataset: dataset(attrs) })
   const drawn = inputs.map(({ value, ...input }) => {
     const known = form.elements.find(({ element, type }) => element === input.element && type === input.type)
-    const element = known || { form, isConnected: true, dataset: {}, dispatchEvent() {} }
+    const element = known || { form, isConnected: true, dataset: {}, dispatchEvent() {}, getAttribute: () => null, setAttribute() {} }
     Object.assign(element, input, {
       matches: () => TEXTS.includes(input.type),
       classList: { contains: name => name === 'tiptap-text' && input.rich },
@@ -75,7 +75,7 @@ function drawForm(form, { attrs, inputs }) {
       },
     })
     // As LiveView does: the input with the focus keeps its text
-    const to = { value, defaultValue: value, dataset: {} }
+    const to = { value, defaultValue: value, dataset: {}, getAttribute: () => null, setAttribute() {} }
     if (!element.brandoText) drawing(element, to, recovery?.show)
     element.dataset = to.dataset
     if (element !== focused) drawInput(element, value)
