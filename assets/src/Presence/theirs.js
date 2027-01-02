@@ -26,6 +26,7 @@ export function own(input) {
   if (!input.name) return
   if (inUse(input)) typedIn = input
   mark(input)
+  if (theirs.get(input)?.apart) seldom(input)
 }
 
 export const typedSince = input => typedIn === input
@@ -33,8 +34,8 @@ export const typedSince = input => typedIn === input
 // LiveView draws `to` in `from`. What waits for an answer it draws in a copy, and with the
 // answer the page from that. What still has the mark there is as it was copied, with what had
 // been typed by then, and the input keeps what it has. All else has what the server says.
-// `show` puts that in the input its editor is in, unless there is something of theirs in it,
-// and says no where it is to be noted.
+// `show`, of an entry's form, puts that in the input its editor is in, unless there is something
+// of theirs in it, and says no where it is to be noted. Any other input is left to LiveView.
 export function drawing(from, to, show = from.closest('[phx-hook="Brando.Form"]')?.brandoShow) {
   if (!from.isConnected || from.type === 'file') return
   if ('ownText' in to.dataset) {
@@ -42,24 +43,26 @@ export function drawing(from, to, show = from.closest('[phx-hook="Brando.Form"]'
     to.value = from.value
     return
   }
-  const apart = forget(from)
+  const had = theirs.get(from)
+  forget(from)
   if (from.value === to.value || !inUse(from)) return
   mark(to)
-  if (!show?.(from, to.value, apart)) note(from, to.value)
-  if (noted(from)) seldom(to)
+  if (show?.(from, to.value, !!had) === false) note(from, to.value, had?.apart)
 }
 
 // The server makes a draft of each push of a text that is kept apart. One goes out when its
-// editor has typed nothing for a second, or leaves the input.
+// editor has typed nothing for a second, or leaves the input. LiveView and a card look how long
+// to wait as they hear of each letter.
 const PAUSE = 1000
 const seldom = input => {
-  if (input.getAttribute('phx-debounce') < PAUSE) input.setAttribute('phx-debounce', PAUSE)
+  const wait = input.getAttribute('phx-debounce')
+  if (!(wait < PAUSE)) return
+  input.setAttribute('phx-debounce', PAUSE)
+  setTimeout(() => wait === null ? input.removeAttribute('phx-debounce') : input.setAttribute('phx-debounce', wait))
 }
 
-export function note(input, value) {
-  theirs.set(input, { value, over: input.value })
-  seldom(input)
-}
+// `apart`: the server has kept what its editor typed there apart
+export const note = (input, value, apart) => theirs.set(input, { value, over: input.value, apart })
 export const noted = input => theirs.has(input)
 export const forget = input => theirs.delete(input)
 

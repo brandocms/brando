@@ -252,7 +252,7 @@ export default function draftRecovery(hook) {
     const instead = new Set()
     // Its editor goes on with their own in the text they are in, unless the page is back
     const show = (input, value, back) => {
-      if (!back && isText(input) && inUse(input)) return note(input, value)
+      if (!back && isText(input) && inUse(input)) return note(input, value, true)
       instead.add(input)
       showIn(input, value)
     }
@@ -303,12 +303,13 @@ export default function draftRecovery(hook) {
     apart: input => enabled() && buffer.settled(input) && noted(input),
     // The server has `value` in the input that its editor is in. What it has from before
     // the last they typed is no one's: a block isn't drawn with that once it has it.
-    // `apart`: it had another than theirs there already.
-    show(input, value, apart) {
-      if (!enabled() || !isText(input)) return false
-      if (buffer.had(input, value)) return true
-      const follows = !apart && isRich(input) && !input.closest('[data-block-uid]')
-      if (typedSince(input) && !follows || !buffer.settled(input)) return false
+    // `noted`: it had another than theirs there already.
+    show(input, value, noted) {
+      if (!enabled() || !buffer.where(input)) return true
+      const inBlock = input.closest('[data-block-uid]')
+      if (inBlock && buffer.had(input, value)) return true
+      const follows = !noted && isRich(input) && !inBlock
+      if (!isText(input) || typedSince(input) && !follows || !buffer.settled(input)) return false
       if (back) note(input, value)
       else showIn(input, value)
       return true

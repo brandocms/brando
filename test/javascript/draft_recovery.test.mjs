@@ -90,6 +90,12 @@ function editor(t, { page = `page_form_${++pages}`, main = form('main'), enabled
       listeners.get('phx:navigate')?.({ detail: { patch: true, href, pop: false } })
     },
     patched: () => listeners.get('phx:update')?.(),
+    // The focus goes `to` another element, or out of the page. Resolves when that has been seen to
+    blur: to => {
+      if (!to) document.activeElement = null
+      listeners.get('focusout')({ relatedTarget: to ?? null })
+      return new Promise(resolve => setTimeout(resolve))
+    },
     leave: (kind, to) => listeners.get('phx:page-loading-start')({ detail: { kind, to } }),
     again: () => sent.filter(({ event }) => event === 'unstored').map(({ inputs }) => inputs.map(({ name, value }) => [name, value])),
   }
@@ -592,26 +598,88 @@ test('what an editor typed before the connection was lost doesn\'t keep a collea
   assert.equal(title.value, 'by Ann again')
 })
 
-// A colleague changes something else in the block. It isn't drawn with what its editor has
-// typed once the server has that.
-test('a block that is drawn with less than its editor has typed has nothing of a colleague\'s', t => {
-  const e = editor(t)
-  const title = Object.assign(input(form('block', 'u1'), 'child_block[title]', true), {
-    isConnected: true, matches: () => true, contains: el => el === title, dispatchEvent() {}, ...attributes, value: 'saved', defaultValue: 'saved',
+// A text with the focus, and what LiveView does to it
+function focusedText(e, owner, name, block, parts = {}) {
+  const attrs = { 'phx-debounce': '120' }
+  const it = {
+    attrs, getAttribute: name => attrs[name] ?? null, setAttribute: (name, value) => { attrs[name] = String(value) },
+    removeAttribute: name => { delete attrs[name] },
+  }
+  const el = Object.assign(input(owner, name, block), it, {
+    isConnected: true, matches: () => true, contains: to => to === el, value: 'Before', defaultValue: 'Before', ...parts,
   })
-  document.activeElement = title
-  const draw = value => drawing(title, { ...attributes, value, defaultValue: value, dataset: {} }, e.recovery.show)
+  document.activeElement = el
+  const draw = value => drawing(el, { ...it, value, defaultValue: value, dataset: {} }, e.recovery.show)
+  const stored = () => e.tell({ stored: Number(e.push(el).get('__entry_push')) })
+  return { el, draw, stored }
+}
 
-  e.type(title, 'saved, and')
-  draw('saved')
-  e.push(title)
-  e.type(title, 'saved, and on')
-  draw('saved, and')
-  e.tell({ stored: Number(e.push(title).get('__entry_push')) })
-  assert.equal(e.recovery.apart(title), false)
+// A block isn't drawn with what its editor has typed once the server has that
+test('a text shows what the server has when its editor leaves it, and never one of their own from before', async t => {
+  const cases = {
+    'the answers to what was typed': [['type', 'Hello'], ['push'], ['type', 'Hello world'], ['draw', 'Hello'], ['draw', 'Hello world'], ['stored'], 'Hello world'],
+    'the answer to the first of it': [['type', 'Hel'], ['push'], ['type', 'Hello'], ['draw', 'Hel'], ['stored'], 'Hello'],
+    "a colleague's": [['type', 'Hers'], ['stored'], ['draw', 'His'], ['draw', 'His'], 'His'],
+    'what there was before it, with an answer to something else': [['type', 'Hers'], ['draw', 'Before'], ['stored'], 'Hers'],
+    'that again, once the server has hers': [['type', 'Hers'], ['stored'], ['draw', 'Before'], 'Before'],
+    "a colleague's before the server had hers": [['type', 'Hers'], ['draw', 'His'], ['push'], ['draw', 'Hers'], ['stored'], 'Hers'],
+    "a colleague's that she has typed over, drawn again": [['draw', 'His'], ['type', 'Hers'], ['draw', 'His'], ['stored'], 'Hers'],
+  }
+  for (const [what, steps] of Object.entries(cases)) {
+    await t.test(what, async t => {
+      const e = editor(t)
+      const { el, draw, stored } = focusedText(e, form('block', 'u1'), 'child_block[title]', true)
+      const shown = steps.pop()
+      const does = { draw, stored, type: value => e.type(el, value), push: () => e.push(el) }
+      for (const [step, value] of steps) does[step](value)
+      await e.blur()
+      assert.equal(el.value, shown)
+    })
+  }
+})
 
-  draw('by Bo')
-  assert.equal(e.recovery.apart(title), true)
+test('a picker\'s search is nobody\'s text, and is left alone', async t => {
+  const e = editor(t)
+  const { el, draw } = focusedText(e, form('block', 'u1'), 'search', true)
+  e.type(el, 'Before, and')
+  draw('')
+  e.type(el, 'Before, and after')
+  assert.equal(el.attrs['phx-debounce'], '120')
+  await e.blur()
+  assert.equal(el.value, 'Before, and after')
+})
+
+// The server has made a draft of what was typed: each push of the text is one more
+test('what is typed on in a text that is kept apart goes out once its editor pauses', async t => {
+  for (const wait of ['120', null, 'blur']) {
+    const e = editor(t)
+    const { el, draw } = focusedText(e, form('block', 'u1'), 'child_block[title]', true)
+    Object.assign(el.attrs, { 'phx-debounce': wait })
+    const waits = []
+    const type = async value => {
+      e.type(el, value)
+      waits.push(el.getAttribute('phx-debounce'))
+      await new Promise(resolve => setTimeout(resolve))
+      waits.push(el.getAttribute('phx-debounce'))
+    }
+    const paused = wait === 'blur' ? 'blur' : '1000'
+    await type('Hers')
+    draw('His')
+    await type('Hers, on')
+    assert.deepEqual(waits.splice(0), [wait, wait, wait, wait], 'nothing has been kept apart yet')
+
+    const { key, stamp } = e.recovery.sent(el, e.recovery.number())
+    e.tell({ forget: [key], stamps: [stamp], shows: ['His'] })
+    await type('Hers, and on')
+    draw('His, again')
+    await type('Hers, and on and on')
+    assert.deepEqual(waits.splice(0), [paused, wait, paused, wait])
+
+    // It is the server's now
+    draw('Hers, and on and on')
+    await type('Hers, and that was it')
+    assert.deepEqual(waits, [wait, wait])
+  }
 })
 
 // Any other text goes on showing what was typed in it
