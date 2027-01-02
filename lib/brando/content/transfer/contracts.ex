@@ -3,6 +3,7 @@ defmodule Brando.Content.Transfer.Contracts do
   @moduledoc false
   alias Brando.Content.Transfer.Error
   alias Brando.Content.Var.FollowLinkDefault
+  alias Brando.Content.VarGuard
   alias Brando.Drafts.Params
   alias Brando.Repo
   alias Brando.Type.I18nString
@@ -71,6 +72,16 @@ defmodule Brando.Content.Transfer.Contracts do
 
   defp html_var(%{"type" => "rich_text"} = var), do: var |> with_html_vars() |> Map.put("type", "html")
   defp html_var(var), do: with_html_vars(var)
+
+  @doc """
+  `snapshot`, and what it was before brando_225 and brando_234, each alone and together: for
+  comparing with a digest recorded by then.
+  """
+  def earlier(snapshot) do
+    for snapshot <- [snapshot, with_plain_instructions(snapshot)],
+        snapshot <- [snapshot, with_html_vars(snapshot)],
+        do: snapshot
+  end
 
   @doc """
   `value` (a definition or a snapshot of blocks) with each var's
@@ -181,6 +192,7 @@ defmodule Brando.Content.Transfer.Contracts do
 
   def defaults(params, module) do
     vars = Enum.map(module.vars || [], &(&1 |> Brando.Color.clear_invalid_var() |> FollowLinkDefault.put()))
+    params = Map.update!(params, "vars", &VarGuard.defined_keys(&1, vars))
 
     Enum.reduce([{"refs", "name", module.refs}, {"vars", "key", vars}], params, fn {field, key, definitions}, acc ->
       existing = acc[field]

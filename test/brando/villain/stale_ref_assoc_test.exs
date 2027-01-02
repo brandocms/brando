@@ -11,14 +11,17 @@ defmodule Brando.Villain.StaleRefAssocTest do
   saved and reloaded from the database.
 
   These tests pin the disagreement directly: build a ref whose FK and
-  association point at different assets, and assert the FK wins.
+  association point at different assets, and assert the FK wins. A var is the
+  same.
   """
   use ExUnit.Case, async: true
   use Brando.ConnCase
 
   alias Brando.Content
+  alias Brando.Content.Var
   alias Brando.Factory
   alias Brando.Utils
+  alias Brando.Villain.Parser
 
   setup do
     user = Factory.insert(:random_user)
@@ -186,6 +189,32 @@ defmodule Brando.Villain.StaleRefAssocTest do
       parsed = render_video_ref(user, %{video_id: video.id, video: video}, %{autoplay: false})
 
       refute parsed =~ "data-autoplay"
+    end
+  end
+
+  # The editor's blocks are saved and previewed with what was loaded when they were
+  # opened. A pick and a removal change the key alone.
+  describe "a var whose key and loaded media disagree" do
+    for {type, schema} <- [
+          image: Brando.Images.Image,
+          video: Brando.Videos.Video,
+          file: Brando.Files.File,
+          gallery: Brando.Galleries.Gallery
+        ] do
+      test "has the #{type} its key says, or none" do
+        [old, new] = for _ <- 1..2, do: Brando.Repo.insert!(struct!(unquote(schema)))
+
+        shown = fn loaded, id ->
+          fields = [{:key, "asset"}, {:type, unquote(type)}, {unquote(type), loaded}, {unquote(:"#{type}_id"), id}]
+          %{"asset" => asset} = Parser.process_vars([struct!(Var, fields)])
+          asset && asset.id
+        end
+
+        assert shown.(nil, new.id) == new.id
+        assert shown.(old, new.id) == new.id
+        assert shown.(old, old.id) == old.id
+        assert shown.(old, nil) == nil
+      end
     end
   end
 end

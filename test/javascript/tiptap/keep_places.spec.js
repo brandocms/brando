@@ -34,7 +34,7 @@ async function open(page, html) {
       const reply = response => ws.send(JSON.stringify([join, ref, on, 'phx_reply', { status: 'ok', response }]))
       if (event === 'phx_join') {
         topic = on
-        reply({ rendered: { s: ['', ''], 0: html + drawn(revision) }, liveview_version: '1.2.16' })
+        reply({ rendered: { s: ['', ''], 0: html + drawn(revision) }, liveview_version: '1.2.18' })
       } else if (event === 'event') pushed.push(reply)
       else reply({})
     })

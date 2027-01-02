@@ -425,8 +425,48 @@ defmodule Brando.Content.Module do
   """
   def reserved_heex_assigns, do: @reserved_heex_assigns
 
-  @doc "Checks reserved HEEx assigns and the dictionary of a translated Liquid module."
-  def validate_var_keys(changeset) do
+  @doc """
+  Checks that no two vars have one key, reserved HEEx assigns and the
+  dictionary of a translated Liquid module.
+  """
+  def validate_var_keys(changeset), do: changeset |> validate_kind_keys() |> refuse_repeated_key()
+
+  # Told at the input of the second one
+  defp refuse_repeated_key(%{changes: %{vars: vars}} = changeset) do
+    {vars, _seen} =
+      Enum.map_reduce(vars, [], fn var, seen ->
+        key = Changeset.get_field(var, :key)
+
+        cond do
+          is_nil(key) or var.action in [:replace, :delete] -> {var, seen}
+          key in seen -> {Changeset.add_error(var, :key, repeated_key_message(key)), seen}
+          true -> {var, [key | seen]}
+        end
+      end)
+
+    %{
+      changeset
+      | changes: Map.put(changeset.changes, :vars, vars),
+        valid?: changeset.valid? and Enum.all?(vars, & &1.valid?)
+    }
+  end
+
+  defp refuse_repeated_key(changeset), do: changeset
+
+  @doc "What is wrong with `vars` when two of them have one key, or nil."
+  def repeated_key_problem(vars) do
+    keys = for %{key: key} when is_binary(key) <- vars, do: key
+
+    case keys -- Enum.uniq(keys) do
+      [key | _] -> repeated_key_message(key)
+      [] -> nil
+    end
+  end
+
+  defp repeated_key_message(key),
+    do: gettext("Two variables have the key %{key}. Give one of them another key.", key: key)
+
+  defp validate_kind_keys(changeset) do
     type = Changeset.get_field(changeset, :type)
     translations = Changeset.get_field(changeset, :translations)
 

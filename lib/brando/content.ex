@@ -1382,11 +1382,29 @@ defmodule Brando.Content do
   @doc """
   Imports `modules` (as `deserialize_modules/1` returns them) with their
   children, in one transaction, on behalf of `user`. Module code runs in the
-  server, so only a superuser may: `{:error, :forbidden}` otherwise.
+  server, so only a superuser may: `{:error, :forbidden}` otherwise. A module or
+  table template with two vars of one key is refused, with a message, and none
+  of `modules` is imported.
   """
-  def import_modules(modules, user) do
-    Brando.Authorization.Boundary.run(user, :create, Module, fn user ->
-      Brando.Repo.transaction(fn -> Enum.map(modules, &do_import_module_with_children(&1, user)) end)
+  def import_modules(modules, user),
+    do: Brando.Authorization.Boundary.run(user, :create, Module, &do_import_modules(modules, &1))
+
+  defp do_import_modules(modules, user) do
+    with :ok <- refuse_repeated_keys(modules),
+         do: Brando.Repo.transaction(fn -> Enum.map(modules, &do_import_module_with_children(&1, user)) end)
+  end
+
+  defp refuse_repeated_keys(modules) do
+    modules = Enum.flat_map(modules, &[&1 | if(is_list(&1.children), do: &1.children, else: [])])
+
+    modules
+    |> Enum.flat_map(&[&1, &1.table_template])
+    |> Enum.find_value(:ok, fn
+      %{vars: [_ | _] = vars} ->
+        with message when is_binary(message) <- Module.repeated_key_problem(vars), do: {:error, message}
+
+      _ ->
+        nil
     end)
   end
 
@@ -1396,7 +1414,9 @@ defmodule Brando.Content do
   Should be called within a transaction. Only a superuser (or `:system`) may.
   """
   def import_module_with_children(module, user \\ :system) do
-    Brando.Authorization.Boundary.run(user, :create, Module, &do_import_module_with_children(module, &1))
+    Brando.Authorization.Boundary.run(user, :create, Module, fn user ->
+      with :ok <- refuse_repeated_keys([module]), do: do_import_module_with_children(module, user)
+    end)
   end
 
   defp do_import_module_with_children(module, user) do
