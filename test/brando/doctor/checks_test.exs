@@ -29,8 +29,8 @@ defmodule Brando.Doctor.ChecksTest do
   end
 
   describe "Versions" do
-    @requirements %{elixir: "~> 1.18", otp: 27, phoenix: "1.8.18", live_view: "1.2.16"}
-    @versions %{brando: "0.55.0", elixir: "1.20.3", otp: "28", phoenix: "1.8.18", live_view: "1.2.16"}
+    @requirements %{elixir: "~> 1.18", otp: 27, phoenix: "1.8.18", live_view: "1.2.18"}
+    @versions %{brando: "0.55.0", elixir: "1.20.3", otp: "28", phoenix: "1.8.18", live_view: "1.2.18"}
 
     @git %{
       type: :git,
