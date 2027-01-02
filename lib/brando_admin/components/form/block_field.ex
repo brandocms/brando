@@ -1721,7 +1721,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> assign(:session_base, message.base)
     |> clear_undo()
     |> show_state(displayed, :all, also: rewritten, base: message.base)
-    |> tell_gone(before, message.by)
+    |> tell_gone(before, message[:by])
   end
 
   defp rows_by_uid(entry_blocks), do: Map.new(entry_blocks || [], &{&1.block.uid, &1})

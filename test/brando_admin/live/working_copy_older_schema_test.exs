@@ -306,12 +306,14 @@ defmodule BrandoAdmin.WorkingCopyOlderSchemaTest do
     end
   end
 
-  test "a block the copy's editor takes out there comes back with a colleague's unsaved work in it", c do
+  test "a block the copy's editor takes out there is put back by a colleague with unsaved work in it", c do
     c = opened_over_bobs_work(c)
     Phoenix.LiveView.send_update(c.a.pid, BlockField, id: "article_form-blocks-notes", event: "delete_block", uid: "note")
     await(fn -> not has_element?(c.a, "#entry_block_form-note") end)
     save(c.a)
     assert stored(c.article, :notes) == []
+    await(fn -> has_element?(c.b, "[data-testid=taken-out] button", "Put it back") end)
+    c.b |> element("[data-testid=taken-out] button", "Put it back") |> render_click()
     for view <- [c.a, c.b], do: await(fn -> render(view) =~ "By Bob" end)
     assert inspect(state(c.article, :notes)) =~ "By Bob"
   end

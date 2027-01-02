@@ -128,6 +128,22 @@ defmodule BrandoAdmin.MovedBlockContentTest do
     end
   end
 
+  @tag kind: :footnote
+  test "a footnote is its block's own in a working copy that brings the block back", c do
+    entry = Page |> Repo.get!(c.page.id) |> Repo.preload(Brando.Blueprint.preloads_for(Page))
+    {:ok, %{revision: revision}} = Brando.Revisions.create_revision(entry, c.current_user)
+    view = open(c)
+    Repo.delete_all(from j in Page.Blocks, join: b in assoc(j, :block), where: b.uid == ^c.from)
+    EditSession.sync_saved(c.page)
+    await(fn -> shown_children(view, c.from) == [] end)
+
+    view = open_revision(view, revision)
+    [row] = view |> attributes("[id^=child-]", "data-parent_uid") |> Enum.uniq() |> Kernel.--([c.to]) |> Enum.take(1)
+    [uid] = shown_children(view, row)
+    assert [note] = notes(content(view, uid))
+    assert note in shown_children(view, uid)
+  end
+
   # Without the names of the footnotes in its texts
   defp unnamed(content), do: content |> in_full() |> String.replace(@note, "")
   defp notes(content), do: for([_, note] <- Regex.scan(@note, in_full(content)), do: note)

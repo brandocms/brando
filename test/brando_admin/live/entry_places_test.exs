@@ -755,8 +755,10 @@ defmodule BrandoAdmin.EntryPlacesTest do
       for place <- lists(), do: add(c, a, place, "new")
       take_out_elsewhere(c.article)
       expected = everywhere(~w(one three new))
-      # A block with work in it comes back as a copy
       agree([a], Map.delete(expected, :block))
+      # Who wrote in a block is told, and can put it back
+      a |> element("[data-testid=taken-out] button", "Put it back") |> render_click()
+      await(fn -> length(shown(a, [:block]).block) == 4 end)
       assert Enum.sort(shown(a, [:block]).block) == Enum.sort(["one", "three", "new", "block by Ann"])
       assert not_kept(c, :ann, by("Ann")) == []
       save(a)
