@@ -72,6 +72,8 @@ const entryRichText = el =>
 const keep = (from, to) => {
   if (from.options) {
     const chosen = Array.from(from.selectedOptions, option => option.value)
+    // A choice that isn't there any more can't be shown
+    if (chosen.length && !Array.from(to.options).some(({ value }) => chosen.includes(value))) return
     for (const option of to.options) option.toggleAttribute('selected', chosen.includes(option.value))
   } else if (from.type === 'checkbox' || from.type === 'radio') {
     to.checked = from.checked

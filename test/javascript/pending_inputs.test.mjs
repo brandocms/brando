@@ -408,6 +408,21 @@ test('what was noted in a field before the connection was lost is not put in it 
   assert.equal(el.value, 'Mine')
 })
 
+// A colleague has taken it out of the list
+test('a choice that is not among the options any more leaves the server\'s', () => {
+  const inputs = pendingInputs({ activeElement: () => null, unheard: () => true })
+  const select = (values, ...chosen) => {
+    const options = values.map(value => ({
+      value, selected: chosen.includes(value), toggleAttribute(_name, on) { this.selected = on },
+    }))
+    return { tagName: 'SELECT', options, dataset: {}, get selectedOptions() { return options.filter(({ selected }) => selected) } }
+  }
+  const drawn = (from, to) => { inputs.patching(from, to); return to.selectedOptions.map(({ value }) => value) }
+  assert.deepEqual(drawn(select(['a', 'b', 'c'], 'b'), select(['a', 'b', 'c'], 'c')), ['b'])
+  assert.deepEqual(drawn(select(['a', 'b', 'c'], 'b'), select(['a', 'c'], 'c')), ['c'])
+  assert.deepEqual(drawn(select(['a', 'b', 'c']), select(['a', 'b'], 'b')), [], 'none is a choice too')
+})
+
 test('what was noted in a field is no news once LiveView has drawn another value there itself', () => {
   const { clock, inputs } = setup()
   const el = input('')
