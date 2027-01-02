@@ -112,49 +112,10 @@ defmodule BrandoAdmin.UploadManager do
     {:noreply, socket}
   end
 
-  def handle_event("direct_complete", %{"ref" => ref}, socket) do
-    user = socket.assigns.current_user
-
-    case Map.get(socket.assigns.items, ref) do
-      # A replayed complete for an already-finalized ref must not create a
-      # duplicate asset row.
-      %{transport: :direct, status: :done} ->
-        {:noreply, socket}
-
-      %{transport: :direct} = item ->
-        case finalize_item(item, user) do
-          {:ok, asset} ->
-            Uploads.delete_pending_intent(ref)
-            Process.send_after(self(), {:auto_dismiss_item, ref}, @auto_dismiss_ms)
-
-            {:noreply, update_item(socket, ref, %{status: :done, progress: 100, asset_id: asset.id})}
-
-          {:error, reason} ->
-            Logger.error("==> UploadManager: finalize_direct failed: #{inspect(reason)}")
-            {:noreply, update_item(socket, ref, %{status: :error, error: format_error(reason)})}
-        end
-
-      # No item under this ref: this process was not the one that authorized the
-      # upload. `mount/1` hard-assigns `items: %{}`, so a manager that remounted
-      # mid-transfer (reconnect, or navigation that rebuilt the Chrome) has no
-      # memory of it, while the bytes are already in the bucket.
-      #
-      # The intent recorded at presign carries everything finalize needs, so
-      # recover from it. There is no drawer row to update (that UI went with the
-      # previous process), but the asset lands in the library either way: the
-      # orphan-safe contract delivery already has.
-      nil ->
-        {:noreply, finalize_orphaned_complete(socket, ref, user)}
-
-      item ->
-        Logger.error(
-          "==> UploadManager: direct_complete for ref #{inspect(ref)} with " <>
-            "transport #{inspect(item.transport)}, expected :direct — ignoring."
-        )
-
-        {:noreply, socket}
-    end
-  end
+  # A page that connects again asks its new manager, also while the one before is still
+  # at it. The second waits for the first, and finds no intent any more.
+  def handle_event("direct_complete", %{"ref" => ref}, socket),
+    do: :global.trans({{__MODULE__, ref}, self()}, fn -> direct_complete(socket, ref) end)
 
   def handle_event("direct_error", %{"ref" => ref} = params, socket) do
     message = Map.get(params, "message", "Upload failed")
@@ -666,6 +627,50 @@ defmodule BrandoAdmin.UploadManager do
         Logger.error("==> UploadManager: could not record pending intent: #{inspect(changeset.errors)}")
 
         :ok
+    end
+  end
+
+  defp direct_complete(socket, ref) do
+    user = socket.assigns.current_user
+
+    case Map.get(socket.assigns.items, ref) do
+      # A replayed complete for an already-finalized ref must not create a
+      # duplicate asset row.
+      %{transport: :direct, status: :done} ->
+        {:noreply, socket}
+
+      %{transport: :direct} = item ->
+        case finalize_item(item, user) do
+          {:ok, asset} ->
+            Uploads.delete_pending_intent(ref)
+            Process.send_after(self(), {:auto_dismiss_item, ref}, @auto_dismiss_ms)
+
+            {:noreply, update_item(socket, ref, %{status: :done, progress: 100, asset_id: asset.id})}
+
+          {:error, reason} ->
+            Logger.error("==> UploadManager: finalize_direct failed: #{inspect(reason)}")
+            {:noreply, update_item(socket, ref, %{status: :error, error: format_error(reason)})}
+        end
+
+      # No item under this ref: this process was not the one that authorized the
+      # upload. `mount/1` hard-assigns `items: %{}`, so a manager that remounted
+      # mid-transfer (reconnect, or navigation that rebuilt the Chrome) has no
+      # memory of it, while the bytes are already in the bucket.
+      #
+      # The intent recorded at presign carries everything finalize needs, so
+      # recover from it. There is no drawer row to update (that UI went with the
+      # previous process), but the asset lands in the library either way: the
+      # orphan-safe contract delivery already has.
+      nil ->
+        {:noreply, finalize_orphaned_complete(socket, ref, user)}
+
+      item ->
+        Logger.error(
+          "==> UploadManager: direct_complete for ref #{inspect(ref)} with " <>
+            "transport #{inspect(item.transport)}, expected :direct — ignoring."
+        )
+
+        {:noreply, socket}
     end
   end
 
