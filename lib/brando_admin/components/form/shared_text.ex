@@ -975,7 +975,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
         %{unsupported: unsupported()}
 
       :unavailable ->
-        %{again: true}
+        %{again: gettext("The text could not be opened for sharing. It is read-only until the page is loaded anew.")}
 
       _ ->
         %{error: true}

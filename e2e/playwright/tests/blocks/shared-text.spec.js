@@ -1378,7 +1378,7 @@ test.describe('Shared text', () => {
     const session = { schema: 'Brando.Pages.Page', id }
     await page.goto('/admin/pages/update/' + id)
     await syncLV(page)
-    const late = server.received(message => message.includes('"again":true'))
+    const late = server.received(message => message.includes('"again":'))
     await drafts('hold-session', session)
     await page.locator('[data-tiptap-type="block"] .tiptap-activate').first().click()
     await late

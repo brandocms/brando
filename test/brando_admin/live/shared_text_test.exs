@@ -1422,7 +1422,7 @@ defmodule BrandoAdmin.SharedTextTest do
     path = ~w(note subtitle)
 
     :sys.suspend(pid)
-    with_call_timeout(50, fn -> assert text(view, %{bind: true}, path) == %{again: true} end)
+    with_call_timeout(50, fn -> assert %{again: _} = text(view, %{bind: true}, path) end)
     :sys.resume(pid)
     assert %{snapshot: _, name: name} = text(view, %{bind: true}, path)
 
@@ -1435,7 +1435,7 @@ defmodule BrandoAdmin.SharedTextTest do
         Process.exit(pid, :kill)
       end)
 
-    assert text(view, %{bind: true}, path) == %{again: true}
+    assert %{again: _} = text(view, %{bind: true}, path)
     Task.await(dies)
 
     await(fn -> EditSession.whereis(EditSession.ref_for(note)) not in [nil, pid] end)

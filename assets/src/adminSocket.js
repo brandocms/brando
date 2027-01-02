@@ -7,8 +7,8 @@ const PART_SIZE = 2_000
 const DEFLATE_WINDOW = 32_768 // RFC 1951, section 3.2.5
 const PERMESSAGE_DEFLATE = /(?:^|,)\s*permessage-deflate\s*(?:;|,|$)/i
 const timedOut = new WeakSet()
-// How long a connection has to open
-const OPENING_MS = 15_000
+// How long a connection has to open. The next has longer, as the line can be slow
+const OPENING_MS = [15_000, 30_000, 60_000]
 
 // Keep ordinary large binary chunks in a single push. Past DEFLATE's maximum
 // lookback, a byte pair new to this chunk cannot lie inside a back-reference.
@@ -142,10 +142,14 @@ export default class AdminSocket extends Socket {
   transportConnect() {
     super.transportConnect()
     const begun = this.connection
-    clearTimeout(this.opening)
-    this.opening = setTimeout(() => {
-      if (this.connection === begun && begun.isConnecting()) this.breakOff()
-    }, OPENING_MS)
+    const tries = this.opening?.tries ?? 0
+    clearTimeout(this.opening?.timer)
+    const timer = setTimeout(() => {
+      const hangs = this.connection === begun && begun.isConnecting()
+      this.opening = { tries: hangs ? tries + 1 : 0 }
+      if (hangs) this.breakOff()
+    }, OPENING_MS[Math.min(tries, 2)])
+    this.opening = { tries, timer }
   }
 
   // Gives up a connection that has gone quiet and makes a new one, as Phoenix does when

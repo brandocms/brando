@@ -299,9 +299,16 @@ test('a connection that does not open in time is given up for a new one', t => {
   assert.equal(hangs.closed(), 1)
   assert.notEqual(socket.conn, hangs.attempt)
 
+  // The next has longer
+  const slow = begin()
+  t.mock.timers.tick(25000)
+  assert.equal(slow.closed(), 0)
+  t.mock.timers.tick(5000)
+  assert.equal(slow.closed(), 1)
+
   const opens = begin()
   opens.attempt.readyState = 1
   opens.attempt.onopen()
-  t.mock.timers.tick(20000)
+  t.mock.timers.tick(70000)
   assert.equal(socket.conn, opens.attempt)
 })

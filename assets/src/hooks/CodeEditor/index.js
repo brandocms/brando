@@ -15,7 +15,7 @@ const BLANK = /^\p{White_Space}+$/u
 export default (app) => ({
   mounted() {
     this.serverValue = this.el.dataset.value
-    // Every text it has had since the one that the server drew last
+    // The texts it has had since the one that the server drew last, and no more than 50
     this.texts = []
     this.initialize()
     this.el.addEventListener('brando:heard', ({ detail }) => this.updated(detail.instead))
@@ -59,7 +59,7 @@ export default (app) => ({
       this.view.update([transaction])
       if (!transaction.changes.empty && !transaction.annotation(serverUpdate)) {
         this.$input.value = this.view.state.sliceDoc()
-        this.texts.push(this.$input.value)
+        this.texts = [...this.texts.slice(-49), this.$input.value]
         this.$input.dispatchEvent(new Event('input', { bubbles: true }))
       }
     }
