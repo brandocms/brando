@@ -140,12 +140,14 @@ for (const [name, delay, close] of [['notes', '300', 'button'], ['key', '1000', 
   })
 }
 
-for (const [firstText, editNotes] of [['A', false], ['A', true], ['  ', true]]) {
+for (const [firstText, editNotes, held = true] of [['A', false], ['A', true], ['  ', true], ['A', true, false], ['  ', true, false]]) {
   const normalized = firstText === '  '
-  test(`an earlier grid code reply${normalized ? ' for blank code' : ''} preserves typing after ${editNotes ? 'editing' : 'focusing'} another field`, async ({ page }) => {
+  test(`an earlier grid code reply${normalized ? ' for blank code' : ''} preserves typing after ${editNotes ? 'editing' : 'focusing'} another field${held ? '' : ', in a form without a session'}`, async ({ page }) => {
     const socket = await replies(page)
     await page.clock.install()
     const url = await createClient(page, normalized ? { key: 'old' } : {}, 'grid')
+    // Its page holds nothing of what is typed
+    if (!held) await page.evaluate(() => window.liveSocket.js().removeAttribute(document.querySelector('.brando-form'), 'data-draft-enabled'))
     await openFirstCard(page)
     const input = field(rows(page), 'key')
     await expect(input).toHaveAttribute('phx-debounce', '1000')

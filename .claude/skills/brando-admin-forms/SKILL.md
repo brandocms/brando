@@ -325,7 +325,8 @@ its changes reach the session as registers or block ops.
    (`unheard`, asked by `pendingInputs.js`), and a shared text isn't asked for before that
    (`brando:heard`). A widget with a face of its own, as a date or code, goes on showing what
    was done in it until that is stored (`keeps`), and then what is drawn: the form can be drawn
-   with an earlier change after a later one, also on a line that is only slow. Don't decide by the time that
+   with an earlier change after a later one, also on a line that is only slow. The code field knows the texts it
+   has had itself too, as it is also used where the page holds no typing (`CodeEditor`). Don't decide by the time that
    has gone since the typing. That something is stored is no answer: a colleague can have
    changed it since. Whoever takes the inputs answers in the same diff as taking them
    (`TypedInput.answers/3`): of each only whether it has gone in, and not when it can't tell.
