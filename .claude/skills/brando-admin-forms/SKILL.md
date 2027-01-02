@@ -405,6 +405,24 @@ page, and `Brando.Test.EditSessionFlushes` waits for the store. Coverage:
 `creation_session_test.exs`, `one_tab_per_user_test.exs`,
 `test/brando/edit_session_flush_test.exs` and `edit_session_recovery_test.exs`.
 
+## When the line is lost
+
+LiveView loads the page anew when a push has had no answer for 30 seconds, when a join is
+refused and when the server closes the connection in good order, as one that stops does.
+What an editor has written goes with that page. `assets/src/line.js` has the one override
+of it (`reloadWithJitter`): the connection is broken off and made again, and the page is
+loaded anew only when it isn't in again after 5 to 10 seconds, holds nothing
+(`holdsAny` in `unstored.js`), and the application itself answers a `HEAD`.
+
+- Ask `lineIsLost()` before something that needs the server and would look as if it was
+  done, as a save. `brando:line` says when that changes, and, sent by you, says it once more.
+- What an editor does that isn't typing, as a drag, is held with `brandoDoes(key, deed)` on
+  the form's element until it has an answer. `deed(true)` does it again when the page is
+  back: the lists are as the server has them then, so find the place again by uids.
+- A form whose process is gone for good keeps its page with `keepPage(form)`.
+- A test holds the line with `hangingLine` (`test-support/latency.js`): nothing is closed
+  and nobody is told. `dropConnection` closes it.
+
 ## Rich text, reconnects and verification
 
 Rich-text inputs keep their hidden `.tiptap-text` input mounted from the start.
