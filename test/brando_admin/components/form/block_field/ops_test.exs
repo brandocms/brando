@@ -1349,6 +1349,24 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
     assert {:ok, [{"vars", "intro"}, "value"], :plain, "The intro", _path} = Ops.text_field(block, ~w(vars 0 value))
   end
 
+  # As `sameItem` has it in `assets/src/Presence/unstored.js`
+  test "named_by_page/2: a row that an ID or a lasting name tells from it is another" do
+    find = fn rows, names -> if row = Ops.named_by_page(rows, names), do: row["value"] end
+    one = %{"id" => 5, "sync_uid" => "same", "value" => "one"}
+    other = %{"id" => 6, "sync_uid" => "same", "value" => "other"}
+    names = %{"id" => "5", "sync_uid" => "same"}
+
+    assert find.([one, other], names) == "one"
+    assert find.([other], names) == nil
+    # Two alike are each named by their ID, until the other one is gone (`mark_twins/2`)
+    assert find.([%{one | "sync_uid" => "r5"}, %{other | "sync_uid" => "r6"}], names) == "one"
+    # One that was saved since has an ID that the page hasn't heard of, and the other way
+    assert find.([other], %{"sync_uid" => "same"}) == "other"
+    assert find.([Map.delete(other, "id")], names) == "other"
+    assert find.([%{"id" => 1, "key" => "photo", "value" => "photo"}], %{"id" => "2", "key" => "photo"}) == nil
+    assert find.([%{"uid" => "a", "name" => "body", "value" => "a"}], %{"uid" => "b"}) == nil
+  end
+
   describe "with_saved_ids/2" do
     test "gives rows the ids of the saved ones of their names, and leaves out one that is gone" do
       vars = for {id, key} <- [{1, "one"}, {2, "two"}, {3, "two"}], do: %Var{id: id, key: key}

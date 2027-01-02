@@ -3510,9 +3510,24 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   @spec page_names(map()) :: [{String.t(), term()}]
   def page_names(names), do: for(name <- ~w(uid sync_uid id key), value = names[name], do: {name, value})
 
-  @doc "The one of `rows` that a page has `names` for; nil when it is gone."
-  @spec named_by_page([term()], map()) :: map() | nil
-  def named_by_page(rows, names), do: Enum.find_value(page_names(names), &only_one(named(rows, &1)))
+  @doc """
+  The one of `rows` that a page has `names` for; nil when it is gone. Another can have its
+  key, or its sync uid in old data: what has another ID isn't it, nor what has another
+  lasting name, where one side has no ID yet (`sameItem` in `unstored.js`).
+  """
+  @spec named_by_page([params()], term()) :: map() | nil
+  def named_by_page(rows, names) do
+    names = page_names(names)
+    rows = Enum.reject(rows, &another?(&1, names))
+    Enum.find_value(names, &only_one(named(rows, &1)))
+  end
+
+  # Of two alike in a table each has its ID for a sync uid here (`mark_twins/2`), and not on
+  # the page: an ID says it alone
+  defp another?(row, names) do
+    same = for {name, _} = its <- names, row[name] not in [nil, ""], into: %{}, do: {name, same_item?(row, its)}
+    if is_map_key(same, "id"), do: not same["id"], else: false in Map.values(Map.delete(same, "key"))
+  end
 
   defp only_one([row]), do: row
   defp only_one(_none_or_more), do: nil
