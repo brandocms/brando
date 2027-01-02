@@ -205,8 +205,11 @@ defmodule BrandoAdmin.PageVarsTest do
 
     defp linked(view), do: view |> render() |> form_params("#page_form_form") |> get_in(@link)
 
-    # The variable puts its entry in its input, and the browser sends the form
+    # The variable puts its entry in its input, and the browser sends the form. The picker
+    # tells the variable after it has answered the click.
     defp put_in_browser(%{proxy: {ref, _, _}} = view) do
+      settle(view)
+
       receive do
         {^ref, {:push_event, "b:validate", %{target: "page[vars][0][identifier_id]", value: value}}} ->
           params = view |> render() |> form_params("#page_form_form") |> put_in(@link, to_string(value))
