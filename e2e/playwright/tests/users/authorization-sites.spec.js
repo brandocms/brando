@@ -32,7 +32,9 @@ test('private previews reject other accounts and close after site access is revo
   const allowed = await editor.request.get(previewURL)
   expect(allowed.status()).toBe(200)
   await fixture(sandboxUserAgent, 'revoke', { group_id: data.alpha_group_id })
-  await expect(editor).toHaveURL('/admin/access-denied')
+  // What they were writing stays on the screen, closed
+  await expect(editor.getByTestId('closed-notice')).toBeVisible()
+  await expect(editor).toHaveURL('/admin/pages/update/1')
   const revoked = await editor.request.get(previewURL)
   expect(revoked.status()).toBe(403)
 })
