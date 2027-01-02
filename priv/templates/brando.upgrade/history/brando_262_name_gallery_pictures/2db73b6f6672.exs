@@ -21,7 +21,7 @@ defmodule Brando.Repo.Migrations.Brando262NameGalleryPictures do
   def up do
     # Every variable is read, which takes longer the more there are. Each page that shows a
     # gallery waits from the change of that table until this is over, so they are read before.
-    repeated = Enum.filter(prefixes(), &(repeated_keys(&1) != []))
+    repeated = for prefix <- prefixes(), repeated_keys(prefix) != [], do: prefix
 
     for prefix <- prefixes() do
       alter table(:galleries_gallery_objects, prefix: prefix) do
@@ -31,7 +31,7 @@ defmodule Brando.Repo.Migrations.Brando262NameGalleryPictures do
 
     # In the order a save writes them in, and read again, as one can have written since
     flush()
-    Enum.each(repeated, &name_repeated_keys/1)
+    for prefix <- prefixes(), prefix in repeated, do: name_repeated_keys(prefix)
   end
 
   def down do
