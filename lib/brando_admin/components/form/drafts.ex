@@ -58,6 +58,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     # went with it. One can be put back until the deletion is saved (`:here`), and says after
     # that (`:saved`) whose doing it was that the text in it is on offer.
     deleted: [],
+    # who has unsaved work in the entry now, as `{id, name}`
+    unsaved_by: [],
     open?: false,
     selected: nil,
     preview: [],
@@ -133,7 +135,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   # A tab that does not edit (another of the editor's tabs does, see
   # `LiveView.Form.Tabs`) offers nothing back: the editing tab does. What it
-  # shows is that tab's work, so its status is the entry's: when it was saved.
+  # shows is that tab's work, and it says so.
   defp shown(socket, %{} = draft) do
     if socket.assigns[:tab_editing?] != false,
       do:
@@ -142,12 +144,22 @@ defmodule BrandoAdmin.Components.Form.Drafts do
           notice: notice(socket, draft),
           in_review: in_review(draft),
           new_type: new_type(socket.assigns),
-          taken_out: taken_out(draft)
+          taken_out: taken_out(draft),
+          theirs: theirs(List.keydelete(draft.unsaved_by, socket.assigns.current_user.id, 0))
         }),
-      else: %{draft | offers: [], open?: false, status: :ready, unsaved?: false}
+      else:
+        Map.put(%{draft | offers: [], open?: false, status: :ready, unsaved?: false}, :theirs, shown_work(socket, draft))
   end
 
   defp shown(_socket, nil), do: nil
+
+  # Whose unsaved work is on the screen beside this editor's own
+  defp theirs([]), do: nil
+  defp theirs([{_id, name}]), do: name || :somebody
+  defp theirs(_several), do: :several
+
+  defp shown_work(%{assigns: %{current_user: %{id: id}}}, %{unsaved_by: by}),
+    do: if(List.keymember?(by, id, 0), do: :other_tab, else: theirs(by))
 
   # What is begun on, in a form for a new one
   defp new_type(%{entry: %{id: nil}, schema: schema}), do: schema |> Brando.Blueprint.get_singular() |> String.downcase()
@@ -423,6 +435,10 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
       %{status: :failed} ->
         put_draft(socket, %{draft | status: :error})
+
+      %{status: :unsaved, by: ids} ->
+        before = Map.new(draft.unsaved_by)
+        put_draft(socket, %{draft | unsaved_by: for(id <- ids, do: {id, name(socket, id) || before[id]})})
 
       # Its entry or account is gone, or the content was replaced
       %{status: :refused} ->

@@ -1155,7 +1155,7 @@
     background-color: var(--brando-status-published);
   }
 
-  &[data-state="dirty"] .draft-save-dot {
+  &:is([data-state="dirty"], [data-theirs]) .draft-save-dot {
     background-color: var(--brando-status-pending);
   }
 

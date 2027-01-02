@@ -62,6 +62,8 @@ defmodule Brando.EditSession.Flush do
             unread: %{},
             # accounts whose forms were told that all their draft has is on offer
             kept: [],
+            # whose unsaved work each page was last told of
+            told: %{},
             job: nil,
             # when the next write starts, `{timer, at}`
             timer: nil,
@@ -85,6 +87,8 @@ defmodule Brando.EditSession.Flush do
       `Brando.EditSession.restored/3`;
     * `%{status: :another, draft: id}`: somebody else closed or took its draft,
       and what is unwritten goes to this one;
+    * `%{status: :unsaved, by: ids}`: the accounts that have unsaved work here now, which
+      every form hears;
     * `%{status: :failed}`, to be tried again, and `%{status: :refused, reason: _}`,
       which can never be stored.
   """
@@ -120,6 +124,7 @@ defmodule Brando.EditSession.Flush do
         before: Enum.uniq(recovery.before ++ before),
         came: if(before == [], do: recovery.came, else: MapSet.put(recovery.came, account(client)))
     })
+    |> changed()
   end
 
   def open(session, _client), do: session
@@ -577,6 +582,7 @@ defmodule Brando.EditSession.Flush do
     later = delayed(session)
     {flushes, _state} = plan(session, work, later)
     session = if flushes == [], do: tell_kept(session, later), else: session
+    session = tell_unsaved(session)
 
     cond do
       flushes != [] or uncovered?(session, later) ->
@@ -682,6 +688,18 @@ defmodule Brando.EditSession.Flush do
         do: tell_stored(session, pid, account, nil)
 
     put(session, %{session.recovery | kept: kept})
+  end
+
+  # Whose unsaved work the page of each form shows, its editor's own among them
+  defp tell_unsaved(%{recovery: %{state: state, told: told}} = session) do
+    by = for {{id, _form} = account, _draft} <- state.drafts, Recovery.held?(state, account), uniq: true, do: id
+    by = Enum.sort(by)
+
+    for pid <- Map.keys(session.clients),
+        Map.get(told, pid, []) != by,
+        do: tell(session, pid, %{status: :unsaved, by: by})
+
+    put(session, %{session.recovery | told: Map.new(session.clients, fn {pid, _client} -> {pid, by} end)})
   end
 
   defp uncovered?(session, later) do

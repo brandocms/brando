@@ -24,7 +24,13 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
 
   def render(%{part: part} = assigns) when part in [:status, :toolbar] do
     ~H"""
-    <div id={@id} class="draft-save-state" data-state={save_state(@state, @saved_at)} data-tooltip={status(@state)}>
+    <div
+      id={@id}
+      class="draft-save-state"
+      data-state={save_state(@state, @saved_at)}
+      data-theirs={theirs(@state) != nil}
+      data-tooltip={status(@state)}
+    >
       <.save_status state={@state} saved_at={@saved_at} target={@target} compact={@part == :toolbar} />
     </div>
     """
@@ -750,14 +756,24 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
   def save_state(%{}), do: "clean"
   def save_state(nil), do: "clean"
 
-  @doc "The draft badge's label: the error, \"Unsaved changes\", or when the entry was saved."
+  @doc "The draft badge's label: the error, \"Unsaved changes\", whose there are beside that, or when the entry was saved."
   def save_label(%{status: status} = state, _saved_at) when status in [:error, :refused], do: status(state)
 
   def save_label(state, saved_at) do
-    if save_state(state) == "clean",
-      do: saved_label(saved_at),
-      else: gettext("Unsaved changes")
+    cond do
+      save_state(state) != "clean" -> gettext("Unsaved changes")
+      theirs = theirs(state) -> theirs_label(theirs)
+      true -> saved_label(saved_at)
+    end
   end
+
+  # With none of this editor's own, the unsaved work that is on their screen all the same
+  defp theirs(state), do: if(save_state(state) == "clean", do: state && state[:theirs])
+
+  defp theirs_label(:other_tab), do: gettext("Unsaved changes in the other tab")
+  defp theirs_label(:several), do: gettext("Others have unsaved changes")
+  defp theirs_label(:somebody), do: gettext("Somebody else has unsaved changes")
+  defp theirs_label(name), do: gettext("%{name} has unsaved changes", name: name)
 
   defp saved_label(nil), do: gettext("Not saved yet")
   defp saved_label(at), do: gettext("Saved %{time}", time: BrandoAdmin.Dates.clock(at))
