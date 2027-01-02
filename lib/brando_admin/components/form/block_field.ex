@@ -1777,8 +1777,21 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       Ops.known?(now, uid) -> if(read_only?(socket), do: {:error, :read_only}, else: {:ok, socket, uid})
       not is_map_key(block, :again) -> nil
       saved_block(socket, uid) -> put_back(socket, {:restore, block.snapshot})
-      true -> put_back(socket, block.again)
+      true -> put_back(socket, by_somebody(block.again, next_operation(socket)))
     end
+  end
+
+  # One that nobody had done anything in is theirs who put it back
+  defp by_somebody(op, operation) do
+    last = tuple_size(op) - 1
+    nobodys? = &match?(%{inserted: [%{author_id: nil}]}, &1)
+
+    authors =
+      Map.new(elem(op, last), fn {uid, marks} ->
+        {uid, if(nobodys?.(marks), do: %{marks | inserted: [operation]}, else: marks)}
+      end)
+
+    put_elem(op, last, authors)
   end
 
   # What this editor had in the block goes in it as from a draft

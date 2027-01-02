@@ -641,6 +641,19 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
       refute_received %Phoenix.Socket.Broadcast{event: "toast"}
     end
 
+    test "is theirs who put it back when nobody had written in it", c do
+      render_hook(c.b, "block_focused", %{"uid" => "two", "field" => "f", "label" => "L"})
+      settle(c.b)
+      written_without(c, "two")
+      await(fn -> has_element?(c.b, @notice) end)
+      put_it_back(c.b)
+      uid = back(c)
+      refute has_element?(c.b, @notice)
+      assert unsaved(c.article, uid) == [c.bob.id]
+      flush_all()
+      assert [["blocks", "blocks", ^uid]] = c.bob |> drafts() |> hd() |> edits() |> Map.keys()
+    end
+
     test "leaves what was typed in it after it went on offer, when somebody else puts it back", c do
       both_see(c, "two")
       page = settle(c.b)
