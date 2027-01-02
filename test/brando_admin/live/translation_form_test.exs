@@ -1103,6 +1103,31 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert version |> Translations.pending_content(saved) |> block_ids() == block_ids(translation)
     end
 
+    # Its translations know a block by its name
+    test "a block of the source that is brought back is the one it is translated from", %{conn: conn} = c do
+      c = pair(c, &TranslationFixtures.add_block(&1, c.module, c.current_user, "Andre avsnitt", 1))
+      translate(c.target, ["First paragraph", "Second paragraph"])
+      view = open(conn, c.source.id)
+      [_first, second] = load(c.source.id).entry_blocks
+      Brando.EditSessionEditors.type(view, second.block.uid, "Andre avsnitt, rettet")
+
+      # Somebody saves a working copy that lacks it, say
+      drop_block(second)
+      c.source.id |> load() |> Brando.EditSession.sync_saved()
+      settle(view)
+      kept = second.block.uid <> "-kept"
+      assert [_, ^kept] = shown_uids(view)
+      save_and_stay(view)
+
+      assert texts(load(c.source.id)) == ["Første avsnitt", "Andre avsnitt, rettet"]
+      version = Translations.get_pending_version(Article, c.target.id)
+
+      assert version |> Translations.pending_content(load(c.target.id)) |> texts() == [
+               "First paragraph",
+               "Second paragraph"
+             ]
+    end
+
     defp shown_uids(view) do
       for "entry_block_form-" <> uid <- view |> render() |> Floki.parse_document!() |> Floki.attribute("form", "id"),
           do: uid

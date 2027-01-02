@@ -52,9 +52,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     name, so an op made by someone who still had it changes nothing, whatever
     order they arrive in, after a save and after a rejoin too
     (`put_table_rows/4`).
-  * A synchronized translation has each of its source's blocks once. `sources` says which of
-    those a block is, by the sync uid, also a new one in a working copy: that takes the place
-    of the stored one, whichever comes first.
+  * `sources` says by the sync uid which block one is, where that isn't its own uid: the
+    source's, in a translation, and the one it was, for a block that is brought back under
+    another uid. A working copy of a synchronized translation (`synced?`) has each of the
+    source's blocks once: a new one takes the place of the stored one, whichever comes first.
   * Deleting a `:persisted` block records it (and its persisted descendants)
     in `deleted`; `:inserted` blocks just drop. The state keeps what the delete
     took in `bins`, so `{:restore, snapshot}` undoes one, subtree and all, as
@@ -101,6 +102,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
             statuses: %{},
             db_ids: %{},
             sources: %{},
+            synced?: false,
             row_order: %{},
             removed_rows: %{},
             keys: %{},
@@ -121,6 +123,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
           statuses: %{optional(uid()) => status()},
           db_ids: %{optional(uid()) => {entry_block_id :: term() | nil, block_id :: term() | nil}},
           sources: %{optional(uid()) => sync_uid :: String.t()},
+          synced?: boolean(),
           row_order: %{optional(uid()) => %{optional(String.t()) => [params()]}},
           removed_rows: %{optional(uid()) => MapSet.t({String.t(), String.t()})},
           keys: %{optional(uid()) => FractionalKey.t()},
@@ -254,20 +257,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   defp register_persisted_children(state, _block_without_loaded_children), do: state
 
-  # A translation's block is called what its source's is
   defp put_source(sources, %{uid: uid, sync_uid: name}) when name not in [nil, uid], do: Map.put(sources, uid, name)
   defp put_source(sources, _block), do: sources
 
-  # A translation has each of its source's blocks once. What its working copy has of one as a
-  # new block, `uid` and those in it, goes in the place of the stored one. Typing makes the
-  # block's own of the sync uid it came with, so that is kept beside it.
+  # Which ones a new block, `uid`, and those in it are. Typing makes the block's own of the
+  # sync uid it came with, so that is kept beside it.
   defp put_sources(state, uid) do
     new = [uid | descendants(state, uid)]
     named = for block <- new, name = own_diff(state, block)["sync_uid"], name != block, into: %{}, do: {block, name}
     state = %{state | sources: Map.merge(named, state.sources)}
-    own = state.sources |> Map.take(new) |> Map.values()
+    own = if state.synced?, do: state.sources |> Map.take(new) |> Map.values(), else: []
 
-    for {stored, name} <- state.sources, stored not in new, name in own, reduce: state do
+    for {stored, name} <- state.sources, name in own, state.statuses[stored] == :persisted, reduce: state do
       state -> carry_apply(state, {:delete, stored})
     end
   end
@@ -3594,7 +3595,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   Give `base`, rows that were just loaded, the keys `state` already uses
   for the same blocks, so ops that name those keys still land where their
   editors meant. Blocks only `base` knows get keys between their neighbours.
-  Which of a source's blocks a new one is (`sources`) comes along.
+  Which block a new one is (`sources`) comes along.
   """
   @spec adopt_keys(t(), t()) :: t()
   def adopt_keys(%__MODULE__{} = base, %__MODULE__{} = state) do
@@ -3603,8 +3604,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       |> Enum.reduce(Map.merge(base.keys, state.keys), &FractionalKey.rekey/2)
       |> Map.take(Map.keys(base.statuses))
 
-    new = for {uid, :inserted} <- state.statuses, do: uid
-    %{base | keys: keys, sources: state.sources |> Map.take(new) |> Map.merge(base.sources)}
+    new = for {uid, :inserted} <- state.statuses, not known?(base, uid), do: uid
+    sources = state.sources |> Map.take(new) |> Map.merge(base.sources)
+    %{base | keys: keys, sources: sources, synced?: state.synced?}
   end
 
   defp clamp(:end, list), do: length(list)

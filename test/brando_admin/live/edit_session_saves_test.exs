@@ -812,6 +812,15 @@ defmodule BrandoAdmin.EditSessionSavesTest do
 
     await(fn -> shown_text(b, second <> "-kept-2") == "<p>Second work</p>" end)
     assert shown_text(b, second <> "-kept") == "<p>First work</p>"
+
+    # One of them is the block it was to the entry's translations
+    stay(b)
+    save_read(b)
+    save_write(b)
+    await(fn -> length(rows(c.identity)) == 4 end)
+    names = Map.new(rows(c.identity), &{&1.block.uid, &1.block.sync_uid})
+    refute is_map_key(names, second)
+    assert {names[second <> "-kept"], names[second <> "-kept-2"]} == {second, second <> "-kept-2"}
   end
 
   # A change to a block another editor has just deleted is rejected by the

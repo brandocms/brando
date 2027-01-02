@@ -452,7 +452,12 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     {"it is also when the session begins again meanwhile",
      [{:ann, :type_on, {"title", :renames}, :crash}, {:ann, :type_on, {2, :changes}, :crash}, {:bob, :save}]},
     {"a title that a saved copy takes back is the source's, where nobody has translated it",
-     [{:ann, :save}, {:source, :renames}, {:ann, :type, "title", :heard}, {:ann, :revision, 3}, {:ann, :save}]}
+     [{:ann, :save}, {:source, :renames}, {:ann, :type, "title", :heard}, {:ann, :revision, 3}, {:ann, :save}]},
+    {"a text in a block that a colleague's copy has taken out is its translation when it is back and saved",
+     [{:ann, :revision, 3}, {:bob, :save}, {:ann, :type, 3, :heard}, {:bob, :follow}, {:bob, :save}, {:ann, :save}]},
+    {"it is also when the page was loaded again and the session has begun again meanwhile",
+     [{:ann, :revision, 3}, {:bob, :save}, {:ann, :type, 3, :heard}, {:bob, :follow}, {:bob, :save}] ++
+       [{:ann, :reload, :noticed}, {:crash, :ann}, {:ann, :save}]}
   ]
 
   for {name, steps} <- @translated do
