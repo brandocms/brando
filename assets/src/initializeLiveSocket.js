@@ -167,6 +167,19 @@ function patchGlobalSet(from, to) {
   keepBase()
 }
 
+// LiveView 1.2.17 and 1.2.18 give an input that was answered before its form its loading
+// state back, and nothing takes it away again: after a save it can stay read-only. The
+// release after 1.2.18 has that mended (phoenix_live_view#4552), and this goes with it.
+const LOADING = ['data-phx-ref-loading', 'data-phx-readonly', 'data-phx-disabled', 'data-phx-disable-with-restore']
+function keepAnswered(from, to) {
+  if (!to.hasAttribute('data-phx-ref-loading') || from.hasAttribute('data-phx-ref-loading') || !from.hasAttribute('data-phx-ref-lock')) return
+  if (to.dataset.phxReadonly === 'false') to.removeAttribute('readonly')
+  if (to.dataset.phxDisabled === 'false') to.removeAttribute('disabled')
+  if (to.dataset.phxDisableWithRestore) to.textContent = to.dataset.phxDisableWithRestore
+  for (const name of [...to.classList]) if (/^phx-\w+-loading$/.test(name)) to.classList.remove(name)
+  for (const name of LOADING) to.removeAttribute(name)
+}
+
 // A settings screen goes on to another entry in the same form, with the content
 // language. LiveView leaves the focused input alone and the page keeps text that
 // is on its way, but this is the first entry's (`hooks/Form/draftRecovery.js`
@@ -214,6 +227,7 @@ export default (hooks) => {
         afterPatch()
       },
       onBeforeElUpdated(from, to) {
+        keepAnswered(from, to)
         keepDropped(from, to)
         keepPlaces(from, to)
         for (const className of SORTABLE_RUNTIME_CLASSES) {

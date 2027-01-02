@@ -1,4 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
+import { seededMedia } from '../../test-support/seededMedia'
 import { syncLV } from '../../utils'
 
 async function openNewModule(page) {
@@ -144,6 +145,48 @@ test('deletes a var and a ref through their confirmation dialogs', async ({ page
   await openModuleTab(page, 'References')
   await expect(page.getByRole('button', { name: 'Edit reference intro_text', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Edit reference intro_text_copy', exact: true })).toHaveCount(0)
+})
+
+test("a variable's default media is picked from the library", async ({ page }) => {
+  const picks = [
+    { type: 'image', file: 'image.jpg' },
+    { type: 'video', file: 'video.mp4' },
+    { type: 'file', file: 'test.pdf', config_target: 'file:E2eProject.Projects.Project:cover_file' },
+  ]
+  for (const pick of picks) pick.id = (await seededMedia(page, pick.type, pick.config_target ?? 'default', [pick.file])).id
+  const response = await page.request.post('/__e2e/db/factory', {
+    data: {
+      schema: 'Brando.Content.Module', creator_id: 1, fields: ['id'],
+      attributes: {
+        name: { en: 'Default media' }, namespace: { en: 'general' }, help_text: { en: 'Default media' }, class: 'default-media',
+        type: 'liquid', code: '<p>{{ image.id }}</p>', refs: [], multi: false, datasource: false,
+        vars: picks.map(({ type, config_target }, sequence) => (
+          { type, key: type, label: type, sequence, placement: 'content', width: 'full', config_target }
+        )),
+      },
+    },
+  })
+  expect(response.ok(), await response.text()).toBeTruthy()
+  const path = `/admin/config/content/modules/update/${(await response.json()).id}`
+  await page.goto(path)
+  await syncLV(page)
+  await openModuleTab(page, 'Variables')
+  for (const { type, id } of picks) {
+    await page.getByRole('button', { name: `Edit variable ${type}`, exact: true }).click()
+    const modal = page.getByRole('dialog', { name: 'Edit variable' })
+    await modal.getByRole('tab', { name: 'Default value', exact: true }).click()
+    await modal.getByRole('button', { name: `Select ${type}`, exact: true }).click()
+    await page.locator(`#${type}-picker .${type}-picker__${type}[phx-value-id="${id}"]`).click()
+    await expect(modal.locator(`input[name$="[${type}_id]"]`)).toHaveValue(String(id))
+    await modal.getByRole('button', { name: 'Done', exact: true }).click()
+    await expect(modal).toBeHidden()
+  }
+
+  await page.getByTestId('submit').click()
+  await expect(page).toHaveURL('/admin/config/content/modules')
+  await page.goto(path)
+  await syncLV(page)
+  for (const [n, { type, id }] of picks.entries()) await expect(page.locator(`#module_vars_${n}_${type}_id`)).toHaveValue(String(id))
 })
 
 // A module that pages use can't go to the trash: the seeded Index pages use

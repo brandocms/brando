@@ -12,12 +12,15 @@ defmodule BrandoAdmin.Content.ModuleFormLive do
   alias Brando.Content.Var
   alias Brando.Villain.Blocks.TextBlock
   alias BrandoAdmin.Components.Content
+  alias BrandoAdmin.Components.FilePicker
   alias BrandoAdmin.Components.Form.Block.LiquidPreview
   alias BrandoAdmin.Components.Form.Input
   alias BrandoAdmin.Components.Form.Input.Blocks.TipTapLinkDialog
   alias BrandoAdmin.Components.Form.ModuleProps
   alias BrandoAdmin.Components.Form.Primitives
   alias BrandoAdmin.Components.Form.TabNotice
+  alias BrandoAdmin.Components.ImagePicker
+  alias BrandoAdmin.Components.VideoPicker
   alias Ecto.Changeset
 
   import Ecto.Query, only: [from: 2]
@@ -144,6 +147,9 @@ defmodule BrandoAdmin.Content.ModuleFormLive do
           />
         </div>
       </.form>
+      <.live_component module={FilePicker} id="file-picker" current_user={@current_user} />
+      <.live_component module={ImagePicker} id="image-picker" current_user={@current_user} />
+      <.live_component module={VideoPicker} id="video-picker" current_user={@current_user} />
       <.live_component module={TipTapLinkDialog} id="tiptap-link-dialog" />
     </div>
 
