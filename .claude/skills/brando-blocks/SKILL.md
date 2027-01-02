@@ -475,9 +475,11 @@ row, and nothing is renamed. The ids are put in when the params are cast (`Ops.w
 `fill_moved/3`), through the one lookup there is (`Ops.saved_rows/3`): the row with the id, else the
 one of the name, and a saved row for one param alone. An id in an op (`Ops.identity_only/2`) says
 that the row is saved, and nothing else, so BlockField gives those of a moved block theirs
-(`Ops.with_ids_of/2`). Two saved ones with one name are each named by their id: a variable or a cell
-by a `twin_id` beside its key, a table row as one stored without a sync uid, and go on so when the
-other one is taken out. Whatever writes a picture as a new row (a moved block, a copy, a
+(`Ops.with_ids_of/2`). Two variables of a block, or two cells of a row, never have one key here:
+`VarGuard.own_keys/3` gives all but the last another (`key__2`) in whatever makes or writes them
+(`name_vars/1`), and in rows the editor reads that were stored past that, where it writes them too
+(`name_stored/1`, in `EditSession.saved_rows/3` and Form's `fetch_entry/2`). So read an entry's
+blocks for the editor through one of those two. Whatever writes a picture as a new row (a moved block, a copy, a
 translation, a restore, a proposal) gives the row the name it had, before its id is dropped. A name
 counts within its gallery alone, as a copy keeps those of the original. A ref keeps its gallery,
 unless something in it changes, by `gallery_id`, which is all it has in the save's changeset. Its
@@ -963,9 +965,7 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   value than the one asked for is the context's own, and settles it. Places are told as values
   are. A context that gives the entry back without its blocks says nothing: what the write asked
   for stands in for them. What stays pending is made
-  again as the ops an editor sends. Variables of one block, or cells of one row, can share a key:
-  they go by their ids alone, and without ids they are one value. Once the block's move is stored,
-  a change to one of them that the save left out can't be placed, and is not made again.
+  again as the ops an editor sends.
   Whatever casts the state, a recovery copy too, fills a moved block from its saved row first
   (`BlockField.fill_moved/3`, `Settlement.snapshot/4`). A copy that failed to take some of the work
   (`Settlement.complete/1`) is stored beside the one there was, never over it, and the form says

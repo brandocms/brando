@@ -823,5 +823,6 @@ defmodule Brando.LivePreview do
     changeset
     |> Brando.Utils.apply_changes_recursively()
     |> Map.merge(updated_entry_assocs)
+    |> Brando.Villain.StoredMedia.read()
   end
 end

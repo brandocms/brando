@@ -431,6 +431,17 @@ test('named styles remain distinct and visual clearing retains links and anchors
   expect(after).toContain('id="here"'); expect(after).toContain('href="/here"'); expect(after).not.toContain('class="foo')
 })
 
+// As Google Docs puts it on the clipboard: everything in a <b> that isn't bold, and the
+// weight of each piece in its style
+test('text copied in Google Docs is bold where it is bold there', async ({ page }) => {
+  await setup(page, { content: '<p></p>' })
+  const piece = (text, weight = 400) => `<span style="font-size:11pt;font-family:Arial,sans-serif;background-color:transparent;font-weight:${weight};font-style:normal;font-variant:normal;text-decoration:none;vertical-align:baseline;white-space:pre;white-space:pre-wrap;">${text}</span>`
+  const line = pieces => `<p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt;">${pieces}</p>`
+  await page.evaluate(copied => harness.current.editor.view.pasteHTML(copied),
+    `<meta charset='utf-8'><meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1d1c5c8e-7fff-3c0a-8d4f-5d8f0a6b2c11"><ul style="margin-top:0;margin-bottom:0;padding-inline-start:48px;"><li dir="ltr" style="list-style-type:disc;font-size:11pt;font-weight:400;" aria-level="1">${line(piece('Breakfast'))}</li></ul>${line(piece('All rooms have a ') + piece('sea view', 700) + piece('.'))}</b><br class="Apple-interchange-newline">`)
+  expect(await html(page)).toBe('<ul><li><p>Breakfast</p></li></ul><p>All rooms have a <strong>sea view</strong>.</p>')
+})
+
 test('paste converts inline emphasis and preserves deliberate link targets', async ({ page }) => {
   await setup(page)
   const result = await page.evaluate(() => {

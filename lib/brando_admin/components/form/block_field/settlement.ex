@@ -657,7 +657,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     {:ok, rows} = Ops.fetch_part(diff, list)
     now = rows_at(stored, list)
 
-    # Rows that can't be told apart, as two variables with one key, were set whole and are again
+    # Rows that can't be told apart, as two with one sync uid, were set whole and are again
     if alike?(Enum.map(rows, &Ops.row_key(&1, key))) or Enum.any?(now ++ was, &(Ops.identity(&1, key) == :none)),
       do:
         if(is_map_key(left, list),
@@ -761,14 +761,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     case Ops.fetch_part(block, address) do
       :error -> nil
       {:ok, _row} when is_tuple(last) -> :there
-      {:ok, [_ | _] = rows} -> rows |> Enum.map(&lasting_name(&1, last)) |> in_order(last) |> names_or(rows)
+      {:ok, [_ | _] = rows} -> rows |> Enum.map(&Ops.row_key(&1, last)) |> in_order(last) |> names_or(rows)
       {:ok, value} -> comparable(value)
     end
   end
-
-  # Two variables with one key have other ids in a block that was written anew
-  defp lasting_name(%{"twin_id" => _} = var, key), do: Ops.row_key(Map.take(var, ["key"]), key)
-  defp lasting_name(row, key), do: Ops.row_key(row, key)
 
   # A block's refs are read in the order of its module, whatever order they were
   # written in

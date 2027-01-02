@@ -54,7 +54,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.FrozenDraftsTest do
       ),
       root(2, "box", type: :container, children: [block(21, "x"), block(22, "y")]),
       root(3, "bin", type: :container, children: [block(31, "z")]),
-      root(4, "last", description: "Saved", vars: [var(3, "photo", nil), var(4, "photo", nil)])
+      root(4, "last", description: "Saved", vars: [var(3, "cover", nil), var(4, "photo", nil)])
     ]
   end
 
@@ -146,8 +146,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.FrozenDraftsTest do
           set(
             "last",
             [
-              {:at, "vars", {"twin_id", "4"},
-               for(id <- [3, 4], do: %{"id" => id, "key" => "photo", "twin_id" => "#{id}"})},
+              {:at, "vars", {"key", "photo"}, [%{"id" => 3, "key" => "photo"}]},
               "image_id"
             ],
             40

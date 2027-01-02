@@ -837,8 +837,8 @@
             "at": [
               [
                 "vars",
-                "twin_id",
-                "4"
+                "key",
+                "photo"
               ],
               "image_id"
             ],

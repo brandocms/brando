@@ -59,7 +59,8 @@ defmodule Brando.TwoArticleEditors do
     })
   end
 
-  defp insert_root!(c, article, sequence, params, join \\ Article.Blocks) do
+  @doc "Stores the root `params` in `article`."
+  def insert_root!(c, article, sequence, params, join \\ Article.Blocks) do
     params = Map.put(params, "source", to_string(join))
     block = %Block{} |> Block.recursive_block_changeset(params, c.user) |> Repo.insert!()
     Repo.insert!(struct!(join, entry_id: article.id, block_id: block.id, sequence: sequence))
@@ -91,42 +92,6 @@ defmodule Brando.TwoArticleEditors do
   defp show_root(c, uid) do
     EditSession.sync_saved(c.article)
     for view <- [c.a, c.b], do: await(fn -> has_element?(view, "#entry_block_form-#{uid}") end)
-  end
-
-  @doc """
-  Adds the root `photos` to the article, with two image variables of one key.
-  Gives the images there are to pick.
-  """
-  def two_photos(c) do
-    photos = for label <- ~w(First Second), do: %{"type" => "image", "key" => "photo", "label" => label}
-    named = for photo <- photos, do: %{photo | "key" => photo["label"]}
-
-    module =
-      c.user |> ProposalFixtures.module!("Photos", "{{ photo }}", vars: named) |> ProposalFixtures.one_key!("photo")
-
-    vars = for {photo, n} <- Enum.with_index(photos), do: Map.put(photo, "sequence", n)
-    params = %{"uid" => "photos", "type" => "module", "module_id" => module.id, "vars" => vars}
-    c |> insert_root!(c.article, 3, params) |> ProposalFixtures.one_key!("photo")
-    show_root(c, "photos")
-    for _ <- 1..2, do: Factory.insert(:image, creator_id: c.user.id, status: :processed).id
-  end
-
-  @doc "Picks an image for the variable at `index` of a block."
-  def pick_photo(view, uid, index, image),
-    do: Brando.EditSessionEditors.set(view, uid, photo_path(index), to_string(image))
-
-  defp photo_path(index), do: ["entry_block", "block", "vars", to_string(index), "image_id"]
-
-  @doc "The images a view shows in the two variables of `two_photos/1`."
-  def shown_photos(view, uid \\ "photos") do
-    params = view |> render() |> form_params("#entry_block_form-#{uid}")
-    for index <- 0..1, id = get_in(params, photo_path(index)), do: if(id != "", do: String.to_integer(id))
-  end
-
-  @doc "The images that are stored in them."
-  def stored_photos(article, uid \\ "photos") do
-    rows = EditSession.saved_rows(Article, article.id).blocks
-    for %{block: %{uid: ^uid, vars: vars}} <- rows, var <- vars, do: var.image_id
   end
 
   @doc """

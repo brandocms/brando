@@ -1040,7 +1040,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       {[row], _below} ->
         with {there, below} <- find(below, row), do: {there, [{key, Ops.row_key(row, key)} | below]}
 
-      {[], []} when field not in ["id", "twin_id"] ->
+      {[], []} when field != "id" ->
         {:new, [{key, name}]}
 
       _ ->
