@@ -133,12 +133,31 @@ const liveConnection = page => (page.__liveConnection ??= { refused: false, sock
 
 const routeLiveSocket = async page => {
   const live = liveConnection(page)
+  let hold = null
+  const held = []
   await page.routeWebSocket(/\/live\/websocket/, ws => {
     if (live.refused) return ws.close({ code: 4001, reason: 'e2e: connection lost' })
     const server = ws.connectToServer()
     live.sockets.add({ ws, server })
+    server.onMessage(message => {
+      if (hold?.waits && String(message).includes(hold.from)) hold.begin()
+      if (hold && !hold.waits) held.push({ text: String(message), send: () => ws.send(message) })
+      else ws.send(message)
+    })
   })
   return {
+    // From the message that has `from` on, what the server sends waits until `release`.
+    // Resolves when that one is there.
+    holdFrom: from => new Promise(resolve => {
+      hold = { from, waits: true, begin() { hold.waits = false; resolve() } }
+    }),
+    holds: text => held.some(message => message.text.includes(text)),
+    // All of it, or what came before the first that has `before`
+    release: before => {
+      if (!before) hold = null
+      const first = before ? held.findIndex(({ text }) => text.includes(before)) : held.length
+      held.splice(0, first).forEach(({ send }) => send())
+    },
     // What the server sends no longer reaches the page, which goes on sending
     deafen: () => live.sockets.forEach(({ server }) => server.onMessage(() => {})),
     // The same once the server has said `last`. Resolves when it has said `unheard`.
@@ -166,8 +185,9 @@ const dropConnection = async page => {
 }
 
 // Let LiveSocket's retries through again (see `dropConnection`).
+const allowConnection = page => { liveConnection(page).refused = false }
 const restoreConnection = async page => {
-  liveConnection(page).refused = false
+  allowConnection(page)
   await syncLV(page, 30000)
 }
 
@@ -435,6 +455,7 @@ module.exports = {
   workStored,
   routeLiveSocket,
   dropConnection,
+  allowConnection,
   restoreConnection,
   dragAndDrop,
   toggleLivePreview,

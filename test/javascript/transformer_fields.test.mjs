@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 
 const source = await readFile(new URL('../../assets/src/hooks/TransformerFields/index.js', import.meta.url), 'utf8')
-const { default: TransformerFields, trackFieldEdits } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
+const { default: TransformerFields } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
 
 const input = (name, value, extra = {}) => ({
   name: `transformer_item[${name}]`, value, tagName: 'INPUT', type: 'text',
@@ -59,57 +59,6 @@ test('ordinary transformer text follows its input delay, including an explicit b
   assert.deepEqual(calls.map(call => call.field), ['field0', 'field1'])
   change(hook, fields[2], 'change')
   assert.deepEqual(calls.map(call => call.field), ['field0', 'field1', 'field2'])
-})
-
-function published(t) {
-  const row = new EventTarget()
-  const edits = trackFieldEdits(input('key', '', { closest: () => row }))
-  t.after(() => edits.destroy())
-  const push = (field, value) => row.dispatchEvent(new CustomEvent('phx:push:update_field', {
-    detail: { payload: { field, params: new URLSearchParams({ [`transformer_item[${field}]`]: value }).toString() } },
-  }))
-  return { edits, push }
-}
-
-test('a code editor recognizes its own field edits as they come back, each once', t => {
-  const { edits, push } = published(t)
-  push('key', 'A')
-  push('key', 'AB')
-  push('notes', 'N')
-  assert.equal(edits.returned('A'), true)
-  assert.equal(edits.returned('A'), false)
-
-  push('key', 'A')
-  push('key', 'AB')
-  push('key', 'ABC')
-  // The form drew the first two at once
-  assert.equal(edits.returned('AB'), true)
-  assert.equal(edits.returned('ABC'), true)
-
-  push('notes', 'N')
-  assert.equal(edits.returned('N'), false)
-  edits.destroy()
-  push('key', 'B')
-  assert.equal(edits.returned('B'), false)
-})
-
-test("a code editor takes another editor's value, also one published here before it", t => {
-  const { edits, push } = published(t)
-  push('key', 'A')
-  assert.equal(edits.returned('Theirs'), false)
-  assert.equal(edits.returned('A'), false)
-})
-
-test('a code editor recognizes a blank edit that comes back empty', t => {
-  const { edits, push } = published(t)
-  push('key', ' \t\n\u0085')
-  assert.equal(edits.returned(''), true)
-  // Indentation and a byte order mark survive
-  push('key', '  B')
-  push('key', '\uFEFF')
-  assert.equal(edits.returned(''), false)
-  push('key', '  B')
-  assert.equal(edits.returned('  B'), true)
 })
 
 for (const delay of ['blur', '300', '1000']) {

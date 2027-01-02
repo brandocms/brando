@@ -2,6 +2,7 @@ import { Dom } from '@brandocms/jupiter'
 import Flatpickr from 'flatpickr'
 import { Norwegian } from 'flatpickr/dist/l10n/no.js'
 import { draw, write } from '../../Presence/drawn'
+import { keeps } from '../../Presence/unstored'
 
 const LOCALES = {
   no: Norwegian
@@ -12,9 +13,11 @@ export default app => ({
     this.locale = this.el.dataset.locale
     this.serverValue = this.el.dataset.value
     this.initialize()
+    this.el.addEventListener('brando:heard', ({ detail }) => this.updated(detail.instead))
   },
 
-  updated() {
+  // `instead`: what its editor chose isn't there, also where that is what it showed before
+  updated(instead) {
     // The named input lives inside the ignored Flatpickr subtree, so
     // LiveView never renames it. A subform row's inputs are named by
     // position, which changes when a row above it is removed; keep the name
@@ -22,8 +25,11 @@ export default app => ({
     const name = this.el.dataset.name
     if (name && this.$targetEl.name !== name) this.$targetEl.name = name
 
+    // What is drawn can be from before its editor chose
+    if (!instead && keeps(this.$targetEl)) return
+
     const value = this.el.dataset.value
-    if (value === this.serverValue) {
+    if (value === this.serverValue && !instead) {
       if (this.el.dataset.stored !== this.stored) this.drawn()
       return
     }

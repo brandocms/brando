@@ -337,6 +337,8 @@ test.describe('Block Table Rows', () => {
     const names = () => rows.getByRole('textbox', { name: 'Name' }).evaluateAll(inputs => inputs.map(i => i.value))
     const gliding = on => rows.evaluateAll((rows, on) => rows.forEach(row => { row.animated = on }), on)
     const grab = async () => {
+      // The page scrolls under a row that is dragged near the bottom of the window
+      await rows.nth(1).evaluate(row => row.scrollIntoView({ block: 'center' }))
       const handle = await rows.nth(1).locator('.sort-handle').boundingBox()
       const over = await rows.nth(0).locator('.sort-handle').boundingBox()
       await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)

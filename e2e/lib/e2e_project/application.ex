@@ -22,15 +22,16 @@ defmodule E2eProject.Application do
       E2eProjectWeb.Telemetry,
       # Start the PubSub system
       {Phoenix.PubSub, name: E2eProject.PubSub},
-      # Start the Endpoint (http/https)
-      E2eProjectWeb.Endpoint,
       # Start the Presence system
       E2eProject.Presence,
       # Start the Brando supervisor
       Brando,
       # Start rate limiters for API endpoints
       BrandoJsonApi.RateLimit,
-      BrandoGraphql.RateLimit
+      BrandoGraphql.RateLimit,
+      # Last, as in an installed project: a page that is back after a restart would get in
+      # before there is an edit session to join
+      E2eProjectWeb.Endpoint
       # Start a worker by calling: E2eProject.Worker.start_link(arg)
       # {E2eProject.Worker, arg},
     ]
