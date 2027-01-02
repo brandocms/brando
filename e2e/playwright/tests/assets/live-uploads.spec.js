@@ -72,6 +72,16 @@ test('repetitive readings stay on the same connection and report progress once p
   expect(progress).toEqual([32, 64, 96, 100])
 })
 
+test('the panel stands above the faces in the corner', async ({ page }) => {
+  await openLibrary(page)
+  await upload(page).setInputFiles([meter])
+  const uploads = page.locator('.upload-manager-drawer')
+  await expect(uploads).toBeVisible()
+  const [panel, faces] = await Promise.all([uploads, page.locator('.presences')].map(el => el.boundingBox()))
+  expect(panel.y + panel.height).toBeLessThanOrEqual(faces.y)
+  await expectStored(page, meter)
+})
+
 test('parallel files keep their bytes across exact boundaries and a later repetitive section', async ({ page }) => {
   const { sockets, sizes, compressed } = await openLibrary(page)
   const readings = Buffer.alloc(64_000)

@@ -1143,10 +1143,10 @@ test.describe('Shared text', () => {
 
     await dropConnection(page)
     await headline(page).fill('Offline heading')
-    await body(page).focus()
+    await body(page).press(caretTo.start)
     await page.keyboard.insertText('Offline. ')
     await headline(other).fill('Peer heading')
-    await body(other).focus()
+    await body(other).press(caretTo.start)
     await other.keyboard.insertText('Peer. ')
     await restoreConnection(page)
     await expect(asked).toBeVisible()
