@@ -19,7 +19,9 @@ defmodule Brando.Content.BlockIdentity do
       the restore sets back to the revision's takes the revision's module
       version, so a block from before a module change shows as needing an
       upgrade. A block the entry no longer has comes back with the
-      revision's sync uid. A revision stored before blocks had either holds
+      revision's sync uid, and so does one that the editor brings back under
+      another uid, as another write took it out (`sources` in the block
+      field's `Ops`). A revision stored before blocks had either holds
       no identity for them: the blocks keep their own.
 
   A table row's sync uid comes with its params instead: the row is named by
@@ -124,6 +126,47 @@ defmodule Brando.Content.BlockIdentity do
       do: Changeset.force_change(changeset, :module_version, version),
       else: changeset
   end
+
+  @doc """
+  The entry's changeset `entry`, which is refused at its write when another save has stored a
+  block by the name of a new one in it since its blocks were read (`name_taken?/1`). Two working
+  copies can bring the same block back. To a translation's source they are one: its next version
+  would leave the other out, with what somebody has typed in it.
+  """
+  @spec guard_names(Changeset.t()) :: Changeset.t()
+  def guard_names(%Changeset{data: %{id: id}, changes: changes} = entry) do
+    names =
+      for {_name, [%Changeset{data: %{block: _}} | _] = rows} <- changes,
+          row <- rows,
+          name <- names(row.changes[:block]),
+          do: name
+
+    if id == nil or names == [], do: entry, else: Changeset.prepare_changes(entry, &refuse_taken(&1, names))
+  end
+
+  # The names new blocks have that aren't their own uid
+  defp names(%Changeset{action: action, changes: changes}) do
+    below = changes |> Map.get(:children, []) |> Enum.flat_map(&names/1)
+    if action == :insert and changes[:sync_uid] not in [nil, changes[:uid]], do: [changes.sync_uid | below], else: below
+  end
+
+  defp names(_unchanged), do: []
+
+  defp refuse_taken(%Changeset{data: %schema{id: id} = read} = entry, names) do
+    taken? =
+      Enum.any?(Brando.EditSession.saved_rows(schema, id), fn {field, rows} ->
+        known = index(Map.get(read, :"entry_#{field}"))
+        Enum.any?(index(rows), fn {uid, block} -> block.sync_uid in names and not is_map_key(known, uid) end)
+      end)
+
+    if taken?,
+      do: Changeset.add_error(entry, :id, "has a block that was stored since", validation: :name_taken),
+      else: entry
+  end
+
+  @doc "Whether a save was refused because a block it brings back has been stored since (`guard_names/1`)."
+  @spec name_taken?(Changeset.t()) :: boolean()
+  def name_taken?(%Changeset{errors: errors}), do: match?({_message, [validation: :name_taken]}, errors[:id])
 
   # A revision stored before blocks had a module version or a sync uid
   # holds structs without the key: no identity, not nil.

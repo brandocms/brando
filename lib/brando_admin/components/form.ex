@@ -40,6 +40,7 @@ defmodule BrandoAdmin.Components.Form do
   alias Brando.Blueprint.ErrorTranslator
   alias Brando.Blueprint.Forms, as: BlueprintForms
   alias Brando.Blueprint.Sensitive
+  alias Brando.Content.BlockIdentity
   alias Brando.Content.Blocks
   alias Brando.Drafts.Restore
   alias Brando.EditSession
@@ -6716,6 +6717,7 @@ defmodule BrandoAdmin.Components.Form do
       |> assoc_all_block_fields(changeset)
       |> lock_rows(socket, superuser?)
       |> Brando.Trait.Creator.stamp_if_edited(schema, current_user)
+      |> BlockIdentity.guard_names()
 
     changeset = guard_review(assigns[:review_guard], changeset, current_user, :save)
     {fence, changeset, render_failures} = render_for_save(socket, changeset)

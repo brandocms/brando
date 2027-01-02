@@ -195,6 +195,32 @@ defmodule BrandoAdmin.WorkingCopyPlacementTest do
     assert {gone.sync_uid, gone.module_version} == {"gone-sync", 2}
   end
 
+  # Brought back long ago under the uid it has since, as another write had taken them out
+  test "blocks that were kept once come back with the revision's content and version as any do", c do
+    roots!(c, [
+      module_block(c, "root-kept", "As in the revision"),
+      container(c, "box", [module_block(c, "child-kept", "As in the revision"), module_block(c, "gone-kept", "Deleted")])
+    ])
+
+    stamp!("gone-kept", sync_uid: "gone-sync")
+    for uid <- ~w(root-kept child-kept gone-kept), do: stamp!(uid, module_version: 2)
+    revision = revision!(c)
+    saved = tree(c.page)
+
+    Repo.delete!(row("gone-kept"))
+
+    for uid <- ~w(root-kept child-kept) do
+      edit!(c, uid, "Edited since")
+      stamp!(uid, module_version: 4)
+    end
+
+    load_and_save(c, revision)
+    await(fn -> tree(c.page) == saved end)
+
+    for uid <- ~w(root-kept child-kept), do: assert({body(uid), row(uid).module_version} == {"As in the revision", 2})
+    assert {row("gone-kept").sync_uid, row("gone-kept").module_version} == {"gone-sync", 2}
+  end
+
   test "a child moved out of a nested container goes back into it", c do
     roots!(c, [
       container(c, "boxA", [

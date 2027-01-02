@@ -379,7 +379,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
 
     cond do
       is_map_key(mine, :inserted) and Ops.known?(state, uid) ->
-        own = whole(diff, uid, Authors.from_block(marks), account)
+        own = diff |> put_known("sync_uid", state.sources[uid]) |> whole(uid, Authors.from_block(marks), account)
         theirs = for {address, _new?} <- Ops.taken_rows(diff, own), do: dump_address(address)
         placed |> Map.put("inserted", own) |> Map.merge(if(theirs == [], do: %{}, else: %{"theirs" => theirs}))
 
