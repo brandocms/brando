@@ -20,9 +20,12 @@ defmodule BrandoAdmin.Components.Form.Refused do
   alias BrandoAdmin.Components.Form.TypedOver
   alias Ecto.Changeset
 
-  @type item :: %{html: String.t(), theirs?: boolean()}
+  @type item :: %{html: String.t(), theirs: String.t() | nil}
 
-  @doc "Each thing that is wrong in the fields `keys` of `form` and in its blocks. `:theirs?` is for what a colleague did."
+  @doc """
+  Each thing that is wrong in the fields `keys` of `form` and in its blocks. `:theirs` is for
+  what a colleague who is here did and hasn't saved: the ID of the field or block in the page.
+  """
   @spec items(Phoenix.LiveView.Socket.t(), Changeset.t(), struct(), [atom()]) :: [item()]
   def items(socket, %Changeset{} = changeset, form, keys),
     do: in_fields(socket, changeset, form, keys) ++ in_blocks(socket, changeset, form)
@@ -30,8 +33,11 @@ defmodule BrandoAdmin.Components.Form.Refused do
   defp in_fields(socket, changeset, form, keys) do
     for key <- keys,
         own = %{changeset | errors: Keyword.take(changeset.errors, [key]), changes: fields(changeset, form, key)},
-        {label, wrong} <- ErrorTranslator.describe(own, form, &wrong/1),
-        do: item(socket, bold(label), wrong, SharedText.author(socket, [to_string(key)]))
+        {label, wrong} <- ErrorTranslator.describe(own, form, &wrong/1) do
+      address = [to_string(key)]
+      by = if SharedText.changed_by_another?(socket, address), do: SharedText.author(socket, address)
+      item(socket, bold(label), wrong, by, "#{socket.assigns.singular}_#{key}-field-wrapper")
+    end
   end
 
   # The blocks are told of by themselves
@@ -42,8 +48,10 @@ defmodule BrandoAdmin.Components.Form.Refused do
     for {name, blocks} <- blocks(changeset, form),
         state <- [SharedText.block_state(socket, name)],
         {uid, block} <- blocks,
-        {label, wrong} <- in_part(block, nil),
-        do: item(socket, in_block(label, block, state && TypedOver.place(state, uid)), wrong, author(state, uid))
+        {label, wrong} <- in_part(block, nil) do
+      what = in_block(label, block, state && TypedOver.place(state, uid))
+      item(socket, what, wrong, author(state, uid), "base-block-#{uid}")
+    end
   end
 
   @doc "The blocks that are refused, with their changesets, by block field."
@@ -62,10 +70,14 @@ defmodule BrandoAdmin.Components.Form.Refused do
     do: [{Changeset.get_field(block, :uid), block} | changes |> Map.get(:children, []) |> Enum.flat_map(&refused/1)]
 
   # What is wrong in a block, or in a part of it called `name`, but for the blocks in it
-  defp in_part(%Changeset{data: %HtmlBlock.Data{}} = data, _name),
-    do: data |> Changeset.apply_changes() |> HtmlParams.wrong()
+  defp in_part(%Changeset{data: %HtmlBlock.Data{}} = data, name) do
+    values = data |> Changeset.apply_changes() |> HtmlParams.wrong()
+    values ++ in_changes(%{data | errors: Keyword.delete(data.errors, :values)}, name)
+  end
 
-  defp in_part(%Changeset{changes: changes, errors: errors}, name) do
+  defp in_part(part, name), do: in_changes(part, name)
+
+  defp in_changes(%Changeset{changes: changes, errors: errors}, name) do
     own =
       Enum.flat_map(errors, fn
         {:data, {_message, [{:keys, _}, {:validation, :html_params}]}} -> HtmlParams.wrong(changes.data.data)
@@ -84,6 +96,7 @@ defmodule BrandoAdmin.Components.Form.Refused do
     DraftPreview.row_name(to_string(key), row)
   end
 
+  defp part_name(:params, part), do: Changeset.get_field(part, :label) || Changeset.get_field(part, :key)
   defp part_name(_key, _part), do: nil
 
   defp in_block(label, block, place) do
@@ -106,9 +119,9 @@ defmodule BrandoAdmin.Components.Form.Refused do
     end
   end
 
-  defp item(%{assigns: %{current_user: %{id: me}}} = socket, what, wrong, by) do
-    theirs? = by not in [nil, me]
-    %{html: sentence(what, wrong, if(theirs?, do: Drafts.name(socket, by))), theirs?: theirs?}
+  defp item(%{assigns: %{current_user: %{id: me}}} = socket, what, wrong, by, place) do
+    name = if by != me, do: Drafts.name(socket, by)
+    %{html: sentence(what, wrong, name), theirs: name && place}
   end
 
   defp sentence(what, wrong, name) do

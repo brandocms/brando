@@ -8933,7 +8933,7 @@ defmodule BrandoAdmin.Components.Form do
   # `env` says what the errors stopped: a save, or opening the live preview.
   defp push_errors(socket, changeset, form, schema, env \\ :save) do
     title = if env == :save, do: gettext("It isn’t saved yet"), else: gettext("The preview can’t be shown yet")
-    {groups, _grouped_keys} = group_constraint_items(changeset, form, schema)
+    {groups, grouped_keys} = group_constraint_items(changeset, form, schema)
 
     # A field this form does not draw (a named form that leaves it out) can
     # still be refused: no input marks it
@@ -8941,7 +8941,7 @@ defmodule BrandoAdmin.Components.Form do
     items = Refused.items(socket, changeset, form, drawn_keys)
 
     tab_with_first_error =
-      (drawn_keys ++ undrawn_keys)
+      (drawn_keys ++ grouped_keys ++ undrawn_keys)
       |> List.first()
       |> Brando.Blueprint.Forms.get_tab_for_field(form)
 
@@ -8980,24 +8980,24 @@ defmodule BrandoAdmin.Components.Form do
     |> assign(:active_tab, tab_with_first_error)
     |> push_event("b:select_form_tab", %{id: "#{socket.assigns.id}-el", name: tab_with_first_error})
     |> push_event("b:alert", %{title: title, html: html, type: "error"})
-    |> go_to_first_error(Refused.blocks(changeset, form), not Enum.any?(items, & &1.theirs?))
+    |> go_to_first_error(Refused.blocks(changeset, form), for(%{theirs: id} when id != nil <- items, do: id))
   end
 
   defp error_list(items), do: ~s(<ul class="error-keys">#{Enum.map(items, &"<li>#{&1}</li>")}</ul>)
 
   # The page goes to the first error it shows. A block may not show its own yet, so the
-  # blocks that are refused come first (`BlockField`, "show_refused"). The cursor goes along
-  # (`focus?`), but not where a colleague did it: it would lock the field for them, who are
-  # the ones to mend it.
-  defp go_to_first_error(socket, [], focus?), do: push_event(socket, "b:scroll_to_first_error", %{focus: focus?})
+  # blocks that are refused come first (`BlockField`, "show_refused"). The cursor goes along,
+  # but not where a colleague who is here did it (`theirs`, by their place in the page): it
+  # would lock the field for them, who are the ones to mend it.
+  defp go_to_first_error(socket, [], theirs), do: push_event(socket, "b:scroll_to_first_error", %{theirs: theirs})
 
-  defp go_to_first_error(socket, refused, focus?) do
+  defp go_to_first_error(socket, refused, theirs) do
     for {field, blocks} <- refused do
       send_update(BlockField,
         id: "#{socket.assigns.id}-blocks-#{field}",
         event: "show_refused",
         uids: Enum.map(blocks, &elem(&1, 0)),
-        focus: focus?
+        theirs: theirs
       )
     end
 

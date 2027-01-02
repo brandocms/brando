@@ -66,9 +66,9 @@ export default app => ({
       window.open(url, '_blank', 'noopener')
     })
 
-    // `focus` is false where a colleague made the error: the cursor would lock the
-    // field for the one who is to mend it
-    this.handleEvent('b:scroll_to_first_error', ({ focus }) => {
+    // `theirs`: the fields and blocks where a colleague who is here made the error. The
+    // cursor would lock them for the one who is to mend it
+    this.handleEvent('b:scroll_to_first_error', ({ theirs }) => {
       // The error of a field the form does not draw is rendered hidden: it
       // has no place to scroll to and no control to focus.
       const firstError = Array.from(Dom.all('.field-error')).find(($error) => !$error.closest('[hidden]'))
@@ -83,11 +83,11 @@ export default app => ({
       const invalid = wrapper && wrapper.querySelector('[aria-invalid="true"]')
       // A radio group carries the error for its radios and takes no focus
       // itself.
-      const control = focus &&
+      const block = firstError.closest('.base-block')
+      const control = !theirs.includes((block || wrapper)?.id) &&
         ((invalid?.matches('[role="radiogroup"]') && invalid.querySelector('input[type="radio"]:not(:disabled)')) ||
         invalid)
 
-      const block = firstError.closest('.base-block')
       if (block) {
         visitBlock(block.dataset.blockUid, at => at && { to: firstError, focus: control }, { inside: true, focus: !!control })
         return

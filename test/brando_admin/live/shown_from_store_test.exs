@@ -13,6 +13,7 @@ defmodule BrandoAdmin.ShownFromStoreTest do
   alias Brando.BlockFixtures
   alias Brando.ProposalFixtures, as: Fixtures
   alias BrandoAdmin.Components.Form.BlockField
+  alias BrandoAdmin.Components.Form.Refused
 
   @text ~w(child_block refs 0 data data text)
   @root_text ~w(entry_block block refs 0 data data text)
@@ -257,22 +258,45 @@ defmodule BrandoAdmin.ShownFromStoreTest do
                   "Size in “Sized” (block 1): is not a valid value",
                   "Price in “HTML” (block 2): Enter a number",
                   "Size in “Sized” (block 2): is not a valid value (last changed by #{c.name})"
-                ], false}
+                ], ["base-block-two"]}
 
-      # The cursor goes to what is only one's own
       set(colleague, "two", @size, "full")
       await(fn -> shown(view, "two", @size) == "full" end)
-      assert {[_, _], true} = refused(view)
+      assert {[_, _], []} = refused(view)
     end
 
     test "says who emptied a field, until one has written in it oneself", %{view: view} = c do
       title(c.colleague, "")
       await(fn -> render(view) |> form_params("#page_form_form") |> get_in(~w(page title)) == "" end)
-      assert refused(view) == {["Title is empty: #{c.name} emptied it."], false}
+      assert refused(view) == {["Title is empty: #{c.name} emptied it."], ["page_title-field-wrapper"]}
 
       title(view, "Mine")
       title(view, "")
-      assert refused(view) == {["Title is empty."], true}
+      assert refused(view) == {["Title is empty."], []}
+    end
+
+    test "says nothing of who has left, for whom the field is not locked", %{view: view} = c do
+      title(c.colleague, "")
+      await(fn -> render(view) |> form_params("#page_form_form") |> get_in(~w(page title)) == "" end)
+      kill_live(c.colleague)
+      await(fn -> refused(view) == {["Title is empty."], []} end)
+    end
+
+    test "says nothing of who has saved it", %{view: view} = c do
+      title(c.colleague, "Theirs")
+      await(fn -> render(view) |> form_params("#page_form_form") |> get_in(~w(page title)) == "Theirs" end)
+      {[pending], here} = taken(view)
+      assert pending =~ "(last changed by #{c.name})"
+
+      submit(c.colleague)
+      assert_redirect(c.colleague)
+      settle(view)
+      assert {["<b>Title</b>: taken"], _} = taken(view, here)
+    end
+
+    test "names what is wrong with the parameters of an HTML block", %{view: view} do
+      set(view, "one", ~w(child_block refs 0 data data params 0 key), "9")
+      assert {["Price in “HTML” (block 2): must start with" <> _], []} = refused(view)
     end
   end
 
@@ -281,12 +305,28 @@ defmodule BrandoAdmin.ShownFromStoreTest do
     view |> element("#page_form_form") |> render_change(params)
   end
 
-  # What the alert says, and whether the cursor goes along
+  # What is said of a title that is taken, with `here` in the entry, and who is
+  defp taken(view, here \\ nil) do
+    test = self()
+
+    ask = fn assigns ->
+      socket = %{assigns: %{assigns | presences: here || assigns.presences}}
+      changeset = assigns.entry |> Ecto.Changeset.change() |> Ecto.Changeset.add_error(:title, "taken")
+      send(test, {:said, Refused.items(socket, changeset, assigns.form_blueprint, [:title]), assigns.presences})
+      assigns
+    end
+
+    Brando.TwoArticleEditors.in_form(view, ask, "page_form")
+    assert_received {:said, items, presences}
+    {Enum.map(items, & &1.html), presences}
+  end
+
+  # What the alert says, and where the cursor stays out
   defp refused(view) do
     submit(view)
     assert_push_event(view, "b:alert", %{title: "It isn’t saved yet", html: html}, 5_000)
-    assert_push_event(view, "b:scroll_to_first_error", %{focus: focus?}, 5_000)
-    {for(item <- html |> Floki.parse_fragment!() |> Floki.find("li"), do: Floki.text(item)), focus?}
+    assert_push_event(view, "b:scroll_to_first_error", %{theirs: theirs}, 5_000)
+    {for(item <- html |> Floki.parse_fragment!() |> Floki.find("li"), do: Floki.text(item)), theirs}
   end
 
   # What a save refused is refused until it is mended, wherever the block goes.
