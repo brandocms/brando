@@ -145,6 +145,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
           in_review: in_review(draft),
           new_type: new_type(socket.assigns),
           taken_out: taken_out(draft),
+          own: own(draft),
           theirs: theirs(List.keydelete(draft.unsaved_by, socket.assigns.current_user.id, 0))
         }),
       else:
@@ -500,13 +501,24 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   # What the notice of something taken out is about: the block that was deleted last, or,
   # with the `:offer` of it, what this editor's own draft still has of it
   defp taken_out(%{deleted: deleted} = draft) do
-    offer = Enum.find(draft.offers, &(&1.id == draft.held and is_nil(&1.dismissed_at)))
+    own = own(draft)
+    offers = for offer <- draft.offers, offer.id in own, is_nil(offer.dismissed_at), do: offer
+    # The last letters are in the one beside their draft
+    offer = Enum.min_by(offers, &(&1.id == draft.held), fn -> nil end)
 
     cond do
       block = Enum.find(deleted, &(&1.state == :here)) -> block
       offer -> Map.put(Enum.find(deleted, &in_offer?(&1, offer)) || %{text?: true}, :offer, offer.id)
       true -> nil
     end
+  end
+
+  # This editor's own draft, and what they typed in the same places just as those went,
+  # which is kept apart from it (`keep_late/4`)
+  defp own(%{held: held, offers: offers}) do
+    places = for %{id: ^held, edits: edits} <- offers, edit <- edits, do: edit.address
+    same? = &(&1.apart? and not &1.over? and Enum.all?(&1.edits, fn edit -> edit.address in places end))
+    for offer <- offers, offer.id == held or same?.(offer), do: offer.id
   end
 
   defp in_offer?(%{field: field, uids: uids}, %{edits: edits}) do
@@ -525,6 +537,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
     own = for %{id: id, edits: edits} <- draft.offers, is_nil(uid), id == draft.held, edit <- edits, do: put_away(edit)
     put_away = Enum.flat_map(answered, &addresses(&1.field, &1.uids)) ++ own ++ draft.put_away
+    for %{id: id} = offer <- draft.offers, is_nil(uid), id != draft.held, id in own(draft), do: dismiss_one(socket, offer)
     socket |> put_draft(%{draft | deleted: deleted, put_away: put_away}) |> refresh()
   end
 
@@ -891,7 +904,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   # this editor's work is asked about by itself, unless they have all of it open.
   defp dismiss_all(%{assigns: %{draft: %{open?: open?} = draft}} = socket, but \\ nil) do
     offered =
-      for offer <- offered(draft), offer.id != but, open? or not (offer.over? or offer.id == draft.held), do: offer
+      for offer <- offered(draft), offer.id != but, open? or not (offer.over? or offer.id in own(draft)), do: offer
 
     offers =
       for offer <- draft.offers do

@@ -924,7 +924,7 @@ defmodule BrandoAdmin.TranslationFormTest do
           Brando.EditSessionEditors.type(view, uid, "<p>Translated again</p>")
         end
 
-        settle(view)
+        page = settle(view)
         Brando.endpoint().subscribe("user:#{c.current_user.id}")
         [join] = load(c.source.id).entry_blocks
         drop_block(join)
@@ -934,6 +934,15 @@ defmodule BrandoAdmin.TranslationFormTest do
         await(fn -> has_element?(view, notice, text) and has_element?(view, "#{notice} button", "Have a look") end)
         refute has_element?(view, "#{notice} button", "Put it back")
         refute has_element?(view, "[data-testid=draft-notice]")
+
+        # With the last letters, which were on their way as it went
+        path = ~w(entry_block block refs 0 data data text)
+        typed = typed_in_block(page, uid, "blocks", path, "<p>Translated, to the last letter</p>")
+        hand_typing(view, "article_form", [typed])
+        settle(view)
+        refute has_element?(view, "[data-testid=draft-notice]")
+        view |> element("#{notice} button", "Have a look") |> render_click()
+        assert view |> element("[data-testid=draft-panel]") |> render() =~ "to the last letter"
         refute_received %Phoenix.Socket.Broadcast{event: "toast"}
 
         kill_live(view)
@@ -946,6 +955,11 @@ defmodule BrandoAdmin.TranslationFormTest do
         await(fn -> notices.() != [] end)
         settle(view)
         assert [_] = notices.()
+
+        if c.saved do
+          view |> element("#{notice} button", "Discard") |> render_click()
+          assert notices.() == []
+        end
       end
     end
 
