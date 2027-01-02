@@ -792,6 +792,9 @@ defmodule BrandoAdmin.EditSessionSavesTest do
   # work is lost.
   test "a block removed again while its first copy is still there comes back as a second copy", c do
     [_first, second | _] = c.uids
+    # With so many a map has an order of its own
+    page = Map.put(c, :work, c.identity)
+    for n <- 1..32, do: Brando.ProposalFixtures.root_block!(page, :module, c.text_module, n + 10)
     b = open(c.other_conn, c.identity)
     type(b, second, "<p>First work</p>")
 
@@ -813,14 +816,33 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     await(fn -> shown_text(b, second <> "-kept-2") == "<p>Second work</p>" end)
     assert shown_text(b, second <> "-kept") == "<p>First work</p>"
 
-    # One of them is the block it was to the entry's translations
+    # The first is the block it was to the entry's translations
     stay(b)
     save_read(b)
     save_write(b)
-    await(fn -> length(rows(c.identity)) == 4 end)
+    await(fn -> length(rows(c.identity)) == 36 end)
     names = Map.new(rows(c.identity), &{&1.block.uid, &1.block.sync_uid})
     refute is_map_key(names, second)
     assert {names[second <> "-kept"], names[second <> "-kept-2"]} == {second, second <> "-kept-2"}
+  end
+
+  test "a block that is brought back has a name of its own when others have its", c do
+    [_first, second, third | _] = c.uids
+    b = open(c.other_conn, c.identity)
+    type(b, second, "<p>Work</p>")
+
+    # As a working copy that brought it back is saved, and one that brought back its copy
+    put = fn uid, fields -> Repo.update_all(from(b in Brando.Content.Block, where: b.uid == ^uid), set: fields) end
+    put.(second, uid: "again")
+    put.(third, sync_uid: second <> "-kept")
+    EditSession.sync_saved(c.identity)
+    await(fn -> shown_text(b, second <> "-kept") == "<p>Work</p>" end)
+    stay(b)
+    save_read(b)
+    save_write(b)
+
+    await(fn -> length(rows(c.identity)) == 4 end)
+    assert c.identity |> rows() |> Enum.map(& &1.block.sync_uid) |> Enum.uniq() |> length() == 4
   end
 
   # A change to a block another editor has just deleted is rejected by the

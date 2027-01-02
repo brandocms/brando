@@ -3218,20 +3218,30 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   # A new block that is brought back has the sync uid of the one it was, unless that one is
-  # there too, or another that was brought back of it: then it gets one of its own
+  # there too, or one before it was brought back of it. Any other has its own uid, unless
+  # that is the name of one that was brought back of it.
   defp restored_blocks(socket, ops, identities) do
     there = for {uid, %{sync_uid: sync_uid}} <- identities, Ops.known?(ops, uid), into: MapSet.new(), do: sync_uid
 
     {blocks, _there} =
-      for {uid, :inserted} <- ops.statuses, reduce: {socket.assigns[:restored_blocks] || %{}, there} do
+      for uid <- Enum.flat_map(ops.order, &[&1 | Ops.descendants(ops, &1)]),
+          ops.statuses[uid] == :inserted,
+          reduce: {socket.assigns[:restored_blocks] || %{}, there} do
         {blocks, there} ->
           block = blocks[uid] || %{}
-          was = Map.get(block, :sync_uid) || ops.sources[uid]
-          name = if was not in there and not Ops.known?(ops, was), do: was
+          name = new_name(uid, Map.get(block, :sync_uid) || ops.sources[uid], ops, there)
           {Map.put(blocks, uid, Map.put(block, :sync_uid, name)), MapSet.put(there, name)}
       end
 
     blocks
+  end
+
+  defp new_name(uid, was, ops, there) do
+    cond do
+      was not in [nil, uid] and was not in there and not Ops.known?(ops, was) -> was
+      uid in there -> Brando.Utils.generate_uid()
+      true -> uid
+    end
   end
 
   # The texts `{key, uid, path}` as the store has them (`TextFill.read/2`),
