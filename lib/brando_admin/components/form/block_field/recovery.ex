@@ -39,6 +39,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   Pure: the callers read the rows.
   """
 
+  alias Brando.Content.BlockIdentity
   alias Brando.Content.IdentifierMetas
   alias Brando.Drafts.Params
   alias Brando.EditSession.Recovery
@@ -60,7 +61,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   def saved_parts(_rows, authors) when authors == %{}, do: %{}
 
   def saved_parts(rows, authors) do
-    for {uid, block} <- saved_blocks(rows, Map.keys(authors)), into: %{} do
+    for {uid, block} <- rows |> BlockIdentity.index() |> Map.take(Map.keys(authors)), into: %{} do
       params = Ops.block_params(block)
 
       parts =
@@ -76,14 +77,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     value = saved_part(params, address)
     %{base: checksum(address, value), was: row_names(value, address), id: variable_id(params, address)}
   end
-
-  defp saved_blocks(rows, uids) do
-    uids = MapSet.new(uids)
-    for entry_block <- rows, block <- tree(entry_block.block), MapSet.member?(uids, block.uid), do: {block.uid, block}
-  end
-
-  defp tree(%{children: [_ | _] = children} = block), do: [block | Enum.flat_map(children, &tree/1)]
-  defp tree(block), do: [block]
 
   defp saved_part(params, address) do
     case Ops.fetch_part(params, address) do
@@ -571,7 +564,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   @spec without_missing_media(%{optional(Ops.uid()) => map()}, [struct()], (struct() | nil, map() -> {map(), list()})) ::
           {%{optional(Ops.uid()) => map()}, [{Ops.uid(), {list(), atom()}}]}
   def without_missing_media(values, rows, filter) do
-    saved = Map.new(saved_blocks(rows, Map.keys(values)))
+    saved = BlockIdentity.index(rows)
 
     Enum.reduce(values, {values, []}, fn {uid, value}, {values, missing} ->
       {value, gone} = in_block(value, saved[uid], filter)
@@ -653,8 +646,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   # With the field as it is once the ops are made
   defp make_again(values, rows, now, opts) do
     ctx = %{
-      saved:
-        Map.new(saved_blocks(rows, Enum.flat_map(values, fn {uid, value} -> [uid | Map.keys(value["left"] || %{})] end))),
+      saved: BlockIdentity.index(rows),
       account: opts[:account],
       unasked?: opts[:unasked] == true,
       removed: for({uid, _value} = edit <- values, removal?(edit), do: uid)
@@ -681,7 +673,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
           optional(Ops.uid()) => map()
         }
   def left_of(values, rows, %Ops{} = now, account),
-    do: left_of(values, now, %{account: account, saved: Map.new(saved_blocks(rows, Map.keys(values)))})
+    do: left_of(values, now, %{account: account, saved: BlockIdentity.index(rows)})
 
   defp left_of(values, now, ctx) do
     for {uid, value} <- values, left = missing(value, uid, now, ctx), left != %{}, into: %{} do
@@ -692,7 +684,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   @doc "The blocks `uids` as `now` has them, on its saved `rows`: their params."
   @spec shown(Ops.t(), [struct()], [Ops.uid()]) :: %{optional(Ops.uid()) => Ops.params()}
   def shown(%Ops{} = now, rows, uids) do
-    ctx = %{saved: Map.new(saved_blocks(rows, uids))}
+    ctx = %{saved: BlockIdentity.index(rows)}
     for uid <- uids, Ops.known?(now, uid), into: %{}, do: {uid, uid |> there(now, ctx) |> elem(2)}
   end
 
