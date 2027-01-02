@@ -700,7 +700,7 @@ test.describe('Shared text', () => {
       await user.goto(url)
       await syncLV(user)
     }
-    await page.getByRole('button', { name: 'Add entry', exact: true }).click()
+    await page.getByRole('button', { name: 'Add row', exact: true }).click()
     await ready(name(page))
     await name(page).fill('Child')
     await expect(name(other)).toHaveValue('Child')
@@ -797,7 +797,7 @@ test.describe('Shared text', () => {
     await page.getByRole('button', { name: 'Open working copy' }).click()
     await expect(page.getByTestId('working-copy-notice')).toBeVisible()
     await expect(page.locator('[data-text-session]')).toHaveCount(0)
-    await drawer.getByRole('button', { name: 'Close' }).click()
+    await expect(drawer).toBeHidden()
     await expect(title(page)).toHaveValue('Restored garden')
     await expect(field.locator('.tiptap-text')).toHaveValue('<p>HEEx body</p>')
     await save(page)
@@ -840,10 +840,15 @@ test.describe('Shared text', () => {
     const url = await create(page)
     await Promise.all([open(page, url), open(other, url)])
     const field = user => user.locator('[data-tiptap-type="block"]').first()
-    for (const user of [page, other]) await field(user).locator('.tiptap-activate').click()
+    for (const user of [page, other]) {
+      await field(user).locator('.tiptap-activate').click()
+      await expect(field(user).locator('.tiptap[contenteditable=true]')).toBeFocused()
+    }
     await field(other).locator('.ProseMirror').press(caretTo.end)
     await other.keyboard.insertText(' discarded')
     await expect(field(page).locator('.tiptap-text')).toHaveValue('<p>HEEx body discarded</p>')
+    // The reset comes to a page that waits for nothing
+    await expect(other.locator('.draft-pending')).toHaveCount(0)
     await field(page).locator('.tiptap-text').evaluate(el => {
       window.liveSocket.owner(el, view => {
         view.getHook(el.closest('.brando-form')).pushEventTo(el.form.getAttribute('phx-target'), 'reset_ref', { id: 'body' })

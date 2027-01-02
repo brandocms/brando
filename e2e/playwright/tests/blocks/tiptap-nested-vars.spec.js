@@ -1,5 +1,6 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { syncLV } from '../../utils'
+import { caretTo, syncLV } from '../../utils'
+import { replies } from '../../test-support/latency'
 
 async function fixture(page, schema, attributes) {
   const response = await page.request.post('/__e2e/db/factory', { data: { schema, attributes, creator_id: 1, fields: ['id'] } })
@@ -94,6 +95,58 @@ test('table-row and block-variable links survive other edits, save and reload', 
   await dialog.getByRole('button', { name: 'Remove link', exact: true }).click()
   await expect(dialog).not.toBeVisible()
   await expect(first.locator('.ProseMirror a')).toHaveCount(0)
+})
+
+test.describe('with shared typing', () => {
+  const shareTyping = async (page, mode) =>
+    expect((await page.request.post(`/e2e/collaborative-text/${mode}`)).ok()).toBe(true)
+  test.beforeEach(({ page }) => shareTyping(page, 'on'))
+  test.afterEach(({ page }) => shareTyping(page, 'off'))
+
+  test('a rich text in a table row keeps its editor when a colleague takes out the row before it', async ({ page: ann, secondUserPage: bo }) => {
+    const rows = page => page.locator('.table-rows .table-row')
+    const editor = row => row.locator('.tiptap[contenteditable=true]')
+    const has = (row, text) => expect(row.locator('input.tiptap-text')).toHaveValue(`<p>${text}</p>`)
+    const answers = await replies(ann)
+    await moduleWithHtmlVars(ann)
+    await ann.goto('/admin/pages/create')
+    await syncLV(ann)
+    await ann.getByLabel('Title', { exact: true }).fill('Rows together')
+    await ann.getByLabel('URI', { exact: true }).fill('rows-together')
+    await ann.getByRole('button', { name: 'Add block', exact: true }).click()
+    await ann.getByRole('button', { name: /TABLES/ }).click()
+    await ann.getByRole('button', { name: 'Linked locations', exact: true }).click()
+    await syncLV(ann)
+    for (const count of [1, 2]) {
+      await ann.getByTestId('add-table-row').click()
+      await expect(rows(ann)).toHaveCount(count)
+    }
+    await ann.keyboard.press('ControlOrMeta+s')
+    await expect(ann).toHaveURL(/\/update\//, { timeout: 30000 })
+    for (const page of [bo, ann]) {
+      await page.goto(ann.url())
+      await syncLV(page)
+      await has(rows(page).nth(1), 'Oslo')
+    }
+
+    await rows(ann).nth(1).locator('.ProseMirror').click()
+    await expect(editor(rows(ann).nth(1))).toBeFocused()
+    await ann.keyboard.press(caretTo.end)
+    await ann.keyboard.type(' and')
+    await has(rows(bo).nth(1), 'Oslo and')
+    const mine = await editor(rows(ann).nth(1)).elementHandle()
+    answers.hold()
+    await rows(bo).first().hover()
+    await rows(bo).first().locator('.subform-delete').click()
+    await expect(rows(bo)).toHaveCount(1)
+    await ann.keyboard.type(' the')
+    await has(rows(bo).first(), 'Oslo and the')
+    answers.release()
+    await expect(rows(ann)).toHaveCount(1)
+    await ann.keyboard.type(' fjord')
+    for (const page of [ann, bo]) await has(rows(page).first(), 'Oslo and the fjord')
+    expect(await mine.evaluate(el => el.isConnected && el === document.activeElement)).toBe(true)
+  })
 })
 
 test('module-variable default link targets the LiveView through nested components', async ({ page }) => {

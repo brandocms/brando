@@ -27,7 +27,7 @@ defmodule BrandoAdmin.ToastTest do
     sent = payload |> Map.delete(:authorization) |> Jason.encode!() |> Jason.decode!()
 
     assert %{"type" => "mutation", "payload" => %{"action" => "updated", "identifier" => sent_identifier}} = sent
-    assert %{"entry_id" => 1, "title" => "Index", "type" => _, "updated_at" => "2026-10-17T17:10:20Z"} = sent_identifier
+    assert %{"entry_id" => 1, "title" => "Index", "updated_at" => "2026-10-17T17:10:20Z"} = sent_identifier
   end
 
   test "a mutation toast names its actor and tells nothing else about the account" do

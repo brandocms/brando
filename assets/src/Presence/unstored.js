@@ -73,7 +73,7 @@ const control = (form, name) => {
 }
 
 // The list items a block's input is in, each by every name it has
-function blockItems(input, form) {
+export function blockItems(input, form = input.form) {
   const items = []
   const [root, ...path] = segments(input.name)
   let name = root
@@ -388,6 +388,13 @@ export default function unstored(main, number = counter()) {
       last = 0
       away = false
       return carry([...entries])
+    },
+
+    // What `push` carried of `input`, by itself and as typing. Null when a later one has
+    // it, or it is stored.
+    sentBack(input, push) {
+      const held = [...entries].filter(([, entry]) => entry.input === input && entry.sent === push)
+      return held.length ? { ...carry(held), part: true } : null
     },
 
     // What no push will carry any more: its input was taken out of the page, or

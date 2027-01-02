@@ -93,7 +93,7 @@ defmodule BrandoAdmin.Components.Form.Input.Globals do
           phx-click={JS.push("add_subentry", target: @myself)}
         >
           <.icon name="list-plus" />
-          {gettext("Add entry")}
+          {gettext("Add row")}
         </button>
       </Primitives.field_base>
     </fieldset>

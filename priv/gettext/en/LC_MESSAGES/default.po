@@ -812,6 +812,11 @@ msgstr[1] ""
 msgid "%{count} words"
 msgstr ""
 
+#: lib/brando_admin/dates.ex
+#, elixir-autogen, elixir-format
+msgid "%{day} at %{time}"
+msgstr ""
+
 #: lib/brando_admin/live/sites/site_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{day}: %{requests} requests"
@@ -1086,6 +1091,26 @@ msgstr ""
 msgid "%{name} copy"
 msgstr ""
 
+#: lib/brando_admin/toast.ex
+#, elixir-autogen, elixir-format
+msgid "%{name} created the %{type} “%{title}”"
+msgstr ""
+
+#: lib/brando_admin/toast.ex
+#, elixir-autogen, elixir-format
+msgid "%{name} deleted the %{type} “%{title}”"
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "%{name} deleted the block you were writing in"
+msgstr ""
+
+#: lib/brando_admin/live/frontend_edit/editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "%{name} deleted this block."
+msgstr ""
+
 #: lib/brando_admin/live/frontend_edit/editor_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{name} deleted this page."
@@ -1145,6 +1170,11 @@ msgstr ""
 #: lib/brando_admin/live/sites/site_live.ex
 #, elixir-autogen, elixir-format
 msgid "%{name} saved."
+msgstr ""
+
+#: lib/brando_admin/toast.ex
+#, elixir-autogen, elixir-format
+msgid "%{name} updated the %{type} “%{title}”"
 msgstr ""
 
 #: lib/brando_admin/live/content/release_changes_live.ex
@@ -1528,13 +1558,6 @@ msgid_plural "%{count} dropped values did not go back: %{reasons}."
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/brando_admin/components/form/subform.ex
-#, elixir-autogen, elixir-format
-msgid "1 entry"
-msgid_plural "%{count} entries"
-msgstr[0] ""
-msgstr[1] ""
-
 #: lib/brando_admin/components/release_changes.ex
 #: lib/brando_admin/live/content/release_changes_live.ex
 #, elixir-autogen, elixir-format
@@ -1682,6 +1705,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: lib/brando_admin/components/form/block/render.ex
+#: lib/brando_admin/components/form/subform.ex
 #, elixir-autogen, elixir-format
 msgid "1 row"
 msgid_plural "%{count} rows"
@@ -2606,9 +2630,6 @@ msgstr ""
 msgid "Add documents"
 msgstr ""
 
-#: lib/brando_admin/components/form/input/globals.ex
-#: lib/brando_admin/components/form/input/vars.ex
-#: lib/brando_admin/components/form/subform.ex
 #: lib/brando_admin/components/pages/page_vars.ex
 #, elixir-autogen, elixir-format
 msgid "Add entry"
@@ -2722,6 +2743,9 @@ msgid "Add route"
 msgstr ""
 
 #: lib/brando_admin/components/form/block/render.ex
+#: lib/brando_admin/components/form/input/globals.ex
+#: lib/brando_admin/components/form/input/vars.ex
+#: lib/brando_admin/components/form/subform.ex
 #, elixir-autogen, elixir-format
 msgid "Add row"
 msgstr ""
@@ -3040,6 +3064,11 @@ msgstr ""
 #: lib/brando_admin/components/form/block_field.ex
 #, elixir-autogen, elixir-format
 msgid "All modules…"
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "All of it, as data (JSON)"
 msgstr ""
 
 #: lib/brando_admin/components/environment_review.ex
@@ -4423,6 +4452,11 @@ msgstr ""
 msgid "Breadcrumbs"
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Bring it back"
+msgstr ""
+
 #: lib/brando_admin/live/sites/environment_live.ex
 #, elixir-autogen, elixir-format
 msgid "Bringing this archive up to date failed in %{name}. Nothing was restored."
@@ -4810,11 +4844,6 @@ msgstr ""
 #: lib/brando_admin/components/form/input/blocks/gallery_block/object.ex
 #, elixir-autogen, elixir-format
 msgid "Caption overrides not available - no override data"
-msgstr ""
-
-#: lib/brando_admin/components/form/draft_recovery.ex
-#, elixir-autogen, elixir-format
-msgid "Captured (UTC)"
 msgstr ""
 
 #: lib/brando_admin/live/sites/asset_live.ex
@@ -5308,11 +5337,6 @@ msgstr ""
 msgid "Choose a publishing date in an entry to add it to this queue."
 msgstr ""
 
-#: lib/brando_admin/components/form/draft_recovery.ex
-#, elixir-autogen, elixir-format
-msgid "Choose a recovery copy"
-msgstr ""
-
 #: lib/brando_admin/live/sites/site_live.ex
 #, elixir-autogen, elixir-format
 msgid "Choose a site"
@@ -5388,6 +5412,11 @@ msgstr ""
 #: lib/brando/forms/messages.ex
 #, elixir-autogen, elixir-format
 msgid "Choose one of the options."
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Choose one of them"
 msgstr ""
 
 #: lib/brando_admin/live/upload_manager.ex
@@ -5791,11 +5820,6 @@ msgstr ""
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "Compare revisions without changing your work. Select a revision number to open it as a working copy, beside the entry."
-msgstr ""
-
-#: lib/brando_admin/components/form/draft_recovery.ex
-#, elixir-autogen
-msgid "Compare the saved entry with this recovery copy before restoring."
 msgstr ""
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
@@ -6329,19 +6353,25 @@ msgstr ""
 msgid "Continue"
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgctxt "offer of unsaved work"
+msgid "Continue"
+msgstr ""
+
 #: lib/brando_admin/components/entry_review.ex
 #, elixir-autogen, elixir-format
 msgid "Continue editing"
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Continue without it"
+msgstr ""
+
 #: lib/brando_admin/components/form.ex
 #, elixir-autogen, elixir-format
 msgid "Continue without redirect"
-msgstr ""
-
-#: lib/brando_admin/components/form/draft_recovery.ex
-#, elixir-autogen, elixir-format
-msgid "Continue without restoring"
 msgstr ""
 
 #: lib/brando_admin/components/shortcut_sheet.ex
@@ -7462,6 +7492,11 @@ msgstr ""
 msgid "Delete reference %{name}?"
 msgstr ""
 
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "Delete revision"
+msgstr ""
+
 #: lib/brando_admin/live/sites/notifications_live.ex
 #, elixir-autogen, elixir-format
 msgid "Delete route"
@@ -7551,11 +7586,6 @@ msgstr ""
 #: lib/brando_admin/components/form/var_layout.ex
 #, elixir-autogen, elixir-format
 msgid "Delete variable %{key}?"
-msgstr ""
-
-#: lib/brando_admin/components/form/revisions_drawer.ex
-#, elixir-autogen, elixir-format
-msgid "Delete version"
 msgstr ""
 
 #: lib/brando_admin/components/video_picker.ex
@@ -7926,6 +7956,7 @@ msgid "Disabled account"
 msgstr ""
 
 #: lib/brando_admin/components/form/alt_text_suggestion.ex
+#: lib/brando_admin/components/form/draft_recovery.ex
 #: lib/brando_admin/components/form/field_actions.ex
 #: lib/brando_admin/components/form/input/rich_text_labels.ex
 #: lib/brando_admin/components/form/loose_rows.ex
@@ -7942,11 +7973,6 @@ msgstr ""
 msgid "Discard changes"
 msgstr ""
 
-#: lib/brando_admin/components/form/draft_recovery.ex
-#, elixir-autogen, elixir-format
-msgid "Discard copy"
-msgstr ""
-
 #: lib/brando_admin/live/content/shared_library_live.ex
 #, elixir-autogen, elixir-format
 msgid "Discard this environment's customization and use shared again?"
@@ -7954,7 +7980,7 @@ msgstr ""
 
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen, elixir-format
-msgid "Discard this recovery copy?"
+msgid "Discard what you had written?"
 msgstr ""
 
 #: lib/brando_admin/live/users/groups_live.ex
@@ -10698,6 +10724,11 @@ msgstr ""
 msgid "Half — 6 units"
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Have a look"
+msgstr ""
+
 #: lib/brando_admin/components/form/module_props.ex
 #, elixir-autogen, elixir-format
 msgid "Header"
@@ -11597,6 +11628,11 @@ msgid_plural "They hold references or variables this module no longer defines, s
 msgstr[0] ""
 msgstr[1] ""
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "It is from %{when}, and isn’t saved."
+msgstr ""
+
 #: lib/brando_admin/components/form/working_copy.ex
 #, elixir-autogen, elixir-format
 msgid "It is from before these fields, which keep what the entry has now: %{fields}."
@@ -12047,6 +12083,11 @@ msgstr ""
 msgid "Last applied"
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Last changed"
+msgstr ""
+
 #: lib/brando_admin/live/sites/markdown_sources_live.ex
 #, elixir-autogen, elixir-format
 msgid "Last checked"
@@ -12199,6 +12240,11 @@ msgstr ""
 #: lib/brando_admin/live/users/user_security_live.ex
 #, elixir-autogen, elixir-format
 msgid "Leaves every proposal for review: set by %{name}, %{date}"
+msgstr ""
+
+#: lib/brando_admin/components/form/block/render.ex
+#, elixir-autogen, elixir-format
+msgid "Lede"
 msgstr ""
 
 #: lib/brando_admin/live/ai/assistant_live.ex
@@ -14515,11 +14561,6 @@ msgstr ""
 msgid "No re-render"
 msgstr ""
 
-#: lib/brando_admin/components/form/draft_recovery.ex
-#, elixir-autogen, elixir-format
-msgid "No readable fields in this copy. View or download the full recovery data below."
-msgstr ""
-
 #: lib/brando_admin/components/dashboard.ex
 #, elixir-autogen, elixir-format
 msgid "No recent content"
@@ -16401,6 +16442,7 @@ msgstr ""
 msgid "Palettes"
 msgstr ""
 
+#: lib/brando_admin/components/form/block/render.ex
 #: lib/brando_admin/components/form/input/rich_text_labels.ex
 #: lib/brando_admin/components/form/module_props/ref_block_form.ex
 #, elixir-autogen, elixir-format
@@ -17160,14 +17202,14 @@ msgstr ""
 msgid "Proposed"
 msgstr ""
 
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "Protect revision"
+msgstr ""
+
 #: lib/brando_admin/live/sites/utils_live.ex
 #, elixir-autogen, elixir-format
 msgid "Protect this site at its static host. Brando cannot restrict access to published files."
-msgstr ""
-
-#: lib/brando_admin/components/form/revisions_drawer.ex
-#, elixir-autogen, elixir-format
-msgid "Protect version"
 msgstr ""
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
@@ -17413,6 +17455,11 @@ msgstr[1] ""
 #: lib/brando_admin/live/content/release_changes_live.ex
 #, elixir-autogen, elixir-format
 msgid "Put back 1 dropped value in its block."
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Put it back"
 msgstr ""
 
 #: lib/brando_admin/components/two_factor.ex
@@ -18877,11 +18924,6 @@ msgstr ""
 msgid "Restore previous HTML?"
 msgstr ""
 
-#: lib/brando_admin/components/form/draft_recovery.ex
-#, elixir-autogen, elixir-format
-msgid "Restore recovery copy"
-msgstr ""
-
 #: lib/brando_admin/components/form/block/render.ex
 #, elixir-autogen, elixir-format
 msgid "Restore reference"
@@ -19155,11 +19197,6 @@ msgstr ""
 msgid "Review permission changes"
 msgstr ""
 
-#: lib/brando_admin/components/form/draft_recovery.ex
-#, elixir-autogen, elixir-format
-msgid "Review recovery copy"
-msgstr ""
-
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format
 msgid "Review the module definitions a release brings, apply them, and keep or revert an apply. It writes the release's templates, which are code, without making the person a superuser."
@@ -19259,6 +19296,11 @@ msgstr ""
 #: lib/brando_admin/components/activity.ex
 #, elixir-autogen, elixir-format
 msgid "Revision #%{revision} was not published as scheduled: the entry was in the trash"
+msgstr ""
+
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "Revision %{revision} is now in the entry."
 msgstr ""
 
 #: lib/brando_admin/components/form/working_copy.ex
@@ -19558,20 +19600,20 @@ msgstr ""
 msgid "Save an rsync target first."
 msgstr ""
 
-#: lib/brando_admin/components/form.ex
 #: lib/brando_admin/components/form/entry_skeleton.ex
+#: lib/brando_admin/components/form/working_copy.ex
 #: lib/brando_admin/components/shortcut_sheet.ex
 #, elixir-autogen, elixir-format
 msgid "Save and close"
 msgstr "Save and close"
 
-#: lib/brando_admin/components/form.ex
+#: lib/brando_admin/components/form/working_copy.ex
 #: lib/brando_admin/components/shortcut_sheet.ex
 #, elixir-autogen, elixir-format
 msgid "Save and continue editing"
 msgstr ""
 
-#: lib/brando_admin/components/form.ex
+#: lib/brando_admin/components/form/working_copy.ex
 #, elixir-autogen, elixir-format
 msgid "Save and create new"
 msgstr ""
@@ -19690,6 +19732,26 @@ msgstr ""
 msgid "Save these recovery codes somewhere safe, away from your phone, such as a password manager. Each one signs you in once if you lose your authenticator app. They are not shown again."
 msgstr ""
 
+#: lib/brando_admin/components/form.ex
+#, elixir-autogen, elixir-format
+msgid "Save to the entry"
+msgstr ""
+
+#: lib/brando_admin/components/form/working_copy.ex
+#, elixir-autogen, elixir-format
+msgid "Save to the entry and close"
+msgstr ""
+
+#: lib/brando_admin/components/form/working_copy.ex
+#, elixir-autogen, elixir-format
+msgid "Save to the entry and continue editing"
+msgstr ""
+
+#: lib/brando_admin/components/form/working_copy.ex
+#, elixir-autogen, elixir-format
+msgid "Save to the entry and create new"
+msgstr ""
+
 #: lib/brando_admin/live/sites/mcp_live.ex
 #, elixir-autogen, elixir-format
 msgid "Save token"
@@ -19711,6 +19773,7 @@ msgid "Save your changes before you leave this block?"
 msgstr ""
 
 #: lib/brando/frontend_edit/text.ex
+#: lib/brando_admin/components/form/draft_recovery.ex
 #: lib/brando_admin/components/form/frontend_editor.ex
 #, elixir-autogen, elixir-format
 msgid "Saved"
@@ -19837,6 +19900,7 @@ msgstr ""
 msgid "Saving..."
 msgstr ""
 
+#: lib/brando_admin/components/form.ex
 #: lib/brando_admin/components/form/frontend_editor.ex
 #: lib/brando_admin/components/suggestion_review.ex
 #: lib/brando_admin/live/ai/guidance_live.ex
@@ -19890,7 +19954,7 @@ msgstr ""
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
-msgid "Schedule version"
+msgid "Schedule revision"
 msgstr ""
 
 #: lib/brando_admin/components/entry_review.ex
@@ -21356,6 +21420,11 @@ msgstr ""
 msgid "Somebody else changed %{fields} while you were away"
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Somebody else took out what you were writing in"
+msgstr ""
+
 #: lib/brando_admin/components/release_changes.ex
 #: lib/brando_admin/live/frontend_edit/editor_live.ex
 #, elixir-autogen, elixir-format
@@ -21473,6 +21542,11 @@ msgstr ""
 #: lib/brando_admin/components/form/block_field.ex
 #, elixir-autogen, elixir-format
 msgid "Start from a template"
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "Start over"
 msgstr ""
 
 #: lib/brando_admin/components/form/block_field.ex
@@ -22488,6 +22562,11 @@ msgstr ""
 #: lib/brando_admin/components/render_recovery.ex
 #, elixir-autogen, elixir-format
 msgid "The block template failed. Check the application log for this entry and correct the template."
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "The block you were writing in was deleted"
 msgstr ""
 
 #: lib/brando_admin/live/sites/block_audit_live.ex
@@ -23673,6 +23752,11 @@ msgstr ""
 msgid "The structured data could not be checked."
 msgstr ""
 
+#: lib/brando_admin/toast.ex
+#, elixir-autogen, elixir-format
+msgid "The system"
+msgstr ""
+
 #: lib/brando_admin/components/form/tab_notice.ex
 #, elixir-autogen, elixir-format
 msgid "The tab you were editing this entry in was closed."
@@ -23961,6 +24045,11 @@ msgstr ""
 #: lib/brando/seo/checks.ex
 #, elixir-autogen, elixir-format
 msgid "There is no meta title to measure."
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "There is nothing in this that can be shown as text. All of it is below, as data."
 msgstr ""
 
 #: lib/brando_admin/components/authorization_tools.ex
@@ -25537,7 +25626,7 @@ msgstr ""
 
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
-msgid "Unprotect version"
+msgid "Unprotect revision"
 msgstr ""
 
 #: lib/brando_admin/components/activity.ex
@@ -26501,11 +26590,6 @@ msgstr ""
 msgid "View deleted"
 msgstr ""
 
-#: lib/brando_admin/components/form/draft_recovery.ex
-#, elixir-autogen, elixir-format
-msgid "View full recovery data (JSON)"
-msgstr ""
-
 #: lib/brando_admin/components/content/list/saved_views.ex
 #, elixir-autogen, elixir-format
 msgid "View no longer shared"
@@ -26727,14 +26811,14 @@ msgstr ""
 msgid "What is in the entry now, and what you typed."
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "What is saved, and what you had written."
+msgstr ""
+
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format
 msgid "What is this group for?"
-msgstr ""
-
-#: lib/brando_admin/components/form/revisions_drawer.ex
-#, elixir-autogen, elixir-format
-msgid "What is unsaved in the entry stays there until the working copy is saved."
 msgstr ""
 
 #: lib/brando_admin/live/sites/seo_live.ex
@@ -26817,6 +26901,11 @@ msgstr ""
 msgid "What will go out"
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "What you had written stays here if this fails, or if you start fresh."
+msgstr ""
+
 #: lib/brando_admin/components/form/revisions_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "What you have changed in this working copy is discarded."
@@ -26845,6 +26934,16 @@ msgstr ""
 #: lib/brando_admin/components/form/alternates_drawer.ex
 #, elixir-autogen, elixir-format
 msgid "When you have selected more than 1 connection, you can ensure that the child alternates are linked together as well."
+msgstr ""
+
+#: lib/brando_admin/components/form/working_copy.ex
+#, elixir-autogen, elixir-format
+msgid "When you save, it goes into the entry."
+msgstr ""
+
+#: lib/brando_admin/components/form/working_copy.ex
+#, elixir-autogen, elixir-format
+msgid "When you save, it goes into the published entry."
 msgstr ""
 
 #: lib/brando_admin/components/form/input/render_var.ex
@@ -27310,11 +27409,6 @@ msgstr ""
 msgid "You get this because an administrator added you to a notification route. Choose a daily or weekly summary instead in your profile."
 msgstr ""
 
-#: lib/brando_admin/components/form/draft_recovery.ex
-#, elixir-autogen, elixir-format
-msgid "You have an unsaved recovery copy for this entry."
-msgstr ""
-
 #: lib/brando/uploads/store.ex
 #, elixir-autogen, elixir-format
 msgid "You have selected an unacceptable file type"
@@ -27328,6 +27422,11 @@ msgstr ""
 #: lib/brando_admin/components/form/tab_notice.ex
 #, elixir-autogen, elixir-format
 msgid "You have this entry open in another tab (opened %{time})"
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "You have unsaved changes from %{when}."
 msgstr ""
 
 #: lib/brando_admin/live_view/listing/delete_description.ex
@@ -27479,11 +27578,6 @@ msgstr ""
 msgid "Your message could not be sent. Check the form and try again."
 msgstr ""
 
-#: lib/brando_admin/components/form/draft_recovery.ex
-#, elixir-autogen, elixir-format
-msgid "Your original recovery copy stays available if restoring fails or you start fresh."
-msgstr ""
-
 #: lib/brando_admin/live/users/user_update_password_live.ex
 #, elixir-autogen, elixir-format
 msgid "Your other sessions are logged out when the password changes. This one stays logged in."
@@ -27529,6 +27623,12 @@ msgstr ""
 msgid "Your recovery codes stop working too. Enter your password or a code from your app to continue."
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#: lib/brando_admin/live/frontend_edit/editor_live.ex
+#, elixir-autogen, elixir-format
+msgid "Your text is kept."
+msgstr ""
+
 #: lib/brando_admin/components/form/loose_rows.ex
 #, elixir-autogen, elixir-format
 msgid "Your text is not part of the entry any more. Copy what you need into another row."
@@ -27537,6 +27637,11 @@ msgstr ""
 #: lib/brando_admin/components/form/input.ex
 #, elixir-autogen, elixir-format
 msgid "Your timezone is"
+msgstr ""
+
+#: lib/brando_admin/components/form/revisions_drawer.ex
+#, elixir-autogen, elixir-format
+msgid "Your unsaved changes stay in the entry while you work on the copy. Where the copy has something else, it replaces them when you save it."
 msgstr ""
 
 #: lib/brando/notifications/email.ex
@@ -27549,6 +27654,16 @@ msgstr[1] ""
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen, elixir-format
 msgid "Yours"
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "You’ve started a new %{type}"
+msgstr ""
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "You’ve started a new %{type}: “%{title}”"
 msgstr ""
 
 #: lib/brando_admin/components/form/image_drawer.ex
@@ -28741,6 +28856,11 @@ msgstr ""
 msgid "to review"
 msgstr ""
 
+#: lib/brando_admin/dates.ex
+#, elixir-autogen, elixir-format
+msgid "today at %{time}"
+msgstr ""
+
 #: lib/brando_admin/live_view/listing/delete_description.ex
 #, elixir-autogen
 msgid "together with %{children}"
@@ -28868,6 +28988,11 @@ msgstr ""
 #: lib/brando_admin/components/release_changes.ex
 #, elixir-autogen, elixir-format
 msgid "with palette %{name}"
+msgstr ""
+
+#: lib/brando_admin/dates.ex
+#, elixir-autogen, elixir-format
+msgid "yesterday at %{time}"
 msgstr ""
 
 #: lib/brando_admin/live/mcp/watch_live.ex

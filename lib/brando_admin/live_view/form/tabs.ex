@@ -57,7 +57,6 @@ defmodule BrandoAdmin.LiveView.Form.Tabs do
   import Phoenix.Component, only: [assign: 3]
   import Phoenix.LiveView, only: [connected?: 1, get_connect_params: 1, send_update: 2]
 
-  alias Brando.Tenant.Topic
   alias BrandoAdmin.Components.Form.WorkingCopy
   alias Phoenix.PubSub
 
@@ -65,10 +64,6 @@ defmodule BrandoAdmin.LiveView.Form.Tabs do
 
   @key {__MODULE__, :access}
   @asks {__MODULE__, :asks_for_blocks?}
-
-  @doc "The presence topic of an entry's tabs, or of those on the working copy with the ID `copy`."
-  def topic(schema, entry_id, copy \\ nil),
-    do: Topic.entry("tabs", schema, if(copy, do: "#{entry_id}:#{copy}", else: entry_id))
 
   @doc """
   The tab state the form component starts with: what `arm/3` and later
@@ -132,7 +127,7 @@ defmodule BrandoAdmin.LiveView.Form.Tabs do
 
   defp do_arm(socket, schema, entry_id) do
     copy = WorkingCopy.found(schema, entry_id)[:copy][:id]
-    topic = topic(schema, entry_id, copy)
+    topic = WorkingCopy.topic("tabs", schema, entry_id)
     key = to_string(socket.assigns.current_user.id)
     %{tab: tab, seq: seq} = socket.assigns[:tab_connect] || %{tab: Ecto.UUID.generate(), seq: 0}
     metas = metas(topic, key)
@@ -186,7 +181,7 @@ defmodule BrandoAdmin.LiveView.Form.Tabs do
   def move(%{assigns: %{tab_access: %{topic: topic, key: key} = state}} = socket) do
     PubSub.unsubscribe(Brando.pubsub(), topic)
     Brando.presence().untrack(self(), topic, key)
-    topic = topic(state.schema, state.entry_id)
+    topic = WorkingCopy.topic("tabs", state.schema, state.entry_id)
     meta = %{state.meta | claim: next_claim(metas(topic, key))}
     PubSub.subscribe(Brando.pubsub(), topic)
     {:ok, _} = Brando.presence().track(self(), topic, key, meta)

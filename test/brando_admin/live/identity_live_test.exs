@@ -49,7 +49,7 @@ defmodule BrandoAdmin.IdentityLiveTest do
     ]
 
     for {{name, url}, index} <- Enum.with_index(links, length(kept)) do
-      view |> element("#{@links} button", "Add entry") |> render_click()
+      view |> element("#{@links} button", "Add row") |> render_click()
       link = %{"#{index}" => %{"name" => name, "url" => url}}
       view |> form(@form, %{"identity" => %{"links" => link}}) |> render_change()
     end

@@ -1,9 +1,11 @@
 defmodule Brando.Notifications do
   @moduledoc """
-  Pushes notification toasts to BrandoJS
+  Tells the other editors of a change: a toast in the admin, in the words and the language
+  of the one who reads it.
   """
   alias BrandoAdmin.Toast
 
+  @doc ~S(`action` is "created", "updated" or "deleted". Any other word is shown as it is.)
   def push_mutation(action, identifier, :system) do
     payload = %{
       action: action,
@@ -18,6 +20,7 @@ defmodule Brando.Notifications do
     payload = %{
       action: action,
       identifier: identifier,
+      actor_id: Map.get(user, :id),
       # Goes to everyone who may read the entry: what the toast shows, no more.
       user: %{name: Map.get(user, :name)}
     }

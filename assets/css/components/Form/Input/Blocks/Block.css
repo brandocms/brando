@@ -154,6 +154,11 @@
   margin-top: 0;
 }
 
+/* A popover that is open in a block (`GalleryTextEditor`) goes past its edges */
+.has-popover {
+  overflow: visible !important;
+}
+
 [data-block-type="container"] {
   overflow: clip;
 

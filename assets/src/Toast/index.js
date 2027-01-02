@@ -37,20 +37,16 @@ export default class Toast {
     this.add({ kind: level, text: message })
   }
 
-  mutation(_level, payload) {
-    const { user, action, identifier } = payload
-    const name = (user && user.name) || 'System'
-
+  // `message` is a whole sentence in this editor's language, with the name in it
+  mutation(_level, { name, message }) {
     this.add({
       kind: 'mutation',
       initials: initials(name),
       build: $text => {
+        const at = message.indexOf(name)
         const who = document.createElement('strong')
         who.textContent = name
-        const what = document.createElement('span')
-        what.className = 'toast-mono'
-        what.textContent = `${identifier.type} #${identifier.entry_id}`
-        $text.append(who, ` ${action} `, what, ` “${identifier.title}”`)
+        $text.append(message.slice(0, at), who, message.slice(at + name.length))
       }
     })
   }
@@ -240,12 +236,11 @@ export default class Toast {
   // `message` is text
   updatePopup(message) {
     if (!this.popup) {
-      this.msgNo = 1
       this.popup = document.createElement('div')
       this.popup.className = 'progress-popup'
       const $message = document.createElement('div')
       $message.className = 'message'
-      $message.textContent = `[${this.msgNo}] → ${message}`
+      $message.textContent = message
       this.popup.appendChild($message)
       set(this.popup, { opacity: 0 })
       document.body.appendChild(this.popup)
@@ -255,8 +250,7 @@ export default class Toast {
       }
       animate(this.popup, { opacity: 1 }, { duration: 0.15 })
     } else {
-      this.msgNo++
-      this.popup.querySelector('.message').textContent = `[${this.msgNo}] → ${message}`
+      this.popup.querySelector('.message').textContent = message
       // A message during the fade-out brings the popup back. Starting a new
       // opacity animation stops the fade, and a stopped fade never finishes,
       // so the popup is not removed under the new message.

@@ -273,6 +273,8 @@ export default (app) => ({
         if (userAvatar) {
           const clonedAvatar = userAvatar.cloneNode(true)
           presence.appendChild(clonedAvatar)
+          // Drawn by CSS, as the initial is: text in here would be part of the field's label
+          presence.dataset.name = userAvatar.parentElement.dataset.presenceName || ''
           // Text: the label is the other user's display name
           tippy(clonedAvatar, { content: clonedAvatar.dataset.popover })
         }

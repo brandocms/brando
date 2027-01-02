@@ -133,7 +133,7 @@ test('a field note action stays reachable across a LiveView patch while the poin
   await page.locator('[data-form-tab="Advanced"]').click()
   const vars = page.locator('.subform--vars')
   const label = vars.locator(':scope > .label-wrapper')
-  const add = vars.getByRole('button', { name: 'Add entry', exact: true })
+  const add = vars.getByRole('button', { name: 'Add row', exact: true })
   await page.evaluate(() => document.activeElement?.blur())
   // The page must not scroll between the two: another field's label can pass under the
   // pointer, and takes the action over

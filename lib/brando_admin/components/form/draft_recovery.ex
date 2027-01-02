@@ -14,8 +14,11 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
 
   attr :part, :atom,
     default: :all,
-    values: [:all, :status, :toolbar, :details, :panels],
-    doc: "`:toolbar` is compact with `:details` below it; `:status` is the full save-bar state; `:panels` is recovery"
+    values: [:all, :status, :toolbar, :details, :panels, :over],
+    doc: """
+    `:toolbar` is compact with `:details` below it; `:status` is the full save-bar state; `:panels` is
+    recovery, and `:over` what comes of it while its editor works, for the place over the page
+    """
 
   attr :saved_at, :any, default: nil, doc: "When the entry was last saved, for \"Saved 23:20\""
 
@@ -38,11 +41,20 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
     """
   end
 
+  def render(%{part: :over} = assigns) do
+    ~H"""
+    <div :if={@state && !@state.open?} id={@id} class="draft-recovery">
+      <.typed_over :if={@state[:notice]} notice={@state.notice} target={@target} />
+      <.taken_out :if={@state[:taken_out]} out={@state.taken_out} target={@target} />
+    </div>
+    """
+  end
+
   def render(assigns) do
     ~H"""
     <section
       id={@id}
-      class={["draft-recovery", over?(@state) && "draft-recovery--over"]}
+      class="draft-recovery"
       aria-label={gettext("Recovery copies")}
       data-testid="draft-recovery"
     >
@@ -50,29 +62,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
         <.save_status state={@state} saved_at={@saved_at} target={@target} />
       </div>
 
-      <.typed_over :if={over?(@state)} notice={@state.notice} target={@target} />
-
-      <div
-        :if={@state && !@state.open? && Enum.any?(@state.offers, &(is_nil(&1.dismissed_at) and !&1[:over?]))}
-        class="draft-recovery-notice"
-        data-testid="draft-notice"
-      >
-        <div class="draft-notice-content">
-          <span class="draft-heading-icon"><Brando.HTML.Icon.icon name="rotate-ccw-clock" class="draft-icon" /></span>
-          <div>
-            <h2>{gettext("Pick up where you left off")}</h2>
-            <p>{gettext("You have an unsaved recovery copy for this entry.")}</p>
-          </div>
-        </div>
-        <div class="draft-actions">
-          <button type="button" class="btn btn--primary" phx-click="draft_open" phx-target={@target}>
-            {gettext("Review recovery copy")}
-          </button>
-          <button type="button" class="btn" phx-click="draft_dismiss" phx-target={@target}>
-            {gettext("Continue without restoring")}
-          </button>
-        </div>
-      </div>
+      <.notice :if={@state && !@state.open?} state={@state} offer={offer(@state)} target={@target} />
 
       <div :if={@state && @state.open?} class="draft-recovery-panel" data-testid="draft-panel">
         <header class="draft-panel-header">
@@ -99,13 +89,13 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
 
         <div class="draft-panel-body">
           <div class="draft-copy-section">
-            <h3 class="draft-section-label">{gettext("Choose a recovery copy")}</h3>
+            <h3 :if={match?([_, _ | _], @state.offers)} class="draft-section-label">{gettext("Choose one of them")}</h3>
             <div class="draft-copy-list">
               <table class="draft-copy-table" aria-label={gettext("Recovery copies")}>
                 <thead>
                   <tr>
                     <th scope="col">{gettext("Entry")}</th>
-                    <th scope="col">{gettext("Captured (UTC)")}</th>
+                    <th scope="col">{gettext("Last changed")}</th>
                     <th scope="col">{gettext("Content")}</th>
                   </tr>
                 </thead>
@@ -167,7 +157,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
               <div>
                 <h3>{gettext("Content changes")}</h3>
                 <p :if={!@state.selected[:apart?]}>
-                  {gettext("Compare the saved entry with this recovery copy before restoring.")}
+                  {gettext("What is saved, and what you had written.")}
                 </p>
                 <p :if={@state.selected[:apart?]}>{gettext("What is in the entry now, and what you typed.")}</p>
                 <p :if={@state.selected.typed_in} data-testid="draft-typed-in">
@@ -183,15 +173,6 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
                   source={"#{@id}-preview"}
                   label={gettext("Copy text")}
                 />
-                <a
-                  id={"#{@id}-download"}
-                  phx-hook="Brando.DraftPayload"
-                  class="btn btn--sm"
-                  download="entry-recovery.json"
-                  href={"data:application/json;base64," <> Base.encode64(Jason.encode!(@state.selected.payload, pretty: true))}
-                >
-                  <Brando.HTML.Icon.icon name="download" class="draft-icon" />{gettext("Download JSON")}
-                </a>
               </div>
             </div>
             <div :if={@state.selected.review_only?} class="draft-error" role="status" data-testid="draft-review-only">
@@ -241,10 +222,19 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
               phx-mounted={JS.ignore_attributes("open")}
             >
               <summary>
-                <Brando.HTML.Icon.icon name="chevron-right" class="draft-icon" />{gettext("View full recovery data (JSON)")}
+                <Brando.HTML.Icon.icon name="chevron-right" class="draft-icon" />{gettext("All of it, as data (JSON)")}
               </summary>
               <div class="draft-raw-toolbar">
                 <p>{gettext("Includes all stored values and technical details.")}</p>
+                <a
+                  id={"#{@id}-download"}
+                  phx-hook="Brando.DraftPayload"
+                  class="btn btn--sm"
+                  download="entry-recovery.json"
+                  href={"data:application/json;base64," <> Base.encode64(Jason.encode!(@state.selected.payload, pretty: true))}
+                >
+                  <Brando.HTML.Icon.icon name="download" class="draft-icon" />{gettext("Download JSON")}
+                </a>
                 <.copy_button
                   id={"#{@id}-copy-json-#{@state.selected.id}"}
                   source={"#{@id}-payload"}
@@ -271,7 +261,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
 
             <p class="draft-retention-note">
               <Brando.HTML.Icon.icon name="shield-check" class="draft-icon" />
-              {gettext("Your original recovery copy stays available if restoring fails or you start fresh.")}
+              {gettext("What you had written stays here if this fails, or if you start fresh.")}
             </p>
           </div>
         </div>
@@ -284,9 +274,9 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
             phx-click="draft_discard"
             phx-value-id={@state.selected.id}
             phx-target={@target}
-            data-confirm={gettext("Discard this recovery copy?")}
+            data-confirm={gettext("Discard what you had written?")}
           >
-            {gettext("Discard copy")}
+            {gettext("Discard")}
           </button>
           <div class="draft-actions">
             <button type="button" class="btn" phx-click="draft_clean" phx-target={@target}>
@@ -322,7 +312,119 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
     """
   end
 
-  defp over?(state), do: state != nil and not state.open? and state[:notice] != nil
+  # The latest that its editor hasn't put away. What this form's own draft has on offer is
+  # what somebody took out (`taken_out/1`).
+  defp offer(state), do: Enum.find(state.offers, &(is_nil(&1.dismissed_at) and !&1[:over?] and &1.id != state[:held]))
+
+  attr :state, :map, required: true
+  attr :offer, :map, required: true
+  attr :target, :any, required: true
+
+  defp notice(%{offer: nil} = assigns), do: ~H""
+
+  # From last time. What was begun on of a new entry has nothing to be compared with, and
+  # can go right in.
+  defp notice(assigns) do
+    one? = match?([_], Enum.filter(assigns.state.offers, &is_nil(&1.dismissed_at)))
+    assigns = assign(assigns, :go_on?, one? and assigns.state[:new_type] != nil and !assigns.offer.review_only?)
+
+    ~H"""
+    <div class="draft-recovery-notice" data-testid="draft-notice">
+      <div class="draft-notice-content">
+        <span class="draft-heading-icon"><Brando.HTML.Icon.icon name="rotate-ccw-clock" class="draft-icon" /></span>
+        <div :if={!@state[:new_type]}>
+          <h2>{gettext("Pick up where you left off")}</h2>
+          <p>{gettext("You have unsaved changes from %{when}.", when: BrandoAdmin.Dates.said(@offer.updated_at))}</p>
+        </div>
+        <div :if={@state[:new_type]}>
+          <h2>{begun(@state.new_type, @offer.title)}</h2>
+          <p>{gettext("It is from %{when}, and isn’t saved.", when: BrandoAdmin.Dates.said(@offer.updated_at))}</p>
+        </div>
+      </div>
+      <div class="draft-actions">
+        <button
+          :if={@go_on?}
+          type="button"
+          class="btn btn--primary"
+          phx-click="draft_restore"
+          phx-value-id={@offer.id}
+          phx-target={@target}
+        >
+          {pgettext("offer of unsaved work", "Continue")}
+        </button>
+        <button
+          type="button"
+          class={["btn", !@go_on? && "btn--primary"]}
+          phx-click="draft_open"
+          phx-value-id={@offer.id}
+          phx-target={@target}
+        >
+          {gettext("Have a look")}
+        </button>
+        <button type="button" class="btn" phx-click="draft_dismiss" phx-target={@target}>
+          {if @state[:new_type], do: gettext("Start over"), else: gettext("Continue without it")}
+        </button>
+      </div>
+    </div>
+    """
+  end
+
+  attr :out, :map, required: true
+  attr :target, :any, required: true
+
+  # What a colleague has done to what this editor was writing in: who did it, and then what
+  # there is to do
+  defp taken_out(assigns) do
+    ~H"""
+    <div class="draft-recovery-notice draft-typed-over" role="status" data-testid="taken-out">
+      <div class="draft-notice-content">
+        <span class="draft-heading-icon"><Brando.HTML.Icon.icon name="users" class="draft-icon" /></span>
+        <div>
+          <h2>{taken_out_by(@out)}</h2>
+          <p :if={@out.text?}>{gettext("Your text is kept.")}</p>
+        </div>
+      </div>
+      <div class="draft-actions">
+        <button
+          :if={@out[:state] == :here}
+          type="button"
+          class="btn btn--primary"
+          phx-click="put_back"
+          phx-value-uid={hd(@out.uids)}
+          phx-target={@target}
+        >
+          {gettext("Put it back")}
+        </button>
+        <button
+          :if={@out[:offer]}
+          type="button"
+          class="btn btn--primary"
+          phx-click="draft_open"
+          phx-value-id={@out.offer}
+          phx-target={@target}
+        >
+          {gettext("Have a look")}
+        </button>
+        <button
+          type="button"
+          class="btn"
+          phx-click="leave_out"
+          phx-value-uid={@out[:state] == :here && hd(@out.uids)}
+          phx-target={@target}
+        >
+          {gettext("Discard")}
+        </button>
+      </div>
+    </div>
+    """
+  end
+
+  defp taken_out_by(%{name: nil}), do: gettext("The block you were writing in was deleted")
+  defp taken_out_by(%{name: name}), do: gettext("%{name} deleted the block you were writing in", name: name)
+  defp taken_out_by(_rows), do: gettext("Somebody else took out what you were writing in")
+
+  defp begun(type, nil), do: gettext("You’ve started a new %{type}", type: type)
+  defp begun(type, title), do: gettext("You’ve started a new %{type}: “%{title}”", type: type, title: title)
 
   attr :notice, :map, required: true
   attr :target, :any, required: true
@@ -452,7 +554,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
     if picks(state) == [], do: gettext("Use mine"), else: gettext("Use the chosen ones")
   end
 
-  defp restore_label(_state), do: gettext("Restore recovery copy")
+  defp restore_label(_state), do: gettext("Bring it back")
 
   attr :id, :string, required: true
   attr :source, :string, required: true
@@ -516,7 +618,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
         <% end %>
       </div>
       <p :if={@sections == []} class="draft-preview-empty">
-        {gettext("No readable fields in this copy. View or download the full recovery data below.")}
+        {gettext("There is nothing in this that can be shown as text. All of it is below, as data.")}
       </p>
     </div>
     """
@@ -524,7 +626,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
 
   defp compared(%{over?: true}), do: gettext("Theirs") <> " → " <> gettext("Yours")
   defp compared(%{apart?: true}), do: gettext("In the entry now") <> " → " <> gettext("Yours")
-  defp compared(_offer), do: gettext("Saved entry") <> " → " <> gettext("Recovery copy")
+  defp compared(_offer), do: gettext("Saved") <> " → " <> gettext("Yours")
 
   attr :id, :string, required: true
   attr :section, :map, required: true

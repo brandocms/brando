@@ -10,6 +10,7 @@
 // is gone with a reload, and stays when LiveView navigates.
 import draftRecovery from '../../assets/src/hooks/Form/draftRecovery.js'
 import { draw as drawInput, write } from '../../assets/src/Presence/drawn.js'
+import { blockItems } from '../../assets/src/Presence/unstored.js'
 
 const origin = 'https://example.com'
 let stream = null
@@ -20,6 +21,8 @@ let forms = new Map()
 let recovery = null
 // The input its editor was in last, whose text LiveView leaves alone
 let focused = null
+// The last change of a shared text, `{input, push}`
+let shared = null
 let el = null
 
 // The inputs that the page itself shows a colleague's text in, with the focus in them
@@ -147,6 +150,19 @@ const commands = {
     for (const pushed of [target, target.form]) listeners.el.get('phx:push')({ target: pushed, detail: { eventType: 'change' } })
     return { form: { __entry_operation: stamp(), ...Object.fromEntries(data) } }
   },
+  // With shared typing (`Presence/textSession.js`): the rows that a text is in, by the names
+  // the page has for them
+  rows(input) { return { rows: blockItems(inputOf(input)) } },
+  // What is typed goes as a change of the text
+  share(input) {
+    shared = { input: inputOf(input), push: recovery.number() }
+    recovery.sent(shared.input, shared.push)
+    return { push: shared.push }
+  },
+  // The server couldn't take it
+  sentBack() { recovery.sentBack(shared.input, shared.push) },
+  // A colleague's, in the text its editor is in
+  merged({ value }) { if (focused) drawInput(focused, value) },
   blur() { focused = null },
   // The input that is typed in, with the name it has by now
   focused() {

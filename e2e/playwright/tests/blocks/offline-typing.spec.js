@@ -261,7 +261,7 @@ test("typing in a card after a first save whose answer never came is on offer wi
   const cards = page.locator('[name="transformer_item[title]"]')
   await name.fill('Lost client')
   await page.locator('[name="client[slug]"]').fill('lost-client')
-  await page.getByRole('button', { name: 'Add entry' }).click()
+  await page.getByRole('button', { name: 'Add row' }).click()
   await expect(cards).toHaveCount(1)
   await cards.fill('Card')
   await workStored(page)
@@ -281,7 +281,7 @@ test("typing in a card after a first save whose answer never came is on offer wi
   // A client is made in another of its forms, which has the offer
   await page.goto(`/admin/projects/clients/transformer/${page.url().split('/').pop()}/created`)
   await syncLV(page)
-  await page.getByTestId('draft-notice').getByRole('button', { name: 'Review recovery copy' }).click()
+  await page.getByTestId('draft-notice').getByRole('button', { name: 'Have a look' }).click()
   for (const text of ['Lost client, offline', 'Card, offline', 'card-offline']) {
     await expect(page.getByTestId('draft-panel')).toContainText(text)
   }
@@ -362,7 +362,7 @@ test('what is typed on a slow connection in a block that a colleague has deleted
   server.release()
   await expect(headings(page)).toHaveCount(2)
   await expect(page.locator('.draft-pending')).toHaveCount(0)
-  await page.getByTestId('draft-notice').getByRole('button', { name: 'Review recovery copy' }).click()
+  await page.getByTestId('draft-notice').getByRole('button', { name: 'Have a look' }).click()
   await expect(page.getByTestId('draft-panel')).toContainText('Waterfront')
 })
 
@@ -396,9 +396,9 @@ test('typing while offline on a settings screen is offered in its language, when
 
   await switchTo(page, 'English')
   await expect(name).toHaveValue(before)
-  await page.getByTestId('draft-notice').getByRole('button', { name: 'Review recovery copy' }).click()
+  await page.getByTestId('draft-notice').getByRole('button', { name: 'Have a look' }).click()
   await expect(page.getByTestId('draft-panel')).toContainText('MyApp, offline')
-  await page.getByTestId('draft-panel').getByRole('button', { name: 'Restore recovery copy' }).click()
+  await page.getByTestId('draft-panel').getByRole('button', { name: 'Bring it back' }).click()
   await expect(name).toHaveValue('MyApp, offline')
 })
 

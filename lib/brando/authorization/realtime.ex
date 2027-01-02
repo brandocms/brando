@@ -40,6 +40,12 @@ defmodule Brando.Authorization.Realtime do
 
   def authorize_account(_), do: {:error, :forbidden}
 
+  @doc "The language an account reads the admin in, and whether it is told what others change."
+  def reader(id) do
+    {language, config} = Repo.one(from(user in User, where: user.id == ^id, select: {user.language, user.config}))
+    {language, is_nil(config) or config.show_mutation_notifications}
+  end
+
   @doc """
   Whether the scope's user may still act in its workspace. With several
   sites, a site scope in legacy mode needs the site to be enterable by the

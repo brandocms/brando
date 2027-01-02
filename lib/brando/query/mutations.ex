@@ -185,7 +185,7 @@ defmodule Brando.Query.Mutations do
         {:ok, revision} = maybe_create_revision(entry, user, revisioned?)
         Activity.saved(changeset, entry, user, revision_number(revision))
         sync_translations(entry, opts)
-        maybe_notify(entry, "updated", user, notify?)
+        maybe_notify(entry, "updated", user, notify? and Activity.changed_fields(changeset) != [])
 
         run_update_callback(callback, entry, changeset)
       else
@@ -243,7 +243,7 @@ defmodule Brando.Query.Mutations do
         {:ok, revision} = maybe_create_revision(stored, user, revisioned?)
         Activity.saved(changeset, entry, user, revision_number(revision))
         sync_translations(entry, opts)
-        maybe_notify(entry, "updated", user, notify?)
+        maybe_notify(entry, "updated", user, notify? and Activity.changed_fields(changeset) != [])
         maybe_broadcast(module, entry, :updated, pubsub?)
 
         run_update_callback(callback_block, entry, changeset)
@@ -955,8 +955,7 @@ defmodule Brando.Query.Mutations do
   # taken now.
   defp maybe_notify(%module{} = entry, action, user, true) do
     if function_exported?(module, :__identifier__, 1) do
-      identifier = Content.render_identifier(module, entry)
-      notify_after_commit(Gettext.gettext(Brando.Gettext, action), identifier, user)
+      notify_after_commit(action, Content.render_identifier(module, entry), user)
     else
       :ok
     end

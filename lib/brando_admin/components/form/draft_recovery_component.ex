@@ -23,6 +23,8 @@ defmodule BrandoAdmin.Components.Form.DraftRecoveryComponent do
 
   def details_id(form_id), do: "#{form_id}-save-details-component"
 
+  def over_id(form_id), do: "#{form_id}-draft-over-component"
+
   def mount(socket), do: {:ok, socket |> assign(:state, nil) |> assign(:part, :all) |> assign(:saved_at, nil)}
 
   def update(%{state: state}, socket), do: {:ok, put_state(socket, state)}
@@ -45,8 +47,13 @@ defmodule BrandoAdmin.Components.Form.DraftRecoveryComponent do
   defp visible(nil, _part), do: nil
 
   defp visible(state, :panels),
-    do: Map.take(state, ~w(open? offers selected error compatible? preview issues unavailable notice in_review passed)a)
+    do:
+      Map.take(
+        state,
+        ~w(open? offers selected error compatible? preview issues unavailable in_review passed held new_type)a
+      )
 
+  defp visible(state, :over), do: Map.take(state, ~w(open? notice taken_out)a)
   defp visible(%{status: status}, :details) when status in [:error, :refused], do: %{status: status}
   defp visible(_state, :details), do: %{}
   defp visible(state, :all), do: state

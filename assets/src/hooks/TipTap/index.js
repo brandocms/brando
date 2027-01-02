@@ -80,6 +80,8 @@ export default app => ({
     this._activating = true
     this._activateAction = action
     this._activatePoint = event && { left: event.clientX, offset: event.clientY - this._preview.content.getBoundingClientRect().top }
+    // An editor that is on its way already takes the focus when it is there
+    if (!this._preview) return
     this._preview.destroy()
     this._preview = null
     this.mount()

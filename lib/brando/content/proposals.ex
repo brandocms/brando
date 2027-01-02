@@ -5634,7 +5634,7 @@ defmodule Brando.Content.Proposals do
 
     if function_exported?(schema, :__identifier__, 1) do
       identifier = Content.render_identifier(schema, entry)
-      Brando.Notifications.push_mutation(Gettext.gettext(Brando.Gettext, to_string(action)), identifier, user!(actor))
+      Brando.Notifications.push_mutation(to_string(action), identifier, user!(actor))
     end
   end
 

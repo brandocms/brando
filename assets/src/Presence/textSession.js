@@ -1,6 +1,6 @@
 import { draw } from './drawn.js'
 import { plainText, TEXTS } from './plainText.js'
-import { rowKeys } from './unstored.js'
+import { blockItems, rowKeys } from './unstored.js'
 import saveForm, { flushInput } from '../hooks/Form/saveForm.js'
 import { beside } from '../hooks/PushSource/index.js'
 
@@ -83,13 +83,16 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
   }
 
   // LiveView can reuse the same input name and element for a different
-  // row, and a row that moves gives its inputs other names. A new row's key
-  // becomes its id when anyone saves it; its name stays. Its ancestors have
-  // already been patched when the input is visited.
+  // row, and a row that moves gives its inputs other names, in the entry's form
+  // and in a block's table. A new row's key becomes its id when anyone saves it;
+  // its name stays. Its ancestors have already been patched when the input is
+  // visited.
   function identity(input) {
-    const row = input.closest('[data-row-key], [data-table-row-key]')
+    const { rowKey, tableRowKey } = input.closest('[data-row-key], [data-table-row-key]')?.dataset || {}
     const keys = rows(input, row => row.dataset.rowName ?? row.dataset.rowKey)
-    const name = keys ? [...keys, input.name.replace(/\[\d+\]/g, '[]')] : [row?.dataset.rowKey ?? row?.dataset.tableRowKey, input.name]
+    const name = keys ? [...keys, input.name.replace(/\[\d+\]/g, '[]')]
+      : tableRowKey ? [tableRowKey, input.name?.replace(/(\[table_rows\])\[\d+\]/, '$1[]')]
+        : [rowKey, input.name]
     return [root.dataset.textSession, input.form?.id, ...name].join('/')
   }
 
@@ -142,12 +145,14 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
         const number = hook.draftRecovery?.number()
         if (number) {
           payload = { ...payload, push: number }
-          field.pushed = number
+          field.pushed = field.last = number
           hook.draftRecovery.sent(input, number)
           queueMicrotask(() => queueMicrotask(() => { if (field.pushed === number) field.pushed = null }))
         }
       }
-      const target = { path: path(), rows: rows(input) }
+      // A colleague can have moved the row, or taken out one before it, and the page
+      // has yet to hear: the server finds it by its names
+      const target = { path: path(), rows: form === hook.$form ? rows(input) : blockItems(input) }
       return beside(hook).pushEventTo(form.getAttribute('phx-target') || form, 'shared_text', { ...target, ...payload }, reply)
     }
 
@@ -208,8 +213,11 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
     return true
   }
 
+  // The text is another one by now, or its row is gone, and has nothing of what was sent
+  // and isn't stored: that goes as typing. What is typed from here on has another push.
   function resetField(field) {
     const { input, tiptap } = field
+    if (field.last) hook.draftRecovery.sentBack(input, field.last)
     if (bindings.get(input) !== field || !field.reconcile()) return
     release(input)
     if (tiptap) tiptap.restartEditor({ afresh: true })
