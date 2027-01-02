@@ -96,7 +96,7 @@ export default function watchLine(liveSocket, holds) {
   window.addEventListener('offline', () => say(true))
   window.addEventListener('online', () => {
     if (socket.isConnected()) ask(QUIET_MS / 2, () => socket.breakOff())
-    else socket.handleVisibilityChange()
+    else socket.online()
   })
 
   // While the page holds something, nothing takes it away without asking: not LiveView, when

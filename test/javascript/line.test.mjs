@@ -27,7 +27,7 @@ function setup(t, { holds = () => false, answers = true } = {}) {
     onOpen: listener => { on.open = listener },
     ping: () => { socket.pings++; socket.onSent() },
     breakOff: () => { socket.broken++; socket.connected = false },
-    handleVisibilityChange: () => socket.tried++,
+    online: () => socket.tried++,
   }
   const view = {
     id: 'page', connected: true, destroyed: false, channel: { topic: 'lv:page' },
