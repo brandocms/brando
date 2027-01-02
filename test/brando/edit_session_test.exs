@@ -515,6 +515,11 @@ defmodule Brando.EditSessionTest do
       assert shown == state
     end
 
+    test "a copy of a translation that has nothing of its own is one when its session begins again" do
+      {:seeded, data} = Data.join(Data.new(1), @field, rows(), %{rows() | synced?: true})
+      assert Data.state(data, @field).synced?
+    end
+
     test "without a save in flight the session keeps no log" do
       data = Data.new(1)
       {:seeded, data} = Data.join(data, @field, rows(), rows())

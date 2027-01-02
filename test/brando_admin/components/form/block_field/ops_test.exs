@@ -437,6 +437,62 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
     end
   end
 
+  # Only the work in a child, and what it is in, comes back
+  describe "a block that is brought back" do
+    defp stored(children \\ ~w(a1 a2 a3)) do
+      blocks = %{"a1" => child("a1", 11), "a2" => child("a2", 12, [child("a2x", 13)]), "a3" => child("a3", 14)}
+      blocks = Map.merge(blocks, %{"n" => child("n", 15), "b" => child("b", 20)})
+      a = entry_block("a", 1, 10, Enum.map(children, &blocks[&1]))
+      Ops.from_entry_blocks(if("b" in children, do: [a], else: [a, entry_block("b", 2, 20)]))
+    end
+
+    defp again(state) do
+      child = %{"uid" => "a2-kept", "sync_uid" => "a2"}
+      params = %{"block" => %{"uid" => "a-kept", "sync_uid" => "a", "children" => [child]}}
+      apply!(state, {:insert, "a-kept", 0, params})
+    end
+
+    test "takes the place of the stored one in a copy of a translation, and gets what it hasn't" do
+      base = %{stored() | synced?: true}
+      children = %{"a-kept" => ["a1", "a2-kept", "a3"], "a2-kept" => ["a2x"]}
+      assert %{order: ["a-kept", "b"], child_order: ^children} = state = again(base)
+
+      # Also when the entry is written, and when a page joins
+      assert {%{order: ["a-kept", "b"], child_order: ^children, synced?: true}, []} = Ops.carry(state, base, stored())
+      assert {%{order: ["a-kept", "b"], synced?: true}, []} = Ops.carry(stored(), stored(), state)
+    end
+
+    test "has what it got from the stored one as that is written next" do
+      base = %{stored() | synced?: true}
+      state = again(base)
+
+      for children <- [~w(a1 a2), ~w(a1 a2 a3 n), ~w(a1 n a2 a3), ~w(n a1 a2 a3), ~w(a3 a1 a2)] do
+        order = Enum.map(children, &if(&1 == "a2", do: "a2-kept", else: &1))
+        assert {%{child_order: %{"a-kept" => ^order}} = now, []} = Ops.carry(state, base, stored(children))
+        assert now.order == ["a-kept", "b"]
+        assert Ops.known?(now, "a3") == "a3" in children
+      end
+    end
+
+    test "stays in a block that the stored one has in it by now" do
+      base = %{stored() | synced?: true}
+      state = apply!(base, {:insert_child, "b", "a-kept", 0, %{"uid" => "a-kept", "sync_uid" => "a"}})
+      assert {now, []} = Ops.carry(state, base, stored(~w(a1 b)))
+      assert {now.order, now.child_order["a"], now.child_order["b"]} == {["a"], ["a1", "b"], ["a-kept"]}
+    end
+
+    test "is no reason to leave out that a block somebody dragged is gone" do
+      by = Authors.operation(1, nil, "op")
+      {:ok, state} = Ops.apply_op(stored(), {:insert, "new", 0, %{"block" => %{"uid" => "new"}}}, by)
+      {:ok, state} = Ops.apply_op(state, {:move_to_parent, "a3", "new", 0}, by)
+      assert {_state, ["a3"]} = Ops.carry(state, stored(), stored(~w(a1 a2)))
+    end
+
+    test "stays beside the stored one in any other entry" do
+      assert %{order: ["a-kept", "a", "b"], child_order: %{"a" => ["a1", "a2", "a3"]}} = again(stored())
+    end
+  end
+
   describe "carry/3 (writes from outside the session)" do
     defp base_rows do
       Ops.from_entry_blocks([
