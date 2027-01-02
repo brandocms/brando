@@ -1570,7 +1570,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     ]
 
     {:ok, info} = EditSession.join(ref, :blocks, {Ops.from_entry_blocks(c.rows), mine.ops}, opts)
-    copied = Enum.flat_map(info.rescues, & &1.uids)
+    gone = info.gone
 
     case info do
       %{late: %{seen: has, began: began}} ->
@@ -1581,7 +1581,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
           confirmed: mine.had,
           pending: Enum.map(mine.unconfirmed, &elem(&1, 1)),
           seen: seen,
-          apart: copied,
+          apart: gone,
           aside?: false
         }
 
@@ -1593,8 +1593,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         since = if at_once?, do: Ops.changed(info.state, there.state), else: []
 
         [
-          %{state: ops, left: left, elsewhere: copied, since: since, how: ""},
-          %{state: there.state, left: aside, elsewhere: copied, since: [], how: "put aside, "}
+          %{state: ops, left: left, elsewhere: gone, since: since, how: ""},
+          %{state: there.state, left: aside, elsewhere: gone, since: [], how: "put aside, "}
         ]
 
       # Nobody has begun: everybody's comes with her

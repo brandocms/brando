@@ -54,7 +54,9 @@ defmodule Brando.EditSession.Recovery do
   stored value it was made over and its label, and is asked only for an edit
   that is to be written. `gone?` when it is in something somebody else took out:
   no save has it. `left?` when the entry has been written without that since.
-  `module` is the one a block follows.
+  `module` is the one a block follows, and `name` what it is known by, also once it is put
+  back under another uid (`BlockField.Ops.name/2`). `new?` when the block is theirs, and
+  not saved.
   """
   @type edit :: %{
           required(:mark) => term(),
@@ -62,7 +64,9 @@ defmodule Brando.EditSession.Recovery do
           required(:read) => (-> {map(), String.t() | nil, String.t() | nil}),
           optional(:gone?) => boolean(),
           optional(:left?) => boolean(),
-          optional(:module) => map()
+          optional(:module) => map(),
+          optional(:name) => String.t(),
+          optional(:new?) => boolean()
         }
   @type work :: %{optional(account()) => %{optional(address()) => edit()}}
   @typedoc """
@@ -122,6 +126,7 @@ defmodule Brando.EditSession.Recovery do
           operation: next,
           mark: mark,
           module: edit[:module],
+          name: edit[:name],
           left?: edit[:left?] == true,
           written: written,
           refused?: false,
@@ -133,18 +138,13 @@ defmodule Brando.EditSession.Recovery do
     end
   end
 
-  # Until it is there again, or in a copy of its block
-  defp still_kept(%{kept: %{copies: copies}} = held, address, edits) do
-    if is_map_key(edits, address) or copies(edits, address) -- copies != [], do: %{held | kept: nil}, else: held
+  # Until it is there again, in its block or in the new one that this was put back as
+  defp still_kept(%{name: name, kept: %{others: others}} = held, address, edits) do
+    back = for {other, %{name: ^name, new?: true}} <- edits, other not in others, do: other
+    if is_map_key(edits, address) or back != [], do: %{held | kept: nil}, else: held
   end
 
   defp still_kept(held, _address, _edits), do: held
-
-  # A block that is brought back is `<uid>-kept`, or `<uid>-kept-2` and on
-  defp copies(edits, ["blocks", field, uid]),
-    do: for({["blocks", ^field, copy], _edit} <- edits, String.starts_with?(copy, uid <> "-kept"), do: copy)
-
-  defp copies(_edits, _address), do: []
 
   @doc """
   The `edits` of `account`, numbered already, are gone from its work, though they
@@ -156,12 +156,15 @@ defmodule Brando.EditSession.Recovery do
     now = Map.new(edits)
 
     update_in(recovery.drafts[account].held, fn held ->
-      Map.new(held, fn {address, held_now} ->
-        edit = now[address]
-        {address, if(edit, do: %{held_now | kept: %{edit: edit, copies: copies(held, address)}}, else: held_now)}
-      end)
+      Map.new(held, fn {address, held_now} -> {address, kept(held_now, now[address], held)} end)
     end)
   end
+
+  defp kept(held_now, nil, _held), do: held_now
+
+  # Of what there is by its name now, none was put back after this
+  defp kept(%{name: name} = held_now, edit, held),
+    do: %{held_now | kept: %{edit: edit, others: for({other, %{name: ^name}} <- held, do: other)}}
 
   @doc """
   With nothing on its way any more: what is kept and stored needs no value now,

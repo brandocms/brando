@@ -258,33 +258,54 @@ defmodule Brando.EditSession.Flush do
   `field` has other rows than it had in the session `before`, and nothing of
   what was unsaved in the blocks `lost`. What was in them, and in the ones and
   the rows somebody took out before, is no part of a save: it is kept for its
-  authors.
+  authors. So is what others than `by`, who wrote the rows, had in any block that is
+  gone, as with a revision that replaces what there was.
   """
-  def rows_written(session, before, field, lost) do
-    if enabled?(session),
-      do: session |> keep_lost(before, field, lost) |> forget_saved(field) |> now(),
-      else: session
+  def rows_written(session, before, field, lost, by) do
+    [old, new] = for session <- [before, session], do: Data.state(session.data, field)
+
+    gone =
+      if old, do: for({uid, _marks} <- old.authors, Ops.known?(old, uid), not Ops.known?(new, uid), do: uid), else: []
+
+    kept? = lost ++ gone != [] or (old != nil and Ops.taken_out(old) ++ Ops.rows_out(old) != [])
+    lost = fn {owner, _form} -> if owner == by, do: lost, else: lost ++ gone end
+    keep = &if(kept?, do: keep_lost(&1, field, old, lost, fn _work -> work(before) end), else: &1)
+    if enabled?(session), do: session |> keep.() |> forget_saved(field) |> now(), else: session
   end
 
-  defp keep_lost(session, before, field, lost) do
-    old = Data.state(before.data, field)
-
-    if old == nil or (lost == [] and Ops.taken_out(old) == [] and Ops.rows_out(old) == []) do
-      session
+  @doc """
+  The same for who joins with `held`, on rows that are older than the ones there are: what
+  they had in the blocks of it that are `gone`. `saved` is what those rows have there.
+  """
+  def keep_gone(session, pid, field, held, gone, saved) do
+    if gone != [] and enabled?(session) do
+      account = account(session.clients[pid])
+      base = Data.base(session.data, field)
+      theirs = BlockField.Recovery.work(field, %{held | bins: %{}, row_bins: %{}}, base, saved)[account] || %{}
+      was = &Map.update(&1, account, theirs, fn here -> Map.merge(theirs, here) end)
+      session |> keep_lost(field, held, &if(&1 == account, do: gone, else: []), was) |> now()
     else
-      {was, is} = {work(before), work(session)}
-      state = Recovery.number(session.recovery.state, was)
-      lost = MapSet.new(lost ++ Enum.flat_map(lost, &Ops.descendants(old, &1)))
-
-      state =
-        for {account, edits} <- was,
-            gone = Map.filter(edits, &lost?(&1, is[account] || %{}, to_string(field), lost)),
-            gone != %{},
-            reduce: state,
-            do: (state -> Recovery.keep(state, account, gone))
-
-      put(session, %{session.recovery | state: state})
+      session
     end
+  end
+
+  # `lost` gives the blocks whose work is kept for an account, and `was` the work there was,
+  # from what there is
+  defp keep_lost(session, field, old, lost, was) do
+    is = work(session)
+    was = was.(is)
+    state = Recovery.number(session.recovery.state, was)
+
+    state =
+      for {account, edits} <- was,
+          lost = lost.(account),
+          lost = MapSet.new(lost ++ Enum.flat_map(lost, &Ops.descendants(old, &1))),
+          gone = Map.filter(edits, &lost?(&1, is[account] || %{}, to_string(field), lost)),
+          gone != %{},
+          reduce: state,
+          do: (state -> Recovery.keep(state, account, gone))
+
+    put(session, %{session.recovery | state: state})
   end
 
   defp lost?({["blocks", field, uid] = address, edit}, now, field, lost),

@@ -157,7 +157,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       work ->
         edit = edit({state, base}, uid, {marks, mine}, account, saved)
         streams = for {{^author, stream}, sequence} <- streams.(uid), into: %{}, do: {stream, sequence}
-        edit = edit |> Map.put(:streams, streams) |> as_gone.()
+        known = %{streams: streams, name: Ops.name(state, uid), new?: is_map_key(mine, :inserted)}
+        edit = edit |> Map.merge(known) |> as_gone.()
         address = ["blocks", to_string(field), uid]
         Map.update(work, account, %{address => edit}, &Map.update(&1, address, edit, fn first -> both(first, edit) end))
     end

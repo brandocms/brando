@@ -77,6 +77,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   The bin clears on save — the save deletes the underlying rows, so stashed
   db ids go stale.
 
+  A block that somebody else takes out, or that the entry is written without, goes
+  for everybody. An editor who was in it, or has unsaved work in it, is told, and can
+  put it back (`@deleted_here`, `"put_back"`): in the same way while its saved row is
+  there, and after that as a new block, made of what this page had.
+
   ## Undoing structure with ⌘Z, redoing it with ⌘⇧Z
 
   `@undo_stack` lists this editor's structural changes, newest first, each
@@ -809,18 +814,29 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     end
   end
 
-  # What `tell_deleted/3` told of
+  # What `tell_out/4` told of: by its own rows, and once those are saved away as a new block
   def update(%{event: "put_back", uid: uid}, socket) do
-    with %{location: _} = snapshot <- Enum.find(socket.assigns.deleted_here, &(hd(&1.uids) == uid)),
-         {:ok, socket} <- restore_from_snapshot(socket, snapshot) do
+    with %{snapshot: snapshot, again: again} <- Enum.find(socket.assigns.deleted_here, &(hd(&1.uids) == uid)),
+         op = if(saved_block(socket, uid), do: {:restore, snapshot}, else: again),
+         {:ok, socket, uid} <- put_back(socket, op) do
       {:ok, push_event(socket, "b:visit_block", %{uid: uid})}
     else
+      # What it was in is gone too, and can come back
+      {:error, {:unknown_parent, _} = reason} ->
+        send(self(), {:toast, restore_failed(reason)})
+        {:ok, socket}
+
+      # Saved away, that comes back under another name: what was written in this can be copied
+      {:error, {:unknown_uid, parent}} ->
+        send(self(), {:toast, restore_failed({:unknown_parent, parent})})
+        say_deleted(socket, {:saved, uid})
+        {:ok, socket}
+
       {:error, reason} ->
         send(self(), {:toast, restore_failed(reason)})
-        # What it was in is gone too, and can come back
-        {:ok, if(elem(reason, 0) == :unknown_parent, do: socket, else: over(socket, &(hd(&1.uids) == uid)))}
+        {:ok, over(socket, &(hd(&1.uids) == uid))}
 
-      # It is there, or the deletion is saved
+      # It is there
       _ ->
         {:ok, socket}
     end
@@ -830,14 +846,14 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # wrote the entry. The field starts over on the rows in its place, and its blocks take
   # them. What is typed in one of those meanwhile gets here before or after that, and to
   # the edit session either way.
-  def update(%{event: "start_over", entry_blocks: rows}, socket) do
-    shown = shown(socket)
-    socket = socket |> leave_session() |> assign(blocks_initialized: false, entry_blocks: rows)
+  def update(%{event: "start_over", entry_blocks: rows}, before) do
+    shown = shown(before)
+    socket = before |> leave_session() |> assign(blocks_initialized: false, entry_blocks: rows)
     # The module versions of a working copy come back as it joins (`join/2`)
     socket = socket |> assign(restored_blocks: %{}, restore_later: nil) |> initialize_blocks(socket.assigns)
     release_leaving(shown, socket.assigns.block_ops)
     socket = socket |> reseed(Map.values(socket.assigns.seed_forms), remount_js: true) |> maybe_join_session(true)
-    {:ok, hold_back(socket, shown)}
+    {:ok, socket |> tell_gone(before, nil) |> hold_back(shown)}
   end
 
   # What `hold_back/2` left out
@@ -922,7 +938,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> assign(:local_focus, nil)
     |> assign(:local_focus_field, nil)
     |> assign(:local_block, nil)
-    |> assign(:deleted_here, [])
+    |> assign_new(:deleted_here, fn -> [] end)
     |> assign(:form_numbers, %{})
     |> assign(:refused_blocks, [])
     |> assign(:deferred_roots, %{})
@@ -930,7 +946,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> assign(:remote_refresh_scheduled?, false)
     |> assign(:remote_shown, nil)
     |> assign(:remote_preview_dirty?, false)
-    |> assign(:rescue_standby, %{})
     |> assign(:blocks_initialized, true)
     |> assign(:footnote_fields, assigns.opts[:footnote_fields] || %{})
     |> assign(:note_collection?, !!assigns.opts[:footnote_fields])
@@ -1097,7 +1112,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         socket,
         ref,
         {base, held, loaded},
-        [seen: seen, confirmed: Ops.operation_ids(opts[:confirmed])] ++ join_opts
+        [
+          seen: seen,
+          confirmed: Ops.operation_ids(opts[:confirmed]),
+          saved: Recovery.saved_parts(loaded, held.authors)
+        ] ++ join_opts
       )
     else
       ask_to_join(socket, ref, {base, held, loaded}, [rebase: opts[:rebase] == true] ++ join_opts)
@@ -1154,7 +1173,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp held_on(ground, base, held, opts) do
     {again, gone} = Settlement.again(held, base, ground)
-    opts = if opts[:late], do: put_in(opts, [:late, :gone], Map.take(held.authors, gone)), else: opts
+    late = %{gone: Map.take(held.authors, gone), held: held}
+    opts = if opts[:late], do: update_in(opts[:late], &Map.merge(&1, late)), else: opts
     {again, [held_base: ground.ops, over: Ground.over(ground)] ++ opts}
   end
 
@@ -1194,27 +1214,19 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   # `loaded`: the rows this editor had before the join read them again
   defp in_session(socket, ref, info, loaded, opts) do
-    # Work only this editor held that the session could not take: blocks
-    # another write removed while it was away. It brings them back itself.
-    rescues = Map.get(info, :rescues, [])
-    # A removed block's copy is built over the rows this editor held it
-    # on: the rows read again for the join lack the block.
-    held_rows = assign(socket, :entry_blocks, loaded)
-    payloads = rescue_payloads(held_rows, rescues, info.state, MapSet.new(Ops.edited(socket.assigns.block_ops)))
+    before = assign(socket, :entry_blocks, loaded)
 
     socket
     |> assign(:session_base, Ops.from_entry_blocks(socket.assigns.entry_blocks || []))
     |> adopt_session(ref, info, Keyword.put(opts, :also, reread_roots(socket, loaded)))
-    |> rescue_own(rescues, payloads)
+    |> then(&if opts[:seen], do: tell_gone(&1, before, nil), else: &1)
     |> bring_own(info, loaded, opts)
     |> announce_join()
   end
 
   # This editor's work, for a session that went on without them. What somebody has
   # done over since stays, and the form keeps the editor's, for them to look at.
-  defp bring_own(%{assigns: assigns} = socket, %{late: %{seen: seen, began: began}, rescues: rescues}, loaded, opts) do
-    gone = Enum.flat_map(rescues, & &1.uids)
-
+  defp bring_own(%{assigns: assigns} = socket, %{late: %{seen: seen, began: began}, gone: gone}, loaded, opts) do
     joiner = %{
       account: account(assigns),
       held: opts[:held],
@@ -1222,8 +1234,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       confirmed: opts[:confirmed],
       pending: opts[:pending],
       seen: opts[:seen],
-      # In a translation they don't come back (`rescue_payloads/4`)
-      apart: if(assigns.source_locked, do: [], else: gone)
+      apart: gone
     }
 
     {socket, left} =
@@ -1234,7 +1245,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         late
       end)
 
-    socket |> offer(Map.drop(left, gone), true) |> offer(Map.take(left, gone), false)
+    offer(socket, left, true)
   end
 
   defp bring_own(socket, _info, _loaded, _opts), do: socket
@@ -1518,8 +1529,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
       {:remote, replica, displayed} ->
         typed_here? = own_text?(socket, message)
-        before = socket.assigns.block_ops
-        if typed_here?, do: tell_saved_parts(socket, before, displayed)
+        before = socket
+        if typed_here?, do: tell_saved_parts(socket, before.assigns.block_ops, displayed)
 
         socket =
           socket
@@ -1570,56 +1581,82 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     end
   end
 
-  # The editor asked to bring a group back did not: this one is asked now.
-  defp handle_session_message(%{assigns: %{edit_session: %Replica{}}} = socket, %{kind: :rescue} = message) do
-    if message.rescuer == self(),
-      do: rescue_group(socket, message.group, Map.get(socket.assigns.rescue_standby, message.group)),
-      else: socket
-  end
-
-  # How a rescue went, told to the editors whose work it was and, for work
-  # of an editor who has left, to those who were here when it was removed:
-  # not to one who joined after and never saw it.
-  defp handle_session_message(socket, %{kind: :rescued} = message) do
-    socket = update(socket, :rescue_standby, &Map.delete(&1, message.group))
-    here? = self() in Map.get(message, :present, [])
-    own? = self() in message.owners
-    removed? = own? and not message.ok? and socket.assigns.source_locked
-    tell_rescued(message.ok?, own? and not removed?, message.orphan? and here?)
-    if removed?, do: tell_removed(socket, message.group), else: socket
-  end
-
   defp handle_session_message(socket, _message), do: socket
 
-  # A colleague has deleted a block that this editor is in, or has written in since it was
-  # saved. They are told (`DraftRecovery`), and can put it back as they had it (`"put_back"`).
-  defp tell_deleted(%{assigns: %{current_user: %{id: me}} = assigns} = socket, %{op: {:delete, uid}, by: by}, before) do
-    uids = [uid | Ops.descendants(before, uid)]
-    mine? = Enum.any?(uids, &wrote?(Ops.marks(before, &1), me))
-    in? = left_with?(socket, uids) or assigns.focus[:target] in uids
-
-    if Ops.known?(before, uid) and by[:author_id] != me and (mine? or in?) do
-      say_deleted(socket, %{field: assigns.block_field, uids: uids, by: by[:author_id], text?: mine?})
-      earlier = Enum.reject(assigns.deleted_here, &(hd(&1.uids) == uid))
-      assign(socket, :deleted_here, [Ops.bin_snapshot(before, uid) | earlier])
-    else
-      socket
-    end
+  # A colleague has deleted a block
+  defp tell_deleted(%{assigns: %{current_user: %{id: me}}} = socket, %{op: {:delete, uid}, by: by}, before) do
+    if Ops.known?(before.assigns.block_ops, uid) and by[:author_id] != me,
+      do: tell_out(socket, uid, before, by[:author_id]),
+      else: socket
   end
 
   defp tell_deleted(socket, _message, _before), do: socket
 
-  # The same for a block the source of a translation hasn't any more, which goes for good.
-  # The session tells of it just before the block goes.
-  defp tell_removed(%{assigns: %{block_ops: ops, block_field: field}} = socket, uid) do
-    uids = [uid | Ops.descendants(ops, uid)]
-    say_deleted(socket, %{field: field, uids: uids, by: nil, text?: true, state: :saved, source?: true})
-    update(socket, :deleted_here, &[%{uids: uids} | &1])
+  # The entry was written without blocks that it had `before`, `by` somebody who was here
+  # where that is known. One that is there again already is no news.
+  defp tell_gone(%{assigns: %{edit_session: %Replica{}, block_ops: now, current_user: %{id: me}}} = socket, before, by) do
+    was = before.assigns.block_ops
+    gone = for {uid, _status} <- was.statuses, not Ops.known?(now, uid), do: uid
+
+    for uid <- gone,
+        was.parents[uid] not in gone,
+        name = Ops.name(was, uid),
+        Ops.called(now, name) -- Ops.called(was, name) == [],
+        reduce: socket,
+        do: (socket -> tell_out(socket, uid, before, if(by != me, do: by)))
   end
+
+  defp tell_gone(socket, _before, _by), do: socket
+
+  # An editor who was in the block `uid` that is gone, or has written in it since it was saved,
+  # is told (`DraftRecovery`), and can put it back as they had it (`"put_back"`). Not in a
+  # translation, which has the blocks its source has. In a working copy they are alone, and
+  # what is done to the entry takes nothing of theirs: it is put back there and then.
+  defp tell_out(%{assigns: %{block_ops: now} = assigns} = socket, uid, %{assigns: %{block_ops: was}} = before, by) do
+    # Some of it can be somewhere else now
+    uids = Enum.reject([uid | Ops.descendants(was, uid)], &Ops.known?(now, &1))
+    mine? = Enum.any?(uids, &wrote?(Ops.marks(was, &1), assigns.current_user.id))
+    in? = left_with?(socket, uids) or assigns.focus[:target] in uids
+    deleted = %{field: assigns.block_field, uids: uids, by: by, text?: mine?}
+    name = Ops.name(was, uid)
+    gone = %{uids: uids, name: name, others: Ops.called(now, name)}
+
+    cond do
+      copy?(socket) ->
+        with true <- mine?,
+             {:ok, socket, _uid} <- put_back(socket, put_again(socket, before, uid)),
+             do: socket,
+             else: (_ -> socket)
+
+      not mine? and not in? ->
+        socket
+
+      assigns.source_locked ->
+        say_deleted(socket, Map.merge(deleted, %{by: nil, state: :saved, source?: true}))
+        put_gone(socket, gone)
+
+      true ->
+        if mine? and is_nil(SharedText.header(socket)), do: show_gone(before, uids)
+        say_deleted(socket, deleted)
+        again = put_again(socket, before, uid)
+        put_gone(socket, Map.merge(gone, %{snapshot: Ops.bin_snapshot(was, uid), again: again}))
+    end
+  end
+
+  # Where nothing is stored the form shows what they have written, for them to copy
+  defp show_gone(%{assigns: %{block_field: field, block_ops: was, entry_blocks: rows} = assigns} = before, uids) do
+    saved = Recovery.saved_parts(rows || [], was.authors)
+    own = Recovery.work(field, was, Ops.from_entry_blocks(rows || []), saved)[account(assigns)]
+    left = for {[_, _, uid], edit} <- own || %{}, uid in uids, into: %{}, do: {uid, elem(edit.read.(), 0)}
+    offer(before, left, false)
+  end
+
+  defp put_gone(socket, %{uids: [uid | _]} = gone),
+    do: update(socket, :deleted_here, fn earlier -> [gone | Enum.reject(earlier, &(hd(&1.uids) == uid))] end)
 
   # Whoever brought it back, and however (`assign_ops/2`): there is nothing more to ask
   defp tell_back(%{assigns: %{deleted_here: [_ | _], block_ops: ops}} = socket),
-    do: over(socket, &Ops.known?(ops, hd(&1.uids)))
+    do: over(socket, &(Ops.called(ops, &1.name) -- &1.others != []))
 
   defp tell_back(socket), do: socket
 
@@ -1660,13 +1697,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # Someone saved, or the entry was written outside the editor: the session
   # moved onto new rows. Read them unless they are the ones already here,
   # then show the session's state on top of them.
-  defp apply_rebase(socket, replica, message) do
-    old_rows = rows_by_uid(socket.assigns.entry_blocks)
-    # Blocks with unsaved work that the new rows no longer have: taken from
-    # what this editor showed, before it moves on, to bring back if the
-    # session asks it to (`rescues`).
-    rescues = Map.get(message, :rescues, [])
-    payloads = rescue_payloads(socket, rescues, message.state, Map.get(message, :worked, MapSet.new()))
+  defp apply_rebase(before, replica, message) do
+    old_rows = rows_by_uid(before.assigns.entry_blocks)
 
     # The rows were written (by another editor's save, or outside the
     # editor): read them, as their content can change while their ids and
@@ -1676,9 +1708,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     # not show.
     socket =
       if message.reason == :joined and
-           Ops.signature(message.base) == Ops.signature(Ops.from_entry_blocks(socket.assigns.entry_blocks || [])),
-         do: socket,
-         else: reload_entry_blocks(socket)
+           Ops.signature(message.base) == Ops.signature(Ops.from_entry_blocks(before.assigns.entry_blocks || [])),
+         do: before,
+         else: reload_entry_blocks(before)
 
     new_rows = rows_by_uid(socket.assigns.entry_blocks)
     rewritten = for {uid, row} <- new_rows, Map.has_key?(old_rows, uid), old_rows[uid] != row, do: uid
@@ -1689,214 +1721,62 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> assign(:session_base, message.base)
     |> clear_undo()
     |> show_state(displayed, :all, also: rewritten, base: message.base)
-    |> perform_rescues(rescues, payloads)
+    |> tell_gone(before, message.by)
   end
 
   defp rows_by_uid(entry_blocks), do: Map.new(entry_blocks || [], &{&1.block.uid, &1})
 
-  # Unsaved work on a block that another write removed cannot be carried
-  # onto the new rows. It comes back as a new block, with its changes, so
-  # nothing is lost: the session names one editor per removed block
-  # (`group`, the top-most block the write removed) to bring back every
-  # block with work under it, in one copy (`Brando.EditSession`). Every
-  # editor takes what it would bring back from what it showed, before it
-  # moves on, in case the session asks it later. The removed rows may live
-  # on unattached, so the copy takes new uids, derived from the old ones.
-  #
-  # A translation has the blocks its source has, so there it can't come back. Its
-  # editor is told, and has it in their draft.
-  defp rescue_payloads(%{assigns: %{source_locked: true, private_session: nil}}, _rescues, _new, _worked), do: %{}
+  # The op that puts the block `uid` back once its rows are saved away, as it was `before`. It
+  # is a new block then: a revision can link the stored one again, which goes on holding its
+  # name (`Brando.Content.Blocks.list_orphaned_blocks/0`), and its refs theirs. The new names
+  # are the same on every page that hears of it here, so that it is put back once. It holds
+  # the work of those whose work it is, not of the editor who puts it back.
+  defp put_again(%{assigns: %{edit_session: %Replica{epoch: epoch, rev: rev}, block_ops: now}} = socket, before, uid) do
+    %{block_ops: %{parents: parents, keys: keys, statuses: statuses} = was} = before.assigns
+    at = {:key, keys[uid]}
+    # One that was never saved keeps its own
+    new = &if(statuses[&1] == :inserted, do: &1, else: uid_in_copy(socket, "#{epoch}:#{rev}:#{&1}"))
 
-  defp rescue_payloads(socket, rescues, %Ops{} = new, worked) do
-    old = socket.assigns.block_ops
-    Map.new(rescues, &{&1.group, rescue_payload(socket, old, new, &1, worked)})
-  end
-
-  # What brings back the blocks `uids` under `group`: under the nearest
-  # ancestor of `group` that is still there, or as a root. Removed blocks
-  # this editor's session worked in come back whole (a child added to a
-  # container brings the container back); the others around them come back
-  # as `-kept` shells holding only the way to them: a child block is made
-  # for its parent (a multi module's entry, a container's child) and would
-  # not read, or render, as a root of its own.
-  #
-  # The copy is the work of those whose work it holds, not of the editor who
-  # brings it back (`Ops.copied_authors/3`).
-  defp rescue_payload(socket, %Ops{} = old, %Ops{} = new, %{group: group, uids: uids, kept: kept}, worked) do
-    whole =
-      uids
-      |> Enum.filter(&Ops.known?(old, &1))
-      |> Enum.map(fn uid ->
-        # the removed blocks above it, up to and with `group`
-        {below, top} = old |> ancestors(uid) |> Enum.split_while(&(&1 != group))
-
-        (below ++ Enum.take(top, 1))
-        |> Enum.take_while(&MapSet.member?(worked, &1))
-        |> Enum.reduce(uid, fn ancestor, _below -> ancestor end)
-      end)
-      |> Enum.uniq()
-
-    whole = Enum.reject(whole, fn uid -> Enum.any?(ancestors(old, uid), &(&1 in whole)) end)
-
-    with true <- whole != [] and Ops.known?(old, group),
-         %{} = block <- rescue_tree(socket, old, group, whole) do
-      surviving = old |> ancestors(group) |> Enum.find(&Ops.known?(new, &1))
-      place_rescued(socket, old, group, block, surviving, kept)
+    if parent = parents[uid] do
+      {:ok, child} = build_child_changeset(before, uid)
+      block = child |> Ops.snapshot() |> strip_row_ids() |> left_of(was, now, copy?(socket))
+      {:insert_child, parent, new.(uid), at, as_new_block(block, new), authors_again(was, uid, block, new)}
     else
-      _ -> nil
-    end
-  rescue
-    error ->
-      Logger.error("BlockField could not keep a removed block's unsaved work: " <> Exception.message(error))
-      nil
-  end
-
-  defp rescue_tree(socket, old, uid, whole) do
-    cond do
-      uid in whole ->
-        rescued_block(socket, old, uid)
-
-      block = rescued_block(socket, old, uid) ->
-        children =
-          old.child_order
-          |> Map.get(uid, [])
-          |> Enum.filter(fn child -> child in whole or Enum.any?(whole, &(child in ancestors(old, &1))) end)
-          |> Enum.map(&rescue_tree(socket, old, &1, whole))
-          |> Enum.reject(&is_nil/1)
-
-        Map.put(block, "children", children)
-
-      true ->
-        nil
+      %{"block" => block} = params = before |> root_changeset(was, uid) |> Ops.snapshot() |> strip_row_ids()
+      block = left_of(block, was, now, copy?(socket))
+      authors = was |> authors_again(uid, block, new) |> Map.update!(new.(uid), &Authors.from_entry_block/1)
+      {:insert, new.(uid), at, %{params | "block" => as_new_block(block, new)}, authors}
     end
   end
 
-  defp place_rescued(_socket, old, group, block, parent, kept) when is_binary(parent),
-    do: {:child, parent, block, Ops.copied_authors(old, group, block), kept}
+  # Without the blocks of it that are somewhere else now. Nor does a working copy go on with
+  # what nobody has touched in it: that is as the entry has it. Each says which one it is, for
+  # when it has another uid: one that was written past the changeset can lack a sync uid.
+  defp left_of(%{"uid" => uid} = block, was, now, copy?) do
+    children = List.wrap(block["children"])
+    touched? = &Enum.any?([&1 | Ops.descendants(was, &1)], fn uid -> own?(was, uid) end)
+    put_here? = &(Map.take(Ops.marks(was, &1), [:inserted, :place]) != %{})
+    whole? = not copy? or own?(was, uid) or Enum.any?(children, &put_here?.(&1["uid"]))
 
-  defp place_rescued(socket, old, group, block, nil, kept) do
-    with %{} = entry_block <- rescued_params(socket, old, group),
-         do: {:root, Map.put(entry_block, "block", block), Ops.copied_authors(old, group, block), kept}
+    children =
+      for %{"uid" => uid} = child <- children,
+          not Ops.known?(now, uid) and (whole? or touched?.(uid)),
+          do: left_of(child, was, now, copy? and not whole?)
+
+    Map.merge(block, %{"children" => children, "sync_uid" => block["sync_uid"] || uid})
   end
 
-  defp rescued_block(socket, old, uid) do
-    case rescued_params(socket, old, uid) do
-      %{"block" => block} -> block
-      _ -> nil
-    end
-  end
+  defp own?(was, uid), do: was |> Ops.marks(uid) |> Authors.accounts() |> MapSet.size() > 0
 
-  defp ancestors(ops, uid) do
-    case Map.get(ops.parents, uid) do
-      nil -> []
-      parent -> [parent | ancestors(ops, parent)]
-    end
-  end
-
-  # The session asked this editor to bring back the groups it names: the
-  # others keep theirs, in case it asks them later.
-  defp perform_rescues(socket, rescues, payloads) do
-    Enum.reduce(rescues, socket, fn %{group: group, rescuer: rescuer}, socket ->
-      if rescuer == self(),
-        do: rescue_group(socket, group, payloads[group]),
-        else: update(socket, :rescue_standby, &Map.put(&1, group, payloads[group]))
-    end)
-  end
-
-  # The insert is cast to the session first; the session checks its state
-  # for the copy when it hears this editor is done (`EditSession.rescued/3`).
-  defp rescue_group(%{assigns: %{edit_session: %Replica{session: session}}} = socket, group, payload) do
-    {socket, _inserted?} = reinsert_payload(socket, payload)
-    EditSession.rescued(session, socket.assigns.block_field, group)
-    update(socket, :rescue_standby, &Map.delete(&1, group))
-  end
-
-  defp rescue_group(socket, _group, _payload), do: socket
-
-  defp reinsert_payload(socket, nil), do: {socket, false}
-
-  # The copy takes the uid the session chose for this rescue. Already there,
-  # it is an insert of an editor asked before, landing late: not made twice.
-  defp reinsert_payload(socket, payload) do
-    if Ops.known?(socket.assigns.block_ops, elem(payload, tuple_size(payload) - 1)),
-      do: {socket, true},
-      else: do_reinsert_payload(socket, payload)
-  end
-
-  defp do_reinsert_payload(socket, payload) do
-    {socket, uid} = reinsert(socket, payload)
-
-    if Ops.known?(socket.assigns.block_ops, uid),
-      do: {socket, true},
-      else: {update(socket, :seed_forms, &Map.delete(&1, uid)), false}
-  end
-
-  defp rescue_own(socket, rescues, payloads) do
-    Enum.reduce(rescues, socket, fn %{group: group}, socket ->
-      {socket, ok?} = reinsert_payload(socket, payloads[group])
-      tell_rescued(ok?, true, false)
-      socket
-    end)
-  end
-
-  # Every editor hears how the session's rescue went: one whose work it
-  # was, and everyone when the work was an editor's who has left.
-  defp tell_rescued(true, own?, orphan?) do
-    if own?,
-      do:
-        send(
-          self(),
-          {:toast,
-           gettext(
-             "A block you had unsaved changes in was removed by another save. It is back at the end, as a new block, with your changes."
-           )}
-        )
-
-    if orphan?,
-      do:
-        send(
-          self(),
-          {:toast,
-           gettext(
-             "Unsaved changes an editor who has left made in a block another save removed are back at the end, as a new block."
-           )}
-        )
-  end
-
-  defp tell_rescued(false, own?, orphan?) do
-    if own?,
-      do:
-        send(
-          self(),
-          {:toast,
-           gettext("A block you had unsaved changes in was removed by another save, and could not be brought back.")}
-        )
-
-    if orphan?,
-      do:
-        send(
-          self(),
-          {:toast,
-           gettext(
-             "Unsaved changes an editor who has left made in a block another save removed could not be brought back."
-           )}
-        )
-  end
-
-  defp rescued_params(socket, old, uid) do
-    params =
-      if uid in old.order do
-        socket |> materialized_form(old, uid) |> Map.fetch!(:source) |> Ops.snapshot()
-      else
-        {:ok, child} = build_child_changeset(socket, uid)
-        %{"block" => Ops.snapshot(child)}
+  defp authors_again(was, uid, block, new) do
+    for {uid, marks} <- Ops.copied_authors(was, uid, block), into: %{} do
+      step = fn
+        {"refs", {"uid", ref}} -> {"refs", {"uid", if(new.(uid) == uid, do: ref, else: new.(ref))}}
+        step -> step
       end
 
-    strip_row_ids(params)
-  rescue
-    error ->
-      Logger.error("BlockField could not keep a removed block's unsaved work: " <> Exception.message(error))
-      nil
+      {new.(uid), Authors.rename(marks, step)}
+    end
   end
 
   # A block brought back as new owns none of the old rows.
@@ -1906,96 +1786,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp strip_row_ids(list) when is_list(list), do: Enum.map(list, &strip_row_ids/1)
   defp strip_row_ids(value), do: value
-
-  # The block comes back under a new uid, the one the session chose
-  # (`<uid>-kept`, or `-kept-2` and on when that is taken): the removed rows
-  # can still hold the old one. The blocks under it take the same suffix. A
-  # copy that is already there is not made again (`reinsert_payload/2`): a
-  # rescue brings a group back once. Its refs, whose uids are unique as
-  # well, get new ones. Nothing else changes: a `"uid"` inside a ref's data
-  # is the data's own, except footnote markers in its text, which name the
-  # blocks of the copy by their new uids (as a duplicate's do).
-  defp rename_copy(%{"uid" => uid} = block, authors, kept) do
-    suffix = String.replace_prefix(kept, uid, "")
-    mapping = block |> subtree_uids() |> Map.new(&{&1, &1 <> suffix})
-    copy = rename_block(block, suffix)
-    {remap_copy_markers(copy, mapping), rename_authors(authors, block, copy)}
-  end
-
-  # The copy's blocks and their refs have uids of their own
-  defp rename_authors(authors, %{"uid" => uid} = block, copy) do
-    refs = [block, copy] |> Enum.map(&Enum.map(&1["refs"] || [], fn ref -> ref["uid"] end)) |> Enum.zip() |> Map.new()
-
-    marks =
-      Authors.rename(authors[uid] || %{}, fn
-        {"refs", {"uid", ref}} -> {"refs", {"uid", refs[ref] || ref}}
-        step -> step
-      end)
-
-    [block["children"] || [], copy["children"] || []]
-    |> Enum.zip()
-    |> Enum.reduce(authors |> Map.delete(uid) |> Map.put(copy["uid"], marks), fn {child, child_copy}, authors ->
-      rename_authors(authors, child, child_copy)
-    end)
-  end
-
-  defp subtree_uids(%{"uid" => uid} = block),
-    do: [uid | Enum.flat_map(Map.get(block, "children", []), &subtree_uids/1)]
-
-  defp remap_copy_markers(%{} = block, mapping) do
-    block
-    |> Map.update("refs", [], fn refs -> Enum.map(refs, &remap_ref_markers(&1, mapping)) end)
-    |> Map.update("vars", [], fn vars -> Enum.map(vars, &remap_var_markers(&1, mapping)) end)
-    |> Map.update("children", [], fn children -> Enum.map(children, &remap_copy_markers(&1, mapping)) end)
-  end
-
-  defp remap_ref_markers(%{"data" => %{"type" => "text", "data" => %{"text" => text} = data}} = ref, mapping),
-    do: put_in(ref, ["data", "data"], %{data | "text" => Brando.Content.BlockSlots.remap_markers(text, mapping)})
-
-  defp remap_ref_markers(ref, _mapping), do: ref
-
-  defp remap_var_markers(%{"type" => type, "value" => value} = var, mapping)
-       when type in ["rich_text", :rich_text, "html", :html],
-       do: %{var | "value" => Brando.Content.BlockSlots.remap_markers(value, mapping)}
-
-  defp remap_var_markers(var, _mapping), do: var
-
-  # To the entry's translations it is the block it was, and so are its table rows (`sources`
-  # in `Ops`): the sync uids stay
-  defp rename_block(%{} = block, suffix) do
-    block
-    |> Map.update("uid", nil, &(&1 <> suffix))
-    |> Map.update("refs", [], fn refs -> Enum.map(refs, &Map.put(&1, "uid", Brando.Utils.generate_uid())) end)
-    |> Map.update("children", [], fn children -> Enum.map(children, &rename_block(&1, suffix)) end)
-  end
-
-  defp reinsert(socket, {:root, params, authors, kept}) do
-    {block, authors} = rename_copy(params["block"], authors, kept)
-    params = Map.put(params, "block", block)
-    uid = block["uid"]
-    authors = Map.update!(authors, uid, &Authors.from_entry_block/1)
-
-    socket = apply_block_op(socket, {:insert, uid, :end, params, authors}, :replay)
-    ops = socket.assigns.block_ops
-
-    # It can have more than it was made with: what the stored one in whose place it is has beside
-    socket = if Ops.known?(ops, uid), do: put_seed_form(socket, uid, materialized_form(socket, ops, uid)), else: socket
-    {socket, uid}
-  end
-
-  # Under a block that is still there: its root shows it once it has it.
-  defp reinsert(socket, {:child, parent, block, authors, kept}) do
-    {block, authors} = rename_copy(block, authors, kept)
-    uid = block["uid"]
-    socket = apply_block_op(socket, {:insert_child, parent, uid, :end, block, authors}, :replay)
-
-    socket =
-      if Ops.known?(socket.assigns.block_ops, uid),
-        do: refresh_roots(socket, [Ops.root_of(socket.assigns.block_ops, uid)]),
-        else: socket
-
-    {socket, uid}
-  end
 
   # A block whose deletion was refused is there again: there is none to undo
   defp out_of_bin(socket, {:delete, uid}) do
@@ -2014,7 +1804,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # once: it goes back in the bin, as when it fails here (`keep_in_bin/3`).
   # Nothing older depended on it, so the history stays. One that somebody else
   # has put back at the same moment is there.
-  defp rejected(socket, _direction, {:restore, _snapshot}, {:duplicate_uid, _uid}), do: socket
+  defp rejected(socket, _direction, op, {:duplicate_uid, _}) when elem(op, 0) in [:restore, :insert, :insert_child],
+    do: socket
+
   defp rejected(socket, _direction, {:restore, snapshot}, reason), do: keep_in_bin(socket, snapshot, reason)
 
   # A tab that lost the editing to another of the editor's tabs says so itself
@@ -2140,7 +1932,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp rebase_session(%{assigns: %{edit_session: %Replica{session: session} = replica}} = socket, left) do
     mode = if socket.assigns[:save_rev], do: :own_save, else: :carry
 
-    case EditSession.rebase(session, socket.assigns.block_field, saved_ground(socket), mode, replica: true, left: left) do
+    case EditSession.rebase(session, socket.assigns.block_field, saved_ground(socket), mode, left: left) do
       {:ok, info} ->
         {replica, displayed} = Replica.reset(replica, info)
         {:ok, socket |> assign(:edit_session, replica) |> assign(:save_rev, nil), displayed}
@@ -2557,7 +2349,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       params = socket |> root_changeset(made(held, found, socket), uid) |> Ops.snapshot()
       again? = ops.synced? and Ops.stored?(ops, Map.get(row.block, :sync_uid) || uid)
       params = if again?, do: Map.update!(params, "block", &with_work(&1, own)), else: params
-      new = params |> strip_row_ids() |> Map.update!("block", &as_new_block(&1, socket))
+      new = params |> strip_row_ids() |> Map.update!("block", &as_new_block(&1, uid_in_copy(socket)))
       at = min(row.sequence || length(ops.order), length(ops.order))
 
       {Ground.next!(ops, {:insert, new["block"]["uid"], at, new}, own_operation(socket)), rest,
@@ -2628,7 +2420,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
       case by_uid[entry_block.block.uid] do
         nil ->
-          params = params |> strip_row_ids() |> Map.update!("block", &as_new_block(&1, socket))
+          params = params |> strip_row_ids() |> Map.update!("block", &as_new_block(&1, uid_in_copy(socket)))
 
           block_module
           |> struct(%{})
@@ -2651,16 +2443,41 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # A revision's blocks that the entry hasn't any more, by what they are called in the copy
   defp brought_back(socket, blocks), do: Map.new(blocks, fn {uid, block} -> {uid_in_copy(socket, uid), block} end)
 
-  defp as_new_block(%{} = block, socket) do
+  # With the names `new` gives it, its refs and the blocks in it, also where a footnote names
+  # one. To the entry's translations it is the block it was, and so are its table rows: the
+  # sync uids stay (`sources` in `Ops`).
+  defp as_new_block(%{} = block, new), do: as_new_block(block, new, Map.new(subtree_uids(block), &{&1, new.(&1)}))
+
+  defp as_new_block(%{"uid" => uid} = block, new, names) do
+    own? = names[uid] == uid
+    ref_uid = fn ref -> if own?, do: ref["uid"], else: new.(ref["uid"] || "#{uid}:#{ref["name"]}") end
+
     block
-    |> Map.update!("uid", &uid_in_copy(socket, &1))
+    |> Map.put("uid", names[uid])
     |> Map.update("refs", [], fn refs ->
-      Enum.map(refs, &Map.put(&1, "uid", uid_in_copy(socket, &1["uid"] || "#{block["uid"]}:#{&1["name"]}")))
+      Enum.map(refs, &(&1 |> Map.put("uid", ref_uid.(&1)) |> remap_ref_markers(names)))
     end)
-    |> Map.update("children", [], fn children -> Enum.map(children, &as_new_block(&1, socket)) end)
+    |> Map.update("vars", [], fn vars -> Enum.map(vars, &remap_var_markers(&1, names)) end)
+    |> Map.update("children", [], fn children -> Enum.map(children, &as_new_block(&1, new, names)) end)
   end
 
+  defp subtree_uids(%{"uid" => uid} = block),
+    do: [uid | Enum.flat_map(Map.get(block, "children", []), &subtree_uids/1)]
+
+  defp remap_ref_markers(%{"data" => %{"type" => "text", "data" => %{"text" => text} = data}} = ref, mapping),
+    do: put_in(ref, ["data", "data"], %{data | "text" => Brando.Content.BlockSlots.remap_markers(text, mapping)})
+
+  defp remap_ref_markers(ref, _mapping), do: ref
+
+  defp remap_var_markers(%{"type" => type, "value" => value} = var, mapping)
+       when type in ["rich_text", :rich_text, "html", :html],
+       do: %{var | "value" => Brando.Content.BlockSlots.remap_markers(value, mapping)}
+
+  defp remap_var_markers(var, _mapping), do: var
+
   # The same whenever the copy is made of its revision
+  defp uid_in_copy(socket), do: &uid_in_copy(socket, &1)
+
   defp uid_in_copy(%{assigns: %{private_session: copy}}, uid) do
     <<name::128, _rest::binary>> = :crypto.hash(:sha256, "#{copy}:#{uid}")
     Base62.encode(name)
@@ -4044,17 +3861,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp forget_undo(socket, op, _mode) when elem(op, 0) in @unrecorded_structure, do: drop_history(socket)
   defp forget_undo(socket, _op, _mode), do: socket
 
-  defp clear_undo(socket), do: socket |> assign(:block_bin, []) |> drop_history() |> let_deleted_go()
-
-  # Saved away, it can't be put back (`tell_deleted/3`). It can still come back from what
-  # its editor has on offer.
-  defp let_deleted_go(%{assigns: %{deleted_here: [_ | _] = deleted, block_field: field}} = socket) do
-    say_deleted(socket, {:saved, field})
-    assign(socket, :deleted_here, Enum.map(deleted, &Map.take(&1, [:uids])))
-  end
-
-  defp let_deleted_go(socket), do: socket
-
+  defp clear_undo(socket), do: socket |> assign(:block_bin, []) |> drop_history()
   defp drop_history(socket), do: assign(socket, undo_stack: [], redo_stack: [], move_notice: nil)
 
   # A new change of this editor's: what was undone before it cannot be redone
@@ -4259,23 +4066,20 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # mounted parent that owns its form, so the root gets the `replace_form`
   # cascade + remount push — the same path remote ops use (the only
   # sanctioned post-mount form handoff).
-  defp restore_from_snapshot(socket, %{uids: [uid | _], location: location} = snapshot) do
-    with {:ok, updated_ops} <- Ops.apply_op(socket.assigns.block_ops, {:restore, snapshot}) do
+  defp put_back(socket, op) do
+    {uid, child?} =
+      case op do
+        {:restore, %{uids: [uid | _], location: location}} -> {uid, elem(location, 0) == :child}
+        {:insert_child, _parent, uid, _at, _params, _authors} -> {uid, true}
+        {:insert, uid, _at, _params, _authors} -> {uid, false}
+      end
+
+    with {:ok, updated_ops} <- Ops.apply_op(socket.assigns.block_ops, op) do
       root_uid = Ops.root_of(updated_ops, uid)
       new_form = materialized_form(socket, updated_ops, root_uid)
-
-      socket =
-        socket
-        |> put_seed_form(root_uid, new_form)
-        |> apply_block_op({:restore, snapshot}, :replay)
-
-      socket =
-        case location do
-          {:root, _at} -> socket
-          {:child, _parent_uid, _at} -> reseed(socket, [new_form], remount_js: true)
-        end
-
-      {:ok, refresh_live_preview(socket)}
+      socket = socket |> put_seed_form(root_uid, new_form) |> apply_block_op(op, :replay)
+      socket = if child?, do: reseed(socket, [new_form], remount_js: true), else: socket
+      {:ok, refresh_live_preview(socket), uid}
     end
   end
 
@@ -4433,9 +4237,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         taken = socket |> assign(:block_bin, rest) |> update(:undo_stack, &drop_newest_delete/1)
 
         # Redo does not delete it again, and would step over the restore
-        case restore_from_snapshot(assign(taken, :redo_stack, []), snapshot) do
-          {:ok, socket} ->
-            uid = hd(snapshot.uids)
+        case put_back(assign(taken, :redo_stack, []), {:restore, snapshot}) do
+          {:ok, socket, uid} ->
             {:noreply, push_event(socket, "b:visit_block", %{uid: uid})}
 
           {:error, reason} ->

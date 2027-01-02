@@ -54,10 +54,10 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     # (`Recovery.kept?/2`), and what of it the editor has put away in this form
     kept?: false,
     put_away: [],
-    # the blocks that a colleague has deleted under this editor's hands, newest first and
-    # each once, until it is back or they have answered: who did it, and whether unsaved text
-    # went with it. One can be put back until the deletion is saved (`:here`), and says after
-    # that (`:saved`) whose doing it was that the text in it is on offer.
+    # the blocks that went under this editor's hands, newest first and each once, until it is
+    # back or they have answered: who did it, and whether unsaved text went with it. One can
+    # be put back (`:here`), but for a translation's, or one whose container is gone. That
+    # (`:saved`) says whose doing it was that the text in it is on offer.
     deleted: [],
     # who has unsaved work in the entry now, as `{id, name}`
     unsaved_by: [],
@@ -460,8 +460,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   end
 
   @doc """
-  What a block field says of the blocks a colleague has deleted under this editor's hands:
-  that there is one, that it is back, or that the deletions are saved.
+  What a block field says of the blocks that went under this editor's hands: that there is
+  one, that it is back, or that it can't be put back.
   """
   def deleted(%{assigns: %{draft: nil}} = socket, deleted), do: FrontendEditor.deleted(socket, deleted)
 
@@ -479,12 +479,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     put_draft(socket, %{draft | deleted: without(draft.deleted, uids), offers: offers, put_away: put_away})
   end
 
-  def deleted(%{assigns: %{draft: draft}} = socket, {:saved, field}) do
-    deleted =
-      for block <- draft.deleted, block.field != field or block.text? do
-        if match?(%{field: ^field, state: :here}, block), do: %{block | state: :saved}, else: block
-      end
-
+  def deleted(%{assigns: %{draft: draft}} = socket, {:saved, uid}) do
+    deleted = for block <- draft.deleted, do: if(hd(block.uids) == uid, do: %{block | state: :saved}, else: block)
     put_draft(socket, %{draft | deleted: deleted})
   end
 

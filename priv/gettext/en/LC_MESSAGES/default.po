@@ -1897,16 +1897,6 @@ msgstr ""
 msgid "A block template failed, so the published page still shows what it showed before this save. Your changes are saved. Once the template is fixed, the page is rendered again."
 msgstr ""
 
-#: lib/brando_admin/components/form/block_field.ex
-#, elixir-autogen, elixir-format
-msgid "A block you had unsaved changes in was removed by another save, and could not be brought back."
-msgstr ""
-
-#: lib/brando_admin/components/form/block_field.ex
-#, elixir-autogen, elixir-format
-msgid "A block you had unsaved changes in was removed by another save. It is back at the end, as a new block, with your changes."
-msgstr ""
-
 #: lib/brando_admin/components/form/input/form_fields.ex
 #, elixir-autogen, elixir-format
 msgid "A box visitors must tick, such as accepting a privacy policy"
@@ -25764,16 +25754,6 @@ msgstr ""
 #: lib/brando_admin/live/users/groups_live.ex
 #, elixir-autogen, elixir-format
 msgid "Unsaved changes"
-msgstr ""
-
-#: lib/brando_admin/components/form/block_field.ex
-#, elixir-autogen, elixir-format
-msgid "Unsaved changes an editor who has left made in a block another save removed are back at the end, as a new block."
-msgstr ""
-
-#: lib/brando_admin/components/form/block_field.ex
-#, elixir-autogen, elixir-format
-msgid "Unsaved changes an editor who has left made in a block another save removed could not be brought back."
 msgstr ""
 
 #: lib/brando_admin/hooks.ex

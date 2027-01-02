@@ -188,8 +188,8 @@ defmodule Brando.Content.Block do
 
   @doc """
   Whether `uid` has the shape of a block uid: what `Brando.Utils.generate_uid/0`
-  makes and what is derived from it (a proposal's copies, the session's `-kept`
-  and `-kept-2` recovery copies).
+  makes and what is derived from it (a proposal's copies, and the `-kept` and
+  `-kept-2` ones that an edit session used to make).
 
   A uid is written into the marker comments of edit-mode pages. Letters, digits,
   `_` and `-` cannot close a comment or open Liquid, and a last character other

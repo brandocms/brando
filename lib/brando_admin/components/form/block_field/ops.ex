@@ -53,7 +53,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     order they arrive in, after a save and after a rejoin too
     (`put_table_rows/4`).
   * `sources` says by the sync uid which block one is, where that isn't its own uid: the
-    source's, in a translation, and the one it was, for a block that is brought back under
+    source's, in a translation, and the one it was, for a block that is put back under
     another uid. A working copy of a synchronized translation (`synced?`) has each of the
     source's blocks once, and each of them: a new one takes the place of the stored one,
     whichever comes first, and gets what that has in it and it has not.
@@ -294,6 +294,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
     state
   end
+
+  @doc "What the block `uid` is known by, also once it is put back under another uid (`sources`)."
+  @spec name(t(), uid()) :: String.t()
+  def name(%__MODULE__{sources: sources}, uid), do: Map.get(sources, uid, uid)
+
+  @doc "The blocks that are there by the `name` (`name/2`)."
+  @spec called(t(), String.t()) :: [uid()]
+  def called(%__MODULE__{} = state, name), do: for({uid, _status} <- state.statuses, name(state, uid) == name, do: uid)
 
   @doc "Whether a block that is stored has the `name` (`sources`)."
   @spec stored?(t(), String.t()) :: boolean()
@@ -2900,20 +2908,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
         into: %{},
         do: {uid, its}
   end
-
-  @doc """
-  The blocks somebody has unsaved work in: the ones they changed, and the
-  parent of one they added, moved or took out.
-  """
-  @spec worked(t()) :: MapSet.t(uid())
-  def worked(%__MODULE__{} = state) do
-    for {uid, marks} <- state.authors, uid <- [uid | worked_parent(state, uid, marks)], into: MapSet.new(), do: uid
-  end
-
-  defp worked_parent(state, uid, marks) when is_map_key(marks, :inserted) or is_map_key(marks, :place),
-    do: List.wrap(state.parents[uid])
-
-  defp worked_parent(_state, _uid, _marks), do: []
 
   defp mark(state, _uids, _part, nil), do: state
 

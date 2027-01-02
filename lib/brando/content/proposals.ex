@@ -120,8 +120,7 @@ defmodule Brando.Content.Proposals do
   @protected_fields ~w(id status publish_at unpublish_at deleted_at marked_as_deleted creator_id inserted_at updated_at)
   @text_vars [:string, :text, :rich_text]
   # A uid chosen for a new block leaves room within what `Content.Block.valid_uid?/1`
-  # admits for the suffix of a copy made of it: the edit session rescues a block
-  # removed under an editor as `<uid>-kept`.
+  # admits for a suffix.
   @new_uid_bytes 128
 
   ## Prepare

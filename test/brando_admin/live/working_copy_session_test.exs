@@ -762,13 +762,13 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     save(c.a)
     await(fn -> brought_back(theirs) == ["<p>By Ann</p>", "<p>By Cid</p>"] end)
     save(theirs)
-    texts = for {"two-kept" <> _, _, text} <- stored(c.article), do: text
+    texts = for {uid, _, text} <- stored(c.article), uid not in ~w(one three), do: text
     assert Enum.sort(texts) == ["<p>By Ann</p>", "<p>By Cid</p>"]
   end
 
   defp brought_back(view) do
-    forms = view |> render() |> Floki.parse_document!() |> Floki.attribute("form[id^='entry_block_form-two-kept']", "id")
-    Enum.sort(for "entry_block_form-" <> uid <- forms, do: shown_text(view, uid))
+    forms = view |> render() |> Floki.parse_document!() |> Floki.attribute("form[id^='entry_block_form-']", "id")
+    Enum.sort(for "entry_block_form-" <> uid <- forms, uid not in ~w(one two three), do: shown_text(view, uid))
   end
 
   # No draft gets markup that a rich text refuses: the page has it alone, and asks before
@@ -1335,7 +1335,7 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
       {:added, blocks} -> assert [^one, {_new, nil, "Default body"}, {"two", nil, ^two}, ^three] = blocks
       {:moved, blocks} -> assert blocks == [one, three, {"two", nil, two}]
       # Taken out by Bob with work of Ann's in it
-      {:deleted, blocks} -> assert [^one, ^three, {"two-kept-" <> _copy, nil, ^two}] = blocks
+      {:deleted, blocks} -> assert [^one, {_new, nil, ^two}, ^three] = blocks
     end
   end
 

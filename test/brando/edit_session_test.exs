@@ -826,20 +826,19 @@ defmodule Brando.EditSessionTest do
       assert Data.state(data, @field).order == ["a"]
     end
 
-    # Work in a block another write has removed comes back, if this session hasn't had it
-    test "a late rejoiner is asked for its work in a block that is gone, once" do
+    # It is kept, if this session hasn't had it
+    test "a late rejoiner hears what it has in a block that is gone, once" do
       without_b = Ops.from_entry_blocks([entry_block("a", 1, 10, [child("a1", 11)])])
       {:ok, held} = Ops.apply_op(rows(), anchor("b", "Ann's"), Authors.operation(:ann, :default, "ann:1"))
       late = %{base: rows(), saved?: true}
       opts = [user_id: :ann, rebase: true, held_base: rows(), confirmed: ["ann:1"], seen: [{1, 5}], late: late]
 
-      for {seen, rescued} <- [{nil, ["b"]}, {[{1, 5}], []}] do
+      for {seen, gone} <- [{nil, ["b"]}, {[{1, 5}], []}] do
         ref = new_ref()
         {:ok, info} = EditSession.join(ref, @field, {without_b, without_b}, seen: seen, confirmed: [])
         EditSession.submit(info.session, @field, anchor("a", "begun"), 1)
         ann = Task.async(fn -> EditSession.join(ref, @field, {without_b, held}, opts) end)
-        assert {:ok, %{rescues: rescues}} = Task.await(ann)
-        assert Enum.map(rescues, & &1.group) == rescued
+        assert {:ok, %{gone: ^gone}} = Task.await(ann)
       end
     end
 
@@ -1329,7 +1328,7 @@ defmodule Brando.EditSessionTest do
 
       for _editor <- [:a, :b] do
         assert {:ok, info} = rejoin_with_stale_rows(ref, base, held)
-        assert info.rescues == []
+        assert info.gone == []
         assert info.state.order == ["a", "n", "b"]
       end
     end
@@ -1346,7 +1345,7 @@ defmodule Brando.EditSessionTest do
       {:ok, held} = Ops.apply_op(base, insert.("as it was"))
       {:ok, held} = Ops.apply_op(held, anchor("a", "A's own work"))
       assert {:ok, info} = rejoin_with_stale_rows(ref, base, held)
-      assert info.rescues == []
+      assert info.gone == []
       assert info.state.diffs["n"]["block"]["description"] == "B's change"
     end
 
@@ -1358,7 +1357,7 @@ defmodule Brando.EditSessionTest do
       {:ok, held} = Ops.apply_op(held, anchor("a", "B's other work"))
 
       assert {:ok, info} = rejoin_with_stale_rows(ref, base, held)
-      assert info.rescues == []
+      assert info.gone == []
       assert info.state.diffs["a"]["block"]["anchor"] == "B's other work"
     end
 
@@ -1397,194 +1396,24 @@ defmodule Brando.EditSessionTest do
         assert state.diffs["b"]["block"]["anchor"] == "held by B"
       end
 
-      assert_receive {:edit_session, @field, %{kind: :rebase, reason: :saved, rescues: []}}
+      assert_receive {:edit_session, @field, %{kind: :rebase, reason: :saved}}
     end
   end
 
-  # Follow-up, round 2: who brings back unsaved work in blocks a write
-  # removed. The session asks one editor per removed block, never the one
-  # whose own write or join caused the rebase, and asks the next one if it
-  # does not answer or leaves.
-  describe "rescues" do
-    setup do
-      put_test_env(EditSession, grace_period: 0, rescue_timeout: 500)
-    end
+  test "everybody hears who has written the rows, where somebody here did" do
+    ref = new_ref()
+    Phoenix.PubSub.subscribe(Brando.pubsub(), ref.topic)
+    {:ok, info} = EditSession.join(ref, @field, {rows(), rows()}, user_id: :ann)
+    without_b = Ops.from_entry_blocks([entry_block("a", 1, 10, [child("a1", 11)])])
+    {:ok, _} = EditSession.fetch(info.session, @field, purpose: :save)
+    {:ok, _} = EditSession.rebase(info.session, @field, without_b, :own_save)
+    assert_receive {:edit_session, @field, %{kind: :rebase, reason: :saved, by: :ann}}
 
-    defp without_b, do: Ops.from_entry_blocks([entry_block("a", 1, 10, [child("a1", 11)])])
-
-    # `p1` worked in "b", `p2` is here too; then the rows lose "b".
-    defp removed_with_work do
-      ref = new_ref()
-      Phoenix.PubSub.subscribe(Brando.pubsub(), ref.topic)
-      {p1, info} = editor(ref)
-      {p2, _} = editor(ref)
-      send(p1, {:local, anchor("b", "p1's work")})
-      assert_receive {:edit_session, @field, %{kind: :op, origin: {^p1, _}}}
-      {ref, info.session, p1, p2}
-    end
-
-    test "the editor who worked in the block is asked, and everyone hears once the copy is there" do
-      {_ref, session, p1, _p2} = removed_with_work()
-      {:ok, _} = EditSession.rebase(session, @field, without_b(), :carry)
-
-      assert_receive {:edit_session, @field, %{kind: :rebase, rescues: [pending]}}
-      assert %{group: "b", kept: "b-kept", uids: ["b"], rescuer: ^p1, owners: [^p1], orphan?: false} = pending
-
-      send(p1, {:local, {:insert, "b-kept", :end, %{}}})
-      assert_receive {:edit_session, @field, %{kind: :rescued, group: "b", ok?: true, owners: [^p1], orphan?: false}}
-    end
-
-    test "an editor who says it is done without the copy there is replaced by the next" do
-      {_ref, session, p1, p2} = removed_with_work()
-      {:ok, _} = EditSession.rebase(session, @field, without_b(), :carry)
-      assert_receive {:edit_session, @field, %{kind: :rebase, rescues: [%{rescuer: ^p1}]}}
-
-      # the insert was turned away (its parent went meanwhile, say)
-      :ok = GenServer.cast(session, {:rescued, p1, @field, "b"})
-      assert_receive {:edit_session, @field, %{kind: :rescue, group: "b", rescuer: ^p2}}
-    end
-
-    test "an editor who does not answer in time is replaced by the next" do
-      {ref, session, p1, p2} = removed_with_work()
-      {:ok, _} = EditSession.rebase(session, @field, without_b(), :carry)
-      assert_receive {:edit_session, @field, %{kind: :rebase, rescues: [%{rescuer: ^p1}]}}
-
-      # one who joins after the work was removed never saw it, and is not told
-      {late, _} = editor(ref, without_b())
-
-      assert_receive {:edit_session, @field, %{kind: :rescue, group: "b", rescuer: ^p2}}
-      send(p2, {:local, {:insert, "b-kept", :end, %{}}})
-      assert_receive {:edit_session, @field, %{kind: :rescued, group: "b", ok?: true, present: present}}
-      assert Enum.sort(present) == Enum.sort([p1, p2])
-      refute late in present
-    end
-
-    test "a slow editor's copy landing after the next was asked counts, and no failure follows" do
-      {_ref, session, p1, p2} = removed_with_work()
-      {:ok, _} = EditSession.rebase(session, @field, without_b(), :carry)
-      assert_receive {:edit_session, @field, %{kind: :rebase, rescues: [%{rescuer: ^p1}]}}
-      assert_receive {:edit_session, @field, %{kind: :rescue, rescuer: ^p2}}
-
-      # p2 has no copy to make; p1's insert lands late
-      :ok = GenServer.cast(session, {:rescued, p2, @field, "b"})
-      send(p1, {:local, {:insert, "b-kept", :end, %{}}})
-      assert_receive {:edit_session, @field, %{kind: :rescued, group: "b", ok?: true}}
-      refute_receive {:edit_session, @field, %{kind: :rescued, ok?: false}}, 1_200
-    end
-
-    test "an editor who leaves is replaced at once, and with nobody left the work is reported lost" do
-      {ref, session, p1, p2} = removed_with_work()
-      # one who may only look keeps the session open, and cannot be asked
-      {_watcher, _} = editor(ref, rows(), read_only: true)
-      {:ok, _} = EditSession.rebase(session, @field, without_b(), :carry)
-      assert_receive {:edit_session, @field, %{kind: :rebase, rescues: [%{rescuer: ^p1}]}}
-
-      unlink_and_kill(p1)
-      assert_receive {:edit_session, @field, %{kind: :rescue, group: "b", rescuer: ^p2}}
-
-      unlink_and_kill(p2)
-      assert_receive {:edit_session, @field, %{kind: :rescued, group: "b", ok?: false, orphan?: false}}
-    end
-
-    # The origin of an outside write is asked too; otherwise the only editor,
-    # activating a revision from its own drawer, would lose its work in a
-    # block the revision lacks without a word.
-    test "an editor whose own process wrote outside the editor is asked too" do
-      ref = new_ref()
-      Phoenix.PubSub.subscribe(Brando.pubsub(), ref.topic)
-      {:ok, info} = EditSession.join(ref, @field, {rows(), rows()}, user_id: 1)
-      EditSession.submit(info.session, @field, anchor("b", "my work"), 1)
-      assert_receive {:edit_session, @field, %{kind: :op}}
-      me = self()
-
-      # what `sync_saved/1` does from the same process after the write
-      {:ok, _} = EditSession.rebase(info.session, @field, without_b(), :carry)
-      assert_receive {:edit_session, @field, %{kind: :rebase, rescues: [%{group: "b", rescuer: ^me}]}}
-    end
-
-    test "when nobody can bring the work back, those it concerns are told at once" do
-      ref = new_ref()
-      Phoenix.PubSub.subscribe(Brando.pubsub(), ref.topic)
-      {:ok, info} = EditSession.join(ref, @field, {rows(), rows()}, user_id: 1)
-      EditSession.submit(info.session, @field, anchor("b", "my work"), 1)
-      assert_receive {:edit_session, @field, %{kind: :op}}
-      me = self()
-
-      # the replica's own rebase: it moves on with the reply, and is the only editor
-      {:ok, _} = EditSession.rebase(info.session, @field, without_b(), :carry, replica: true)
-      assert_receive {:edit_session, @field, %{kind: :rebase, rescues: []}}
-      assert_receive {:edit_session, @field, %{kind: :rescued, group: "b", ok?: false, owners: [^me]}}
-    end
-
-    test "the editor whose join removed the block is never asked: its replica moved on with the reply" do
-      ref = new_ref()
-      Phoenix.PubSub.subscribe(Brando.pubsub(), ref.topic)
-      {other, _} = editor(ref)
-      {gone, _} = editor(ref)
-      send(gone, {:local, anchor("b", "work of an editor who left")})
-      assert_receive {:edit_session, @field, %{kind: :op, origin: {^gone, _}}}
-      unlink_and_kill(gone)
-
-      # a joiner whose newer rows lack "b"
-      {joiner, _} = editor(ref, without_b(), rebase: true)
-      assert_receive {:edit_session, @field, %{kind: :rebase, origin: ^joiner, rescues: [pending]}}
-      assert %{group: "b", rescuer: ^other, orphan?: true} = pending
-    end
-
-    test "work in two children of one removed block is one group, brought back by one editor" do
-      ref = new_ref()
-      Phoenix.PubSub.subscribe(Brando.pubsub(), ref.topic)
-      two = Ops.from_entry_blocks([entry_block("a", 1, 10, [child("a1", 11), child("a2", 12)]), entry_block("b", 2, 20)])
-      {p1, info} = editor(ref, two)
-      {p2, _} = editor(ref, two)
-      send(p1, {:local, {:update, "a1", %{"description" => "p1"}}})
-      send(p2, {:local, {:update, "a2", %{"description" => "p2"}}})
-      assert_receive {:edit_session, @field, %{kind: :op, origin: {^p1, _}}}
-      assert_receive {:edit_session, @field, %{kind: :op, origin: {^p2, _}}}
-
-      {:ok, _} = EditSession.rebase(info.session, @field, Ops.from_entry_blocks([entry_block("b", 2, 20)]), :carry)
-      assert_receive {:edit_session, @field, %{kind: :rebase, rescues: [pending]}}
-      assert %{group: "a", rescuer: rescuer, owners: owners} = pending
-      assert Enum.sort(pending.uids) == ["a1", "a2"]
-      assert Enum.sort(owners) == Enum.sort([p1, p2])
-      assert rescuer in [p1, p2]
-    end
-
-    # A proposal removes "b", "b" is brought back as "b-kept", the proposal
-    # is undone so "b" returns while "b-kept" stays, and the editor works in
-    # "b" again before another write removes it. If the earlier copy settled
-    # the new rescue at once, nothing would be inserted, the new work would be
-    # lost and everyone would hear it was back.
-    test "a group removed again while its earlier copy is still there gets a copy of its own" do
-      {_ref, session, p1, p2} = removed_with_work()
-      send(p1, {:local, {:insert, "b-kept", :end, %{}}})
-      assert_receive {:edit_session, @field, %{kind: :op, origin: {^p1, _}}}
-
-      {:ok, _} = EditSession.rebase(session, @field, without_b(), :carry)
-      assert_receive {:edit_session, @field, %{kind: :rebase, rescues: [%{group: "b", kept: "b-kept-2", rescuer: ^p1}]}}
-
-      # any op settles nothing while the new copy is missing
-      send(p2, {:local, anchor("a", "unrelated")})
-      assert_receive {:edit_session, @field, %{kind: :op, origin: {^p2, _}}}
-      refute_receive {:edit_session, @field, %{kind: :rescued}}, 100
-
-      send(p1, {:local, {:insert, "b-kept-2", :end, %{}}})
-      assert_receive {:edit_session, @field, %{kind: :rescued, group: "b", ok?: true}}
-    end
-
-    test "a copy whose blocks would take a uid an earlier copy has takes the next suffix" do
-      ref = new_ref()
-      Phoenix.PubSub.subscribe(Brando.pubsub(), ref.topic)
-      {p1, info} = editor(ref)
-      {_watcher, _} = editor(ref, rows(), read_only: true)
-      # an earlier copy of "a1" is here; "a" itself has none
-      send(p1, {:local, {:insert, "a1-kept", :end, %{}}})
-      send(p1, {:local, {:update, "a1", %{"description" => "p1"}}})
-      assert_receive {:edit_session, @field, %{kind: :op, origin: {^p1, 2}}}
-
-      {:ok, _} = EditSession.rebase(info.session, @field, Ops.from_entry_blocks([entry_block("b", 2, 20)]), :carry)
-      assert_receive {:edit_session, @field, %{kind: :rebase, rescues: [%{group: "a", kept: "a-kept-2"}]}}
-    end
+    rebase = fn -> EditSession.rebase(info.session, @field, rows(), :carry) end
+    {:ok, _} = rebase.()
+    assert_receive {:edit_session, @field, %{kind: :rebase, reason: :external, by: :ann}}
+    {:ok, _} = Task.await(Task.async(rebase))
+    assert_receive {:edit_session, @field, %{kind: :rebase, reason: :external, by: nil}}
   end
 
   # The flake hunt: an editor whose session was killed rejoins as soon as
@@ -1729,7 +1558,7 @@ defmodule Brando.EditSessionTest do
     end
 
     # The version after the save can be without the block, whatever is stored
-    test "what somebody does during a save in a block that is gone after it is told" do
+    test "a block that somebody works in during a save can be gone after it" do
       without_b = fn version ->
         {:ok, ops} = Ops.apply_op(rows(), {:delete, "b"}, Authors.operation(nil, nil, "version"))
         {version, ops}
@@ -1740,8 +1569,7 @@ defmodule Brando.EditSessionTest do
       {:ok, _} = EditSession.fetch(info.session, @field, purpose: :save)
       EditSession.submit(info.session, @field, anchor("b", "typed"), 1)
       {:ok, _} = EditSession.rebase(info.session, @field, rows(), :own_save, over: without_b.(9))
-      assert_receive {:edit_session, @field, %{kind: :rescued, uids: ["b"], ok?: false}}
-      assert_receive {:edit_session, @field, %{kind: :rebase, state: state}}
+      assert_receive {:edit_session, @field, %{kind: :rebase, by: :ann, state: state}}
       refute Ops.known?(state, "b")
     end
 
@@ -1796,30 +1624,6 @@ defmodule Brando.EditSessionTest do
 
       assert EditSession.whereis(before) == session
       assert EditSession.whereis(EditSession.ref(Brando.Pages.Page, id)) == nil
-    end
-
-    test "a block that two working copies bring back is each one's own" do
-      put_test_env(EditSession, rescue_timeout: 500)
-
-      kept =
-        for content <- [nil, Ecto.UUID.generate()],
-            [one, other] = [Ecto.UUID.generate(), Ecto.UUID.generate()],
-            # The address of one can be shared
-            {user, id} <- [{2, one}, {2, other}, {3, one}] do
-          open_site("tenant_acme_production")
-          EditSession.put_content({:ok, content})
-          ref = EditSession.copy_ref(%Brando.Pages.Page{id: 1}, user, id)
-          Phoenix.PubSub.subscribe(Brando.pubsub(), ref.topic)
-          {editor, %{session: session}} = editor(ref)
-          send(editor, {:local, anchor("b", "In the copy")})
-          assert_receive {:edit_session, @field, %{kind: :op, origin: {^editor, _}}}
-          rows = Ops.from_entry_blocks([entry_block("a", 1, 10, [child("a1", 11)])])
-          {:ok, _} = EditSession.rebase(session, @field, rows, :carry)
-          assert_receive {:edit_session, @field, %{kind: :rebase, rescues: [%{kept: "b-kept" <> _ = kept}]}}
-          kept
-        end
-
-      assert length(Enum.uniq(kept)) == 6
     end
 
     test "the starting process's site is part of the key and set in the session" do

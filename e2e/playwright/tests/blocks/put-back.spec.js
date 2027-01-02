@@ -1,0 +1,71 @@
+import { test, expect } from '../../test-support/setupAuth'
+import { caretTo, entrySaved, syncLV, workStored } from '../../utils'
+
+// A colleague deletes the block that one writes in, and saves. It goes, one is told who
+// did it, and puts it back where it was with what one had written, to go on writing. What
+// else can leave a block out, and two who put it back, are in `deleted_under_hands_test.exs`.
+test.describe('A block that goes while one writes in it', () => {
+  test.setTimeout(120000)
+
+  const roots = page => page.locator('.entry-block')
+  const openBoth = async (ann, bo) => {
+    const data = { count: 1, modules: ['Rich Text Article', 'Styled Header'] }
+    const response = await ann.request.post('/e2e/drafts/long-page', { data })
+    expect(response.ok(), await response.text()).toBe(true)
+    const url = '/admin/pages/update/' + (await response.json()).id
+    for (const page of [ann, bo]) {
+      await page.goto(url)
+      await syncLV(page)
+      await expect(roots(page)).toHaveCount(3)
+    }
+    return url
+  }
+  const text = page => page.locator('[data-tiptap-type="block"] .tiptap-target [contenteditable]')
+  const write = async (page, words) => {
+    await page.locator('[data-tiptap-type="block"] .tiptap-activate').click()
+    const input = page.locator('[data-tiptap-type="block"] [contenteditable=true]')
+    await expect(input).toBeFocused()
+    await page.keyboard.press(caretTo.end)
+    await page.keyboard.type(words)
+  }
+  const saveAndStay = async page => {
+    const saved = entrySaved(page)
+    await page.getByTestId('split-dropdown-button').click()
+    await page.getByRole('button', { name: /Save and continue editing/ }).click()
+    await saved
+    await syncLV(page)
+  }
+
+  test('is put back once its deletion is saved, and is written on in', async ({ page: ann, secondUserPage: bo }) => {
+    const url = await openBoth(ann, bo)
+    await write(ann, ', and more')
+    await expect(text(bo)).toHaveText('Article content goes here, and more')
+
+    const menu = roots(bo).nth(1).locator('.block-action-dropdown').first()
+    await menu.getByRole('button', { name: 'More actions', exact: true }).click()
+    await menu.locator('.block-action-dropdown-content').getByRole('button', { name: 'Delete', exact: true }).click()
+    const notice = ann.getByTestId('taken-out')
+    await expect(notice).toContainText('deleted the block you were writing in')
+    await saveAndStay(bo)
+    await expect(roots(ann)).toHaveCount(2)
+    await expect(notice).toContainText('Your text is kept.')
+
+    await notice.getByRole('button', { name: 'Put it back', exact: true }).click()
+    await expect(notice).toHaveCount(0)
+    for (const page of [ann, bo]) {
+      await expect(roots(page)).toHaveCount(3)
+      await expect(roots(page).nth(1).locator('[data-tiptap-type="block"]')).toHaveCount(1)
+      await expect(text(page)).toHaveText('Article content goes here, and more')
+    }
+
+    await write(ann, ' after')
+    await expect(text(bo)).toHaveText('Article content goes here, and more after')
+    await workStored(ann)
+    await saveAndStay(ann)
+    await ann.goto(url)
+    await syncLV(ann)
+    await expect(roots(ann)).toHaveCount(3)
+    await expect(roots(ann).nth(1).locator('[data-tiptap-type="block"] [contenteditable]')).toHaveText('Article content goes here, and more after')
+    await expect(ann.locator('.draft-recovery-notice')).toHaveCount(0)
+  })
+})

@@ -852,6 +852,17 @@ defmodule BrandoAdmin.TypedOverNoticeTest do
     refute has_element?(c.a, "[data-testid=late-text]")
   end
 
+  test "shows the text in a block that the entry is written without when nothing of it can be stored", c do
+    kill_live(c.a)
+    c = %{c | a: storing_nothing(fn -> open(c.conn, c.article) end)}
+    describe(c.a, "one", "Ann's")
+    await(fn -> description(c.b, "one") == "Ann's" end)
+    Brando.Repo.delete_all(Brando.SyncTest.Article.Blocks)
+    EditSession.sync_saved(c.article)
+    await(fn -> match?([[_block, "Ann's"]], late_text(c.a)) end)
+    assert late_text(c.b) == []
+  end
+
   defp base(session), do: Brando.EditSession.Data.base(:sys.get_state(session).data, :blocks)
 
   # The session ended without Ann's page, and Bob went on

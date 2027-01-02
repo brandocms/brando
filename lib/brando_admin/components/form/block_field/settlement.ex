@@ -328,8 +328,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   # A new block comes with the new ones under it. A saved one somebody put in it
   # moves there by itself, or comes along as a new one too, with everything it
   # held, when it went with the new block that was left out. When the block it
-  # was put in is gone, adding it is refused, and it is brought back as any work
-  # is that another write removed the block of (`Brando.EditSession`).
+  # was put in is gone, adding it is refused, and it is kept for who made it, as any
+  # work is that another write removed the block of (`Flush.rows_written/5`).
   defp insertions(state, stored, new, saved) do
     was = saved |> BlockIdentity.index() |> Map.drop(Map.keys(stored.statuses))
     along? = &(not Ops.known?(stored, &1) and (state.statuses[&1] == :inserted or is_map_key(was, &1)))
@@ -372,7 +372,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   end
 
   # What somebody has changed in a block that moves follows as fields, on the
-  # names its rows have where it is stored. A block that is gone is brought back,
+  # names its rows have where it is stored. What is in a block that is gone is kept,
   # as above. One the rows have around the parent it was given cannot go there,
   # and stays.
   defp moves(state, before, stored, placed, rows) do
@@ -458,7 +458,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   end
 
   # A block or a row that is gone has no field to put anything in. They are named, and the
-  # work in them is brought back as any is that another write removed the block or the
+  # work in them is kept as any is that another write removed the block or the
   # row of (`make_again/4`).
   defp field_ops(_state, _before, _uid, _trees, left) when left == %{}, do: []
 

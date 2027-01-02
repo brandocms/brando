@@ -280,12 +280,16 @@ defmodule BrandoAdmin.BlockGalleryEditorsTest do
   # It comes back with the pictures of the rows that are gone
   for named <- [true, false] do
     @tag album: "ab", named: named
-    test "a block that comes back after it was removed takes what two editors do at once (names: #{named})", c do
+    test "a block that is put back after it was removed takes what two editors do at once (names: #{named})", c do
       {a, b} = editors(c)
       change(a, c, {:title, 0, "Mine"})
       await(fn -> shown(b, c) == [a: "Mine", b: "1"] end)
       propose(c, %DeleteBlock{target: {Page, c.page.id}, block_uid: c.uid})
-      back = %{c | uid: c.uid <> "-kept"}
+      button = "[data-testid=taken-out] button[phx-click=put_back]"
+      await(fn -> has_element?(a, button) end)
+      a |> element(button) |> render_click()
+      [_, uid] = Regex.run(~r/id="entry_block_form-([^"]+)"/, render(a))
+      back = %{c | uid: uid}
       for view <- [a, b], do: await(fn -> shown(view, back) == [a: "Mine", b: "1"] end)
 
       at_once(back, [fn -> change(a, back, {:add, :c}) end, fn -> change(b, back, {:add, :d}) end])

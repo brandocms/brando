@@ -4,10 +4,14 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.EditSessionEditors, only: [await: 1, shown_text: 2, type: 3]
-  import Brando.Test.EditSessionFlushes, only: [drafts: 1, flush_all: 0]
+  import Brando.Test.EditSessionFlushes, only: [drafts: 1, edits: 1, flush_all: 0]
   import Brando.TwoArticleEditors
 
+  alias Brando.Content.Block
   alias Brando.EditSession
+  alias Brando.SyncTest.Article
+
+  import Ecto.Query, only: [from: 2]
 
   @notice "[data-testid=taken-out]"
   @before "[data-testid=draft-notice]"
@@ -73,6 +77,20 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
     assert shown_text(c.b, "one") == "<p>Bob writes</p>"
   end
 
+  test "its editor puts it back also once its deletion is saved", c do
+    both_see(c, "one")
+    saved_away(c, "one")
+    c.b |> element("#{@notice} button", "Put it back") |> render_click()
+    await(fn -> length(state(c.article).order) == 3 end)
+    assert [uid, "two", "three"] = state(c.article).order
+    for view <- [c.b, c.a], do: await(fn -> shown_text(view, uid) == "<p>Bob in one</p>" end)
+    settle(c.b)
+    refute has_element?(c.b, @notice)
+    save(c.b)
+    assert [{^uid, nil, "<p>Bob in one</p>"}, _two, _three] = stored(c.article)
+    assert drafts(c.bob) == []
+  end
+
   # What is discarded is no news when the deletion is saved, nor the next time
   test "its editor discards it, and is asked no more", c do
     both_see(c, "one")
@@ -116,7 +134,8 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
 
       if saved? do
         save(c.a)
-        await(fn -> has_element?(c.b, "#{@notice} button", "Have a look") end)
+        flush_all()
+        settle(c.b)
       end
 
       discard(c.b)
@@ -129,11 +148,10 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
     blocks(c.a, event: "delete_block", uid: "three")
     await(fn -> has_element?(c.b, @notice) end)
     save(c.a)
-    await(fn -> has_element?(c.b, "#{@notice} button", "Have a look") end)
+    settle(c.b)
     c.b |> element("[data-testid=draft-notice] button", "Continue without it") |> render_click()
     refute has_element?(c.b, "[data-testid=draft-notice]")
-    c.b |> element("#{@notice} button", "Have a look") |> render_click()
-    assert c.b |> element("[data-testid=draft-panel]") |> render() =~ "Bob in three"
+    assert has_element?(c.b, "#{@notice} button", "Put it back")
   end
 
   test "several are told of one by one, and all can come back", c do
@@ -151,11 +169,13 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
     assert state(c.article).order == ~w(one two three)
   end
 
-  # The block was saved before, and its deletion is too: nothing is left to put the text in
+  # The block was saved before, and its deletion is too. A page that is loaded since has
+  # nothing to put the text in
   test "what was written in a block that is gone is there to copy, and stays until its editor lets go", c do
     both_see(c, "one")
-    type(c.b, "two", "<p>Bob in two</p>")
     saved_away(c, "one")
+    c = loaded_again(c)
+    await(fn -> has_element?(c.b, "#{@notice} button", "Have a look") end)
     c.b |> element("#{@notice} button", "Have a look") |> render_click()
     panel = "[data-testid=draft-panel]"
     assert_push_event(c.b, "b:scroll_to", %{selector: "#article_form-draft-recovery .draft-recovery-panel"})
@@ -212,6 +232,7 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
     page = settle(c.b)
     for uid <- ~w(one two), do: blocks(c.a, event: "delete_block", uid: uid)
     save(c.a)
+    c = loaded_again(c)
     await(fn -> has_element?(c.b, "#{@notice} button", "Have a look") end)
     last_letters(c.b, page, "one")
 
@@ -262,7 +283,8 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
   test "one that is put away in the panel is asked about no more", c do
     both_see(c, "one")
     saved_away(c, "one")
-    c.b |> element("#{@notice} button", "Have a look") |> render_click()
+    c = loaded_again(c)
+    look(c.b)
     c.b |> element("[data-testid=draft-panel] button[phx-click=draft_dismiss]") |> render_click()
     refute has_element?(c.b, @notice)
   end
@@ -273,10 +295,14 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
     render_hook(c.b, "block_focused", %{"uid" => "two", "field" => "f", "label" => "L"})
     settle(c.b)
     blocks(c.a, event: "delete_block", uid: "two")
-    await(fn -> has_element?(c.b, "#{@notice} button", "Put it back") end)
+    await(fn -> not there?(c.b, "two") end)
     c.b |> element("#{@notice} button", "Put it back") |> render_click()
     await(fn -> there?(c.b, "two") end)
-    await(fn -> has_element?(c.b, "#{@notice} button", "Have a look") end)
+    assert has_element?(c.b, "#{@notice}", "Your text is kept.")
+    c.b |> element("#{@notice} button", "Put it back") |> render_click()
+    await(fn -> length(state(c.article).order) == 3 end)
+    settle(c.b)
+    refute has_element?(c.b, @notice)
   end
 
   test "a block whose container is gone too says why it can't come back, and waits for it", c do
@@ -333,12 +359,350 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
     assert state(c.article).order == ~w(one two three)
   end
 
-  # Ann deletes it and saves, and it is on offer to Bob
+  describe "a block that the entry is written without" do
+    # As a proposal, an import or the site's own code writes it: nobody here did
+    defp written_without(c, uid) do
+      %{num_rows: 1} =
+        Repo.query!(
+          "DELETE FROM #{Article.Blocks.__schema__(:source)} j USING content_blocks b WHERE b.id = j.block_id AND b.uid = $1",
+          [uid]
+        )
+
+      EditSession.sync_saved(c.article)
+      for view <- [c.a, c.b], do: await(fn -> not there?(view, uid) end)
+    end
+
+    defp put_it_back(view), do: view |> element("#{@notice} button", "Put it back") |> render_click()
+
+    # The one block there is beside the others, by the name it has now
+    defp back(c, others \\ ~w(one three)) do
+      await(fn -> length(state(c.article).order) == length(others) + 1 end)
+      [uid] = state(c.article).order -- others
+      for view <- [c.a, c.b], do: await(fn -> there?(view, uid) end)
+      for view <- [c.a, c.b], do: settle(view)
+      uid
+    end
+
+    # One that was written past the changeset has no sync uid
+    test "is known when it is put back, also without a sync uid", c do
+      Repo.update_all(Block, set: [sync_uid: nil])
+      EditSession.sync_saved(c.article)
+      both_see(c, "two")
+      written_without(c, "two")
+      put_it_back(c.b)
+      uid = back(c)
+      refute has_element?(c.b, "#{@notice}, #{@before}")
+      assert [["blocks", "blocks", ^uid]] = c.bob |> drafts() |> hd() |> edits() |> Map.keys()
+      settle(c.b)
+      refute has_element?(c.b, "#{@notice}, #{@before}")
+      save(c.b)
+      assert %{sync_uid: "two"} = Repo.get_by!(Block, uid: uid)
+      assert drafts(c.bob) == []
+    end
+
+    test "is gone for everybody, and who wrote in it puts it back where it was, with their text", c do
+      both_see(c, "two")
+      flush_all()
+      written_without(c, "two")
+      for view <- [c.a, c.b], do: settle(view)
+      assert state(c.article).order == ~w(one three)
+      refute has_element?(c.a, @notice)
+      assert has_element?(c.b, @notice, "The block you were writing in was deleted")
+      assert has_element?(c.b, @notice, "Your text is kept.")
+
+      put_it_back(c.b)
+      uid = back(c)
+      assert state(c.article).order == ["one", uid, "three"]
+      for view <- [c.a, c.b], do: await(fn -> shown_text(view, uid) == "<p>Bob in two</p>" end)
+      refute has_element?(c.b, @notice)
+      assert unsaved(c.article, uid) == [c.bob.id]
+
+      # Its old row is there still, for a revision to link again
+      save(c.b)
+      assert [{"one", _, _}, {^uid, nil, "<p>Bob in two</p>"}, {"three", _, _}] = stored(c.article)
+      assert %{sync_uid: "two"} = Repo.get_by!(Block, uid: uid)
+      assert Repo.get_by(Block, uid: "two")
+      assert drafts(c.bob) == []
+    end
+
+    test "is told of by who did it, where a colleague activates a revision without it", c do
+      number = revision_without(c, "two")
+      both_see(c, "two")
+      drawer(c.a, "activate_revision", %{"value" => number})
+      await(fn -> has_element?(c.b, @notice, "#{c.ann.name} deleted the block you were writing in") end)
+      put_it_back(c.b)
+      uid = back(c)
+      await(fn -> shown_text(c.a, uid) == "<p>Bob in two</p>" end)
+    end
+
+    test "is told of to who did it too, when what they had unsaved was in it", c do
+      number = revision_without(c, "two")
+      type(c.a, "two", "<p>Ann in two</p>")
+      drawer(c.a, "activate_revision", %{"value" => number})
+      await(fn -> has_element?(c.a, @notice, "The block you were writing in was deleted") end)
+      refute has_element?(c.b, @notice)
+      put_it_back(c.a)
+      uid = back(c)
+      await(fn -> shown_text(c.b, uid) == "<p>Ann in two</p>" end)
+      refute has_element?(c.a, @notice)
+    end
+
+    test "holds what somebody who has left wrote, which is theirs alone", c do
+      both_see(c, "two")
+      kill_live(c.b)
+      Repo.delete_all(from j in Article.Blocks, join: b in assoc(j, :block), where: b.uid == "two")
+      EditSession.sync_saved(c.article)
+      await(fn -> not there?(c.a, "two") end)
+      settle(c.a)
+      refute has_element?(c.a, "#{@notice}, #{@before}")
+      assert [%{payload: %{"gone" => [["blocks", "two"]]}}] = drafts(c.bob)
+      assert drafts(c.ann) == []
+
+      # It is on offer when they are back, for them to copy
+      b = open(c.bob_conn, c.article)
+      assert look(b) =~ "Bob in two"
+      assert has_element?(b, "[data-testid=draft-stays]", "What this was in is gone")
+    end
+
+    # Each has something of their own in it
+    defp both_in_it(c, uid) do
+      both_see(c, uid)
+      describe(c.a, uid, "Ann's")
+      await(fn -> description(c.b, uid) == "Ann's" end)
+      flush_all()
+      written_without(c, uid)
+      for view <- [c.a, c.b], do: await(fn -> has_element?(view, @notice) end)
+    end
+
+    defp of_both?(view, uid), do: {description(view, uid), shown_text(view, uid)} == {"Ann's", "<p>Bob in two</p>"}
+
+    test "is put back once, with the work of both, when one of two in it does", c do
+      both_in_it(c, "two")
+      assert Enum.map([c.ann, c.bob], &map_size(edits(hd(drafts(&1))))) == [1, 1]
+      put_it_back(c.a)
+      uid = back(c)
+      for view <- [c.a, c.b], do: await(fn -> of_both?(view, uid) end)
+      for view <- [c.a, c.b], do: refute(has_element?(view, "#{@notice}, #{@before}"))
+
+      # It is still each one's own, and nothing is left of the one that is gone
+      assert unsaved(c.article, uid) == Enum.sort([c.ann.id, c.bob.id])
+      for who <- [c.ann, c.bob], do: assert([["blocks", "blocks", ^uid]] = Map.keys(edits(hd(drafts(who)))))
+      for view <- [c.a, c.b], do: settle(view)
+      for view <- [c.a, c.b], do: refute(has_element?(view, "#{@notice}, #{@before}"))
+      save(c.b)
+      assert List.keyfind(stored(c.article), uid, 0) == {uid, "Ann's", "<p>Bob in two</p>"}
+    end
+
+    # The session gets both before either page has heard of the other
+    test "is there once when two put it back at once", c do
+      both_in_it(c, "two")
+      for who <- [c.ann, c.bob], do: Brando.endpoint().subscribe("user:#{who.id}")
+      session = EditSession.whereis(EditSession.ref_for(c.article))
+      :sys.suspend(session)
+      for view <- [c.a, c.b], do: put_it_back(view)
+      :sys.resume(session)
+
+      uid = back(c)
+      for view <- [c.a, c.b], do: await(fn -> of_both?(view, uid) end)
+      for view <- [c.a, c.b], do: refute(has_element?(view, @notice))
+      refute_received %Phoenix.Socket.Broadcast{event: "toast"}
+      assert state(c.article).order == ["one", uid, "three"]
+    end
+
+    test "leaves what was typed in it after it went on offer, when somebody else puts it back", c do
+      both_see(c, "two")
+      page = settle(c.b)
+      describe(c.a, "two", "Ann's")
+      settle(c.a)
+      written_without(c, "two")
+      last_letters(c.b, page, "two")
+      await(fn -> has_element?(c.a, @notice) end)
+      put_it_back(c.a)
+      uid = back(c)
+      flush_all()
+      settle(c.b)
+      refute has_element?(c.b, "#{@notice} button", "Put it back")
+      c.b |> element("#{@before} button", "Have a look") |> render_click()
+      assert has_element?(c.b, @panel, "Last letters in two")
+      await(fn -> shown_text(c.b, uid) == "<p>Bob in two</p>" end)
+    end
+
+    # The stored one, and the first that was put back, are both there then
+    test "goes again after it is linked again, and has another name", c do
+      number = revision!(c.article, c.user)
+      both_see(c, "two")
+      written_without(c, "two")
+      put_it_back(c.b)
+      first = back(c)
+      save(c.b)
+      drawer(c.a, "activate_revision", %{"value" => number})
+      for view <- [c.a, c.b], do: await(fn -> there?(view, "two") end)
+      type(c.b, "two", "<p>Bob again</p>")
+      await(fn -> shown_text(c.a, "two") == "<p>Bob again</p>" end)
+      written_without(c, "two")
+      put_it_back(c.b)
+      second = back(c)
+      assert second != first
+      await(fn -> shown_text(c.b, second) == "<p>Bob again</p>" end)
+      save(c.b)
+      assert [{"one", _, _}, {^second, _, "<p>Bob again</p>"}, {"three", _, _}] = stored(c.article)
+      assert drafts(c.bob) == []
+    end
+
+    test "comes back with all in it when it was a row of blocks, also one that wasn't saved", c do
+      c = two_rows(c)
+      type_item(c.a, "x", "<p>Ann in x</p>")
+      type_item(c.b, "y", "<p>Bob in y</p>")
+      await(fn -> [{"x", "<p>Ann in x</p>"}, {"y", "<p>Bob in y</p>"}] == shown_row(c.a, "left") end)
+      await(fn -> [{"x", "<p>Ann in x</p>"}, {"y", "<p>Bob in y</p>"}] == shown_row(c.b, "left") end)
+      blocks(c.b, event: "insert_block", parent_uid: "left", sequence: 2, module_id: c.item.id, type: :module_entry)
+      await(fn -> length(state(c.article).child_order["left"]) == 3 end)
+      [new] = state(c.article).child_order["left"] -- ~w(x y)
+      for view <- [c.a, c.b], do: await(fn -> List.keymember?(shown_row(view, "left"), new, 0) end)
+      type_item(c.b, new, "<p>Bob's own</p>")
+      await(fn -> {new, "<p>Bob's own</p>"} in shown_row(c.a, "left") end)
+      flush_all()
+
+      written_without(c, "left")
+      # Once each, for the row
+      for view <- [c.a, c.b], do: await(fn -> has_element?(view, @notice) end)
+      put_it_back(c.a)
+      row = back(c, ~w(one two three right))
+
+      for view <- [c.a, c.b] do
+        await(fn ->
+          Enum.map(shown_row(view, row), &elem(&1, 1)) == ["<p>Ann in x</p>", "<p>Bob in y</p>", "<p>Bob's own</p>"]
+        end)
+
+        refute has_element?(view, "#{@notice}, #{@before}")
+      end
+
+      save(c.a)
+
+      assert {^row, [{_, "<p>Ann in x</p>"}, {_, "<p>Bob in y</p>"}, {^new, "<p>Bob's own</p>"}]} =
+               List.keyfind(stored_rows(c.article), row, 0)
+
+      for who <- [c.ann, c.bob], do: assert(drafts(who) == [])
+    end
+
+    test "comes back in the row it was in when that is still there", c do
+      c = two_rows(c)
+      type_item(c.b, "x", "<p>Bob in x</p>")
+      await(fn -> {"x", "<p>Bob in x</p>"} in shown_row(c.a, "left") end)
+      Repo.delete_all(from b in Block, where: b.uid == "x")
+      EditSession.sync_saved(c.article)
+      await(fn -> has_element?(c.b, @notice) end)
+      assert [{"y", _}] = shown_row(c.a, "left")
+      put_it_back(c.b)
+      await(fn -> match?([{_, "<p>Bob in x</p>"}, {"y", _}], shown_row(c.a, "left")) end)
+      save(c.b)
+      assert {"left", [{_, "<p>Bob in x</p>"}, {"y", _}]} = List.keyfind(stored_rows(c.article), "left", 0)
+    end
+
+    test "is there to copy when what it was in is saved away too", c do
+      c = two_rows(c)
+      type_item(c.b, "x", "<p>Bob in x</p>")
+      await(fn -> {"x", "<p>Bob in x</p>"} in shown_row(c.a, "left") end)
+      for uid <- ~w(x left), do: blocks(c.a, event: "delete_block", uid: uid)
+      await(fn -> not there?(c.b, "left") end)
+      save(c.a)
+      flush_all()
+      settle(c.b)
+      put_it_back(c.b)
+      refute has_element?(c.b, "#{@notice} button", "Put it back")
+      assert look(c.b) =~ "Bob in x"
+    end
+
+    # Their session is gone, and the block with it before the next one has begun
+    test "is told of in a page that was away, which can put it back", c do
+      both_see(c, "two")
+      flush_all()
+      kill_live(c.a)
+      :sys.suspend(c.b.pid)
+      ref = EditSession.ref_for(c.article)
+      Process.exit(EditSession.whereis(ref), :kill)
+      await(fn -> EditSession.whereis(ref) == nil end)
+      Repo.delete_all(from j in Article.Blocks, join: b in assoc(j, :block), where: b.uid == "two")
+      c = %{c | a: open(c.conn, c.article)}
+      :sys.resume(c.b.pid)
+
+      await(fn -> has_element?(c.b, @notice, "The block you were writing in was deleted") end)
+      refute has_element?(c.a, @notice)
+      assert [%{edits: [%{address: ["blocks", "blocks", "two"]}]} = draft] = drafts(c.bob)
+      assert draft.payload["gone"] == [["blocks", "two"]]
+      put_it_back(c.b)
+      uid = back(c)
+      for view <- [c.a, c.b], do: await(fn -> shown_text(view, uid) == "<p>Bob in two</p>" end)
+      flush_all()
+      settle(c.b)
+      refute has_element?(c.b, "#{@notice}, #{@before}")
+      save(c.b)
+      assert drafts(c.bob) == []
+    end
+
+    # The site's own context leaves it out, as it is saved
+    test "is kept for who wrote in it, and is no news to who saved it", c do
+      both_see(c, "two")
+      describe(c.a, "two", "Ann's")
+      await(fn -> description(c.b, "two") == "Ann's" end)
+      two? = &(Ecto.Changeset.get_field(&1, :block).uid == "two")
+      in_context(c.a, fn rows -> Enum.map(rows, &if(two?.(&1), do: %{&1 | action: :delete}, else: &1)) end)
+      save(c.a)
+      await(fn -> has_element?(c.b, @notice, "#{c.ann.name} deleted the block you were writing in") end)
+      refute has_element?(c.a, "#{@notice}, #{@before}")
+      assert drafts(c.ann) == []
+      assert [%{payload: %{"gone" => [["blocks", "two"]]}}] = drafts(c.bob)
+      assert look(loaded_again(c).b) =~ "Bob in two"
+    end
+
+    # What she had seen of his goes with what she saves over it
+    test "is told of to who had it unsaved, when a working copy is saved without it", c do
+      number = revision!(c.article, c.user)
+      blocks(c.b, event: "insert_block", sequence: 1, module_id: c.text_module.id)
+      await(fn -> length(state(c.article).order) == 4 end)
+      [new] = state(c.article).order -- ~w(one two three)
+      for view <- [c.a, c.b], do: await(fn -> there?(view, new) end)
+      type(c.b, new, "<p>Bob's own</p>")
+      await(fn -> shown_text(c.a, new) == "<p>Bob's own</p>" end)
+      flush_all()
+      c = %{c | a: open_revision(c.a, number)}
+      save(c.a)
+      await(fn -> has_element?(c.b, @notice, "The block you were writing in was deleted") end)
+      assert [%{payload: %{"gone" => [["blocks", ^new]]}}] = drafts(c.bob)
+      put_it_back(c.b)
+      for view <- [c.a, c.b], do: await(fn -> shown_text(view, new) == "<p>Bob's own</p>" end)
+      settle(c.b)
+      refute has_element?(c.b, "#{@notice}, #{@before}")
+      save(c.b)
+      assert List.keyfind(stored(c.article), new, 0) == {new, nil, "<p>Bob's own</p>"}
+    end
+
+    # A revision of the article as it was before it had the block
+    defp revision_without(c, uid) do
+      %{id: link, block_id: block, sequence: n} =
+        Repo.one!(from j in Article.Blocks, join: b in assoc(j, :block), where: b.uid == ^uid)
+
+      Repo.delete_all(from j in Article.Blocks, where: j.id == ^link)
+      number = revision!(c.article, c.user)
+      Repo.insert!(struct!(Article.Blocks, id: link, entry_id: c.article.id, block_id: block, sequence: n))
+      number
+    end
+  end
+
+  # Ann deletes it and saves, and Bob can put it back still
   defp saved_away(c, uid) do
     blocks(c.a, event: "delete_block", uid: uid)
     await(fn -> has_element?(c.b, @notice) end)
     save(c.a)
-    await(fn -> has_element?(c.b, "#{@notice} button", "Have a look") end)
+    flush_all()
+    settle(c.b)
+    assert has_element?(c.b, "#{@notice} button", "Put it back")
+  end
+
+  # Bob loads the page again, which has nothing to put it back from
+  defp loaded_again(c) do
+    kill_live(c.b)
+    %{c | b: open(c.bob_conn, c.article)}
   end
 
   defp both_see(c, uid) do

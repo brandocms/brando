@@ -323,13 +323,14 @@ entry you have started on is offered when you create another: **Continue** puts 
 in the form, and **Start over** leaves you an empty one.
 
 **When a colleague deletes the block you are writing in**, a line over the form says who
-did it. **Put it back** brings the block back with what you had written, for everybody,
-until the deletion is saved. After that **Have a look** shows your text. When the block
-had been saved before, there is nothing left to put the text in, and it is there to copy.
-**Discard**
-answers for that block alone, and it is not asked about again. The form says so
-too when a colleague saves without a row you had changes in, once you have nothing else
-unsaved.
+did it. **Put it back** brings the block back where it was, with what you had written, for
+everybody, also when the deletion is saved by then. **Discard** answers for that block
+alone, and it is not asked about again. It is the same when the entry is saved without the
+block in another way: a revision is activated, or a proposal applied. Your text is
+in your copy until you have answered. If you load the page again before that, there is
+nothing left to put the text in, and **Have a look** shows it, for you to copy. In a
+[working copy](#working-copies) the block stays where it is. The form says so too when a
+colleague saves without a row you had changes in, once you have nothing else unsaved.
 
 **What is on your screen and isn't saved** can be a colleague's: the status by the save
 button says whose, "Ann has unsaved changes". When the entry itself is deleted, a line under

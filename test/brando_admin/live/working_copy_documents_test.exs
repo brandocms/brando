@@ -1048,7 +1048,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   # A block is called what it was at first. One that was taken out comes back under
   # another uid, and what a translation has from its source has another each time. It is
   # the one that isn't there and has had its text, or else the first that isn't.
-  defp name(uid), do: Map.get(Process.get(:blocks), String.replace(uid, ~r/-kept.*/, ""))
+  defp name(uid), do: Map.get(Process.get(:blocks), uid)
 
   defp names(blocks) do
     for {uid, text} <- blocks, is_nil(name(uid)) do
@@ -1110,11 +1110,30 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
       w ->
         w = if arrives?(w, step), do: versioned(w), else: w
-        w = if match?({_, :type, _, :unheard}, step), do: quiet(w, false), else: w |> quiet() |> left()
+        w = if match?({_, :type, _, :unheard}, step), do: quiet(w, false), else: w |> quiet() |> put_back() |> left()
         # Whoever comes to a copy that is over settles it in the entry once more
         w = if Enum.any?(told(), &(&1 =~ "This working copy has been saved")), do: versioned(w), else: w
         w |> looked_at() |> tap(&accounted/1) |> tap(&translated(&1, listed))
     end
+  end
+
+  # Who is told that a block with something of theirs in it is gone puts it back, but for
+  # what a revision has replaced, which they let go of
+  defp put_back(w) do
+    button = "[data-testid=taken-out] button[phx-click=put_back]"
+
+    asked =
+      for {_who, %{online?: true} = tab} <- w.tabs, has_element?(tab.view, button) do
+        [uid] = tab |> EditorTab.document() |> Floki.attribute(button, "phx-value-uid")
+        # A container has no name here. What is in it has.
+        in_it? =
+          if name = name(uid), do: &(&1 == name), else: &(String.starts_with?(&1, "in") or &1 in Process.get(:in_box))
+
+        theirs? = Enum.any?(for({{:text, name}, _op} <- w.ops, do: name), in_it?)
+        EditorTab.push(tab, if(theirs?, do: "put_back", else: "leave_out"), %{"uid" => uid})
+      end
+
+    if asked == [], do: w, else: w |> quiet() |> put_back()
   end
 
   # A page that comes to the entry brings the version its source has made by then. One at a

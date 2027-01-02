@@ -525,7 +525,7 @@ work, and nothing else does: see "Unsaved work" in
 - A block that is taken out goes on holding what others had in it: `Ops.taken_out/1`
   gives those blocks from `bins` with the account that took each out, and their edits
   are `gone?`, which no save counts as stored. When the rows are written without the
-  block, `Flush.rows_written/4` keeps the edits until a `-kept` copy has them.
+  block, `Flush.rows_written/5` keeps the edits until it is put back (`Ops.name/2`).
 - The session has no rows. A block field tells it what was saved where a block is first
   changed (`EditSession.saved_parts/3`), before the op that changes it.
 - Block forms carry `phx-auto-recover="ignore"`: a block's form is never posted again
@@ -885,37 +885,22 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   joiner can still name as they were, for events made before the join: those its first
   save wrote (`:wrote`), and those it had loaded with other rows than the session's. The
   session tracks the last op seq it handled per client and returns it with every
-  state/rebase, so `Replica.reset/2` drops pending ops it already folded in. A carry
-  conflict (another save removed a block this editor had unsaved work in) comes back to
-  that editor as a new block (`<uid>-kept`, or `-kept-2` and on when taken, with a sum of
-  the copy's name after it in a working copy; its refs with new uids) with a toast — keep
-  conflicts explicit, never drop work silently. The session groups the conflicts by the
-  top-most block the write removed (`group`) and asks ONE editor per group to bring back
-  everything under it as one copy, `<group>-kept` (`rescues` in the rebase message): an
-  editor here whose work is in them (`Ops.authors`), else any editor here (`orphan?`). The
-  copy keeps everybody's authorship, whoever inserts it. Excluded: a dead process, a read-only
-  editor, and the caller whose replica moves on with the reply (a join, the replica's own
-  `EditSession.rebase(..., replica: true)`) — but NOT the process behind `sync_saved/2`,
-  whose block fields see the broadcast (activating a revision from one's own drawer).
-  Every replica computes its payload; the rescuer inserts, then calls
-  `EditSession.rescued/3`; the session confirms from its state (the copy is there,
-  whoever's insert put it there), broadcasts `:rescued`, and each editor toasts for its
-  own work (`owners`) or, if it was there at the removal (`present`), an orphan's. No copy
-  after the ack, no answer within `rescue_timeout`, or the rescuer leaving: the next is
-  asked (`:rescue`); with nobody left the session waits once more for a late insert, then
-  reports failure; with nobody able at all, failure is reported at once. A copy is never
-  made twice (no fresh uids). Work only a rejoining editor held comes back from the join's
-  reply (`rescues` in `info`). Only the top-most removed block this
-  editor worked in comes back (a child added to a removed container brings the container
-  back with it), and the toast says so only for blocks that did come back. A rescued child
-  goes back under its nearest ancestor that is still there (`{:insert_child, ...}`); removed
-  ancestors in between come back as `-kept` shells holding only the path to it, and with no
-  surviving ancestor the top shell is a root — a child is never brought back as a root on
-  its own. Restoring a whole copy from an earlier release is a `{:carry, carried, base}` op (two `Ops` states) over the
-  session state, not a state replacement. Editors without `:update` on the entry (`:create`
-  on the type while it is new, `Boundary.may_edit?/2`) join read-only: the session refuses
-  their ops, the blocks go back to what it holds, and they are told. Ops must stay pure: the
-  session and every replica must reach the same state from the same ops.
+  state/rebase, so `Replica.reset/2` drops pending ops it already folded in.
+  A block that goes, by a colleague's delete or because the entry was written without it, goes
+  for everybody. What its editors had in it is kept in the draft of each, also of one who has
+  left (`Flush.rows_written/5`, and `keep_gone/6` for who joins later): keep that first, never
+  drop work silently. Each page sees for itself what it has lost (`tell_gone/3`, `tell_deleted/3`
+  in `BlockField`) and tells its editor, if they have written in it or were in it. "Put it back"
+  (`deleted_here`) is the delete undone while the block's saved row is there. After that it is an
+  insert made from what the page had, under new uids, as a stored root keeps its row and its uid
+  for revisions (`put_again/3`). The uids are made from the session's revision, so that two
+  who put it back at once make one block. It keeps everybody's authorship, whoever puts it
+  back. In a working copy it is put back at once. Restoring a whole copy from an earlier release is
+  a `{:carry, carried, base}` op (two `Ops` states) over the session state, not a state replacement.
+  Editors without `:update` on the entry (`:create` on the type while it is new,
+  `Boundary.may_edit?/2`) join read-only: the session refuses their ops, the blocks go back to what
+  it holds, and they are told. Ops must stay pure: the session and every replica must reach the same
+  state from the same ops.
 - **A synchronized translation's pending version** is put in the session beneath what editors have
   unsaved, never as somebody's work and never carried. A field is made by one rule: the rows that
   are stored, the changes of the version that is current, then what has an author
@@ -928,10 +913,10 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   lose its place. Whatever has an author is made again with `Settlement.make_again/4`, which
   keeps what was in a row that is gone (`Ops.rows_out/1`) and gives back the blocks that are:
   never pass over the `:error` of an operation yourself. Work in a block that is gone goes to its
-  author's draft: a translation has the blocks of its source, so nothing is brought back as a new one. A working copy, and an editor on
+  author's draft: a translation has the blocks of its source, so nothing can be put back there. A working copy, and an editor on
   the website alone, has no version.
 - **A block that is brought back under another uid is the block it was** to the translations:
-  one that a working copy has from its revision, and a `-kept` one. `Ops.sources` says by the
+  one that a working copy has from its revision, and one that was put back. `Ops.sources` says by the
   sync uid which, and the save stores that, unless the block itself is there too
   (`restored_blocks/3` in `BlockField`). In a working copy of a synchronized translation it takes
   the place of the stored one, whichever comes first (`Ops.synced?`).
@@ -939,8 +924,8 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   field, its place, its insertion or its removal, and with which operation
   (`BlockField.Authors`: the account, the named form, and an id `<client stream>:<seq>`).
   The reducer writes them with the change (`Ops.apply_op/3`), so nothing beside the store can
-  disagree with it, and delete and undo, moves, renames, a carry onto new rows and a rescue
-  take them along. Pass `by` with every op: `nil` marks nothing, and is for replays that put
+  disagree with it, and delete and undo, moves, renames, a carry onto new rows and a block that
+  is put back take them along. Pass `by` with every op: `nil` marks nothing, and is for replays that put
   the authors in themselves. A change nobody made (a pending translation that was loaded) has
   an operation without an account. Text the session merged names everyone who typed in it. Do
   not keep a second record of who changed what.

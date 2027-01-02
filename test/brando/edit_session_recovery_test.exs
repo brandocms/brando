@@ -345,10 +345,11 @@ defmodule Brando.EditSession.RecoveryTest do
   # A block's work, which can go with the block
   describe "work that is kept" do
     @block ["blocks", "blocks", "x"]
-    @copy ["blocks", "blocks", "x-kept"]
+    @again ["blocks", "blocks", "again"]
 
-    defp block_edit(mark, value \\ "Hers"),
-      do: %{mark: mark, streams: %{}, read: fn -> {%{"fields" => [value]}, nil, nil} end}
+    defp block_edit(mark), do: %{mark: mark, streams: %{}, name: "x", read: fn -> {%{"fields" => ["Hers"]}, nil, nil} end}
+    # In the new one it was put back as
+    defp again(mark), do: mark |> block_edit() |> Map.put(:new?, true)
 
     defp of_a(edits), do: %{@a => edits}
     defp plan_work(recovery, work), do: Recovery.plan(recovery, work, @header)
@@ -406,23 +407,27 @@ defmodule Brando.EditSession.RecoveryTest do
       recovery = recovery |> store([flush]) |> Recovery.let_go()
       refute inspect(recovery, limit: :infinity) =~ "#Function"
       assert {[], _} = plan_work(recovery, %{})
-      {[flush], _} = plan_work(recovery, of_a(%{@copy => block_edit(2)}))
+      {[flush], _} = plan_work(recovery, of_a(%{@again => again(2)}))
       assert {@a, @block, nil} in stored([flush])
     end
 
-    test "is let go once a copy of its block has it" do
+    test "is let go once its block is put back with it" do
       edit = block_edit(1)
       {[flush], recovery} = plan_work(Recovery.new(), of_a(%{@block => edit}))
       recovery = recovery |> store([flush]) |> Recovery.keep(@a, %{@block => edit})
-      {[flush], _} = plan_work(recovery, of_a(%{@copy => block_edit(2)}))
-      assert Enum.sort(stored([flush])) == [{@a, @block, nil}, {@a, @copy, %{"fields" => ["Hers"]}}]
+      {[flush], _} = plan_work(recovery, of_a(%{@again => again(2)}))
+      assert Enum.sort(stored([flush])) == [{@a, @again, %{"fields" => ["Hers"]}}, {@a, @block, nil}]
     end
 
-    test "is not taken for what an earlier copy of its block has" do
-      edits = %{@block => block_edit(1), @copy => block_edit(2)}
+    test "is not taken for what one that was put back before it has" do
+      edits = %{@block => block_edit(1), @again => again(2)}
       {[flush], recovery} = plan_work(Recovery.new(), of_a(edits))
       recovery = recovery |> store([flush]) |> Recovery.keep(@a, Map.take(edits, [@block]))
-      assert {[], _} = plan_work(recovery, of_a(Map.take(edits, [@copy])))
+      assert {[], recovery} = plan_work(recovery, of_a(Map.take(edits, [@again])))
+
+      # Nor for what its editor does in one that is saved
+      assert {[flush], _} = plan_work(recovery, of_a(%{["blocks", "blocks", "saved"] => block_edit(3)}))
+      refute {@a, @block, nil} in stored([flush])
     end
 
     test "is told to be gone by itself, once, and no longer when it is there again" do
@@ -442,9 +447,9 @@ defmodule Brando.EditSession.RecoveryTest do
     end
 
     test "is no part of what a save collects" do
-      work = of_a(%{@block => Map.put(block_edit(1), :gone?, true), @copy => block_edit(2)})
+      work = of_a(%{@block => Map.put(block_edit(1), :gone?, true), @again => again(2)})
       {[%{edits: edits}], _} = Recovery.collected(Recovery.new(), work, @header, @a, fn _ -> true end)
-      assert Enum.map(edits, & &1.address) == [@copy]
+      assert Enum.map(edits, & &1.address) == [@again]
     end
   end
 
