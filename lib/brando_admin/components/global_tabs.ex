@@ -7,9 +7,11 @@ defmodule BrandoAdmin.Components.GlobalTabs do
   alias Brando.Sites
   alias Brando.Sites.GlobalSet
   alias Brando.Sites.GlobalValues
+  alias BrandoAdmin.Components.FilePicker
   alias BrandoAdmin.Components.Form.Input
   alias BrandoAdmin.Components.Form.Input.RenderVar
   alias BrandoAdmin.Components.ImagePicker
+  alias BrandoAdmin.Components.VideoPicker
 
   def update(%{refresh: id}, socket) do
     {:ok, refresh(socket, id)}
@@ -43,7 +45,9 @@ defmodule BrandoAdmin.Components.GlobalTabs do
         </.alert>
       <% else %>
         <div class="global-tabs">
+          <.live_component module={FilePicker} id="file-picker" current_user={@current_user} />
           <.live_component module={ImagePicker} id="image-picker" current_user={@current_user} />
+          <.live_component module={VideoPicker} id="video-picker" current_user={@current_user} />
           <.live_component
             :if={@impact_review}
             module={BrandoAdmin.Components.EntryReview}

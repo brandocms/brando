@@ -222,6 +222,59 @@ test('a block keeps both an image pick and a switch changed before the picker re
   await expect(photo).toHaveValue(String(id))
 })
 
+// A page without the entry form's hook: its set hears of a pick from the input alone
+test('a global set keeps the media picked and a switch changed before the picker replied', async ({ page }) => {
+  const socket = await replies(page)
+  const picks = [
+    { type: 'image', action: 'Velg bilde', file: 'image.jpg' },
+    { type: 'video', action: 'Velg video', file: 'video.mp4' },
+    { type: 'file', action: 'Velg fil', file: 'test.pdf', config_target: 'file:E2eProject.Projects.Project:cover_file' },
+  ]
+  for (const pick of picks) pick.id = (await seededMedia(page, pick.type, pick.config_target ?? 'default', [pick.file])).id
+  await factory(page, 'Brando.Sites.GlobalSet', {
+    label: 'Picks', key: 'picks', language: 'en',
+    vars: picks.flatMap(({ type, config_target }, n) => [
+      { type, key: type, label: type, sequence: n * 2, config_target },
+      { type: 'boolean', key: `with_${type}`, label: `With ${type}`, sequence: n * 2 + 1, value_boolean: false },
+    ]),
+  })
+  await page.goto('/admin/globals')
+  await syncLV(page)
+  const switches = page.locator('.global-tabs input[type="checkbox"][name$="[value_boolean]"]')
+  const shown = async () => {
+    for (const [n, { type, id }] of picks.entries()) {
+      await expect(page.locator(`.global-tabs input[name$="[${type}_id]"]`)).toHaveValue(String(id))
+      await expect(switches.nth(n)).toBeChecked()
+    }
+  }
+
+  for (const [n, { type, action, id }] of picks.entries()) {
+    const field = page.locator(`.media-field[data-var-key="${type}"]`)
+    await field.getByRole('button', { name: 'Legg til', exact: true }).click()
+    await field.getByRole('button', { name: action, exact: true }).click()
+    const pick = page.locator(`#${type}-picker .${type}-picker__${type}[phx-value-id="${id}"]`)
+    await expect(pick).toBeVisible()
+    await syncLV(page)
+    socket.hold()
+    const picked = socket.sent(frame => frame.includes(`"select_${type}"`))
+    await pick.click()
+    await picked
+    const switched = socket.sent(frame => frame.includes('"validate"'))
+    await page.locator('.global-tabs .slider').nth(n).click()
+    await switched
+    socket.release()
+    await expect(field.locator(`input[name$="[${type}_id]"]`)).toHaveValue(String(id))
+    await syncLV(page)
+  }
+  await shown()
+
+  await page.getByRole('region', { name: 'Picks', exact: true }).getByRole('button', { name: 'Lagre', exact: true }).click()
+  await syncLV(page)
+  await page.reload()
+  await syncLV(page)
+  await shown()
+})
+
 test('select and media choices reach the form and the open preview', async ({ page }) => {
   const fileTarget = 'file:E2eProject.Projects.Project:cover_file'
   const choices = [
