@@ -79,6 +79,19 @@ defmodule Brando.Content.TransferApplyRaceTest do
         assert is_nil(in_prefix(c, fn -> Brando.Repo.get!(Receipt, receipt.id).restored_at end))
       end
 
+      test "an import over an entry that is being saved: the save lands, and the import finds it changed", c do
+        plan = in_prefix(c, fn -> entry_plan(c) end)
+        save = paused(c, fn -> save_block!(c) end, &page_row_lock?/1)
+        transfer = reporting(c, fn -> Transfer.apply(plan, c.user) end)
+
+        await_blocked!()
+        send(save.pid, :go)
+
+        assert {:ok, %Page{}} = Task.await(save, 30_000)
+        assert {:error, message} = Task.await(transfer, 30_000)
+        assert message =~ "changed after preview"
+      end
+
       test "an import that starts while the apply holds its locks waits for it", c do
         plan = in_prefix(c, fn -> entry_plan(c) end)
         apply = paused(c, fn -> Definitions.apply(c.definitions, c.user) end, &(&1.query =~ "LOCK TABLE"))
@@ -108,6 +121,24 @@ defmodule Brando.Content.TransferApplyRaceTest do
   end
 
   defp module_row_lock?(%{query: query}), do: query =~ ~s("content_modules") and query =~ "FOR UPDATE"
+
+  defp page_row_lock?(%{query: query}), do: query =~ ~s("pages") and query =~ "FOR NO KEY UPDATE"
+
+  # Switches off the block of the page that has one, which locks the page and then the block
+  defp save_block!(%{targets: [_, page], user: user}) do
+    page =
+      Brando.Repo.preload(page, [entry_blocks: [block: [:children, :vars, refs: Brando.Content.Ref.preloads()]]],
+        force: true
+      )
+
+    [%{block: block} = entry_block] = page.entry_blocks
+    params = %{"block" => %{"id" => block.id, "active" => false}}
+
+    page
+    |> Page.changeset(%{}, user)
+    |> Ecto.Changeset.put_assoc(:entry_blocks, [Page.Blocks.changeset(entry_block, params, user.id, true)])
+    |> Pages.update_page(user)
+  end
 
   # The dependency loader's read of a module, which the preview runs before
   # any lock on it
