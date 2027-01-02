@@ -131,6 +131,13 @@ test('a tab that only shows takes no letter, and its text can be copied', async 
   expect(await fullCase.isChecked()).toBe(checked)
   await expect(introduction).toHaveText('Opened in two tabs.')
 
+  // A letter that is composed can't be held back on its way in
+  await title(shows).click()
+  const keyboard = await shows.context().newCDPSession(shows)
+  await keyboard.send('Input.imeSetComposition', { text: 'é', selectionStart: 1, selectionEnd: 1 })
+  await keyboard.send('Input.insertText', { text: 'é' })
+  await expect(title(shows)).toHaveValue('Shown tab')
+
   // What its toolbar opens can be closed
   const meta = shows.locator('[id$="-meta-drawer"]')
   for (const close of [meta.locator('.drawer-close-button'), shows.locator('[id$="-meta-drawer"] + .media-drawer-backdrop')]) {
