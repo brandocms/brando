@@ -140,6 +140,16 @@ test.describe('Leaving an entry', () => {
     await expect(page).toHaveURL(url)
     await expect(name(page)).toHaveValue('Client, saved and on')
 
+    // Saved as it is typed, and typed on in: it was this editor who changed it
+    line.hold()
+    await name(page).fill('Client, again')
+    await page.getByTestId('submit').click()
+    await name(page).fill('Client, again and on')
+    await asked(page, line.release, 'dismiss')
+    await stored(page)
+    await expect(page.getByText('Somebody else changed')).toHaveCount(0)
+    await expect(name(page)).toHaveValue('Client, again and on')
+
     // Saved as it is typed: the server has answered nothing of it
     line.hold()
     await name(page).fill('Client, closed')
