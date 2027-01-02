@@ -13,6 +13,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   #   * a new block that was saved since is made as its draft has it, or refused;
   #   * what a save leaves is all of it, less what was stored, also when that is
   #     some of the blocks, or a working copy with changes of its own;
+  #   * what somebody has in a row or a block is theirs still when another write stores
+  #     the same one with something else in it;
   #   * what an editor brings to a session that went on without them goes in where
   #     nobody has done anything since, and the rest is on offer (`LateWork`).
   #
@@ -706,6 +708,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       if(rem(run, 4) == 3, do: saved_since_problems(c, state), else: []),
       if(length(state.accounts) == 1, do: saved_early_problems(c, state), else: []),
       if(rem(run, 2) == 0, do: written_elsewhere_problems(c, state), else: []),
+      if(rem(run, 2) == 1, do: stored_by_another_problems(c, state), else: []),
       rejoin_problems(c, state.accounts, run),
       copy_problems(c, state)
     ]
@@ -2067,6 +2070,27 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       end)
 
     problems
+  end
+
+  # Somebody else has stored the same blocks and rows, as another working copy of a revision
+  # does that brings them back, with some of it changed. What is in them by the same name is
+  # the other side of a merge: what an editor has in them is theirs still.
+  defp stored_by_another_problems(c, state) do
+    edit = fn n, ops ->
+      op = draw(c, %{state | ops: ops}, :rand.uniform(12), "another #{n}")
+      made = op && Ops.apply_op(ops, op, by(:dan, "another#{n}"))
+      if match?({:ok, _}, made), do: elem(made, 1), else: ops
+    end
+
+    for [_ | _] = rows <- [store(c, Enum.reduce(1..8, state.ops, edit))],
+        there = %{c | rows: rows},
+        {again, _gone} = Settlement.again(state.ops, state.base, Ground.stored(rows)),
+        {stored, now} = {leaves(there, Ops.from_entry_blocks(rows)), leaves(there, again)},
+        not_told_apart = not_told_apart(c, rows, state.was),
+        {part, _who} <- state.owners,
+        part not in not_told_apart and Enum.all?([state.was, stored], &has_rows?(&1, part)),
+        now[part] != state.was[part] and not entry_of_url?(part, now),
+        do: "stored by another, #{inspect(part)} is #{inspect(now[part])}, not #{inspect(state.was[part])}"
   end
 
   defp moved_and_typed_in(c, state, uid, move) do

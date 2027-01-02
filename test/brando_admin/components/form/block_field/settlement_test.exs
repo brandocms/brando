@@ -823,6 +823,54 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
     end
   end
 
+  # By the same name it is the other side of a merge, and not what somebody has unsaved
+  describe "what another write has stored too" do
+    test "is theirs who have added it, a block as well as a row" do
+      base = [entry_block("a", 1)]
+      new = %{"uid" => "new", "type" => "module", "description" => "By Ann", "anchor" => "Ann's"}
+
+      ops = [
+        {list([], [@new]), by(:ann)},
+        {{:insert, "new", 1, %{"block" => new}}, by(:ann)},
+        {{:set_field, "new", ["block", "anchor"], "Bob's", nil}, by(:bob)}
+      ]
+
+      stored = [
+        entry_block("a", 1, table_rows: [row({7, "new", "Stored"})]),
+        entry_block("new", 2, description: "Stored")
+      ]
+
+      {state, []} =
+        base
+        |> Ops.from_entry_blocks()
+        |> apply_all(ops)
+        |> Settlement.again(Ops.from_entry_blocks(base), Ground.stored(stored))
+
+      assert [%{"id" => 7, "vars" => [%{"value" => "New"}]}] = state.diffs["a"]["block"]["table_rows"]
+      assert %{"description" => "By Ann", "anchor" => "Bob's"} = state.diffs["new"]["block"]
+      assert state.statuses["new"] == :persisted
+    end
+
+    test "is merged field by field in a caption" do
+      data = &%GalleryBlock{type: "gallery", data: %GalleryBlock.Data{gallery_object_overrides: &1}}
+      rows = &[entry_block("a", 1, refs: [%Ref{id: 1, uid: "r", name: "photos", data: data.(&1)}])]
+      captions = [{:at, "refs", {"uid", "r"}, [%{"uid" => "r"}]}, "data", "data", "gallery_object_overrides"]
+      mine = %{"uid" => "p", "object_type" => "image", "object_id" => "1", "title" => "By Ann"}
+      base = rows.([])
+      ops = [{{:set_field, "a", ["block" | captions], {:list, [], [mine]}, nil}, by(:ann)}]
+      stored = rows.([%GalleryObjectOverride{uid: "p", object_type: "image", object_id: "1", alt: "Stored"}])
+
+      {state, []} =
+        base
+        |> Ops.from_entry_blocks()
+        |> apply_all(ops)
+        |> Settlement.again(Ops.from_entry_blocks(base), Ground.stored(stored))
+
+      assert [%{"data" => %{"data" => %{"gallery_object_overrides" => [caption]}}}] = state.diffs["a"]["block"]["refs"]
+      assert %{"title" => "By Ann", "alt" => "Stored"} = caption
+    end
+  end
+
   # It is kept as what is in a row that a colleague takes out
   describe "a row that is gone" do
     defp rows_out(state) do
