@@ -5,11 +5,11 @@ import sendOneInput from './oneInput'
 import { textSession } from '../../Presence/textSession'
 import formTabs from './tabs'
 import carryOpen from './carryOpen'
+import keepClosed, { closedForGood } from './closed'
 import { matches } from '../../shortcuts/registry'
 import locateBlock from './locateBlock'
 import visitBlock, { expectVisit, visitField } from './visitBlock'
 import dirtyFields from '../../Presence/dirtyFields'
-import pending from '../../Presence/pending'
 import { TEXTS } from '../../Presence/plainText'
 import follow from '../../Presence/follow'
 import { holdPlace } from '../../keepPlaces'
@@ -47,10 +47,7 @@ export default (app) => ({
       if (type === 'input') inputSeen.add(target)
       if (target.dataset?.entryRetained) delete target.dataset.entryRetained
       if (target.form === this.$form || target.form?.getAttribute('phx-change') === 'validate_block') this.markInput()
-      if (stream && operation && target.form === this.$form) {
-        operation.value = this.stamp()
-        if (this.offline) pending.offline(target, this.$form.brandoInputRevision)
-      }
+      if (stream && operation && target.form === this.$form) operation.value = this.stamp()
       // The browser's word that LiveView has sent a widget's own change isn't
       // typing (`PublishInput`)
       if (stream && !target.form?.hasAttribute('phx-value-_publish_input')) typed(target)
@@ -102,6 +99,8 @@ export default (app) => ({
     this.dirtyFields = dirtyFields(this)
     this.presence = trackColleagues(this)
     this.follow = follow(this)
+    this.closed = keepClosed(this)
+    this.handleEvent('b:closed', () => closedForGood(this.el, app.liveSocket))
     this.notes = notes(this)
     app.notes = this.notes
     // A conditional field can mount in a patch confined to Fields.
@@ -222,7 +221,7 @@ export default (app) => ({
     this.handleEvent('b:entry_field', ({ form, name, from, to }) => {
       if (this.$form.id !== `${form}_form`) return
       const input = this.$form.elements.namedItem(name)
-      if (input && input.type !== 'hidden' && input.value === from && from !== to) showIn(input, to)
+      if (input?.matches?.(`${TEXTS}, input[type=number]`) && input.value === from && from !== to) showIn(input, to)
     })
 
     // Another editor's tab moved to an entry field, which is locked for us
@@ -349,6 +348,7 @@ export default (app) => ({
     this.tabs?.destroy()
     this.open?.destroy()
     this.follow?.destroy()
+    this.closed?.()
     this.presence?.destroy()
     this.el.removeEventListener('brando:visit-block', this.onVisitBlock)
     this.el.removeEventListener('brando:visit-field', this.onVisitField)
@@ -401,13 +401,11 @@ export default (app) => ({
     document.querySelectorAll('.field-presence-user').forEach(el => { el.dataset.unheard = '' })
     this.textSession(null)
     this.presence.disconnected()
-    this.offline = true
     this.draftRecovery?.disconnected()
   },
   reconnected() {
     this.releaseField('[data-unheard]')
     this.textSession()
-    this.offline = false
     this.draftRecovery?.reconnected()
   },
 

@@ -909,6 +909,8 @@ defmodule Brando.Query.Mutations do
 
       maybe_notify(entry, "deleted", user, true)
       maybe_broadcast(module, entry, :deleted, true)
+      name = if match?(%{name: _}, user), do: user.name
+      Brando.EditSession.tell_deleted(entry, %{name: name, for_good?: !soft_deletable?})
 
       callback.(entry)
     end

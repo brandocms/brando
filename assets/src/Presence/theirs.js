@@ -14,7 +14,7 @@ const inBlock = input => input.closest('[data-block-uid]')
 
 // An input whose text is its editor's has a mark, `data-own-text`. The server never sends it,
 // so the input loses it when it is drawn.
-export const own = input => { if (!inBlock(input)) input.dataset.ownText = '' }
+export const own = input => { input.dataset.ownText = '' }
 
 // LiveView draws `to` in `from`. What waits for an answer it draws in a copy, and with the
 // answer the page from that. What still has the mark there is as it was copied, with what had
@@ -32,6 +32,9 @@ export function drawing(from, to) {
 }
 
 export const forget = input => theirs.delete(input)
+
+// The connection was lost, and LiveView draws all of it again
+export const lost = () => theirs.clear()
 
 // Shows it where its editor has left the input and typed no more since. `settled` says
 // whether the server has all they typed there: until then it can be an echo of that.

@@ -36,8 +36,10 @@ defmodule BrandoAdmin.Components.Form.Translation do
   alias BrandoAdmin.Components.Form.DraftRecovery
   alias BrandoAdmin.Components.Form.EntryRows
   alias BrandoAdmin.Components.Form.FrontendEditor
+  alias BrandoAdmin.Components.Form.SharedText
   alias BrandoAdmin.Components.Form.TranslationFill
   alias BrandoAdmin.Components.Form.TypedOn
+  alias BrandoAdmin.Components.Form.TypedOver
   alias Phoenix.LiveView.JS
 
   @doc """
@@ -155,12 +157,13 @@ defmodule BrandoAdmin.Components.Form.Translation do
       [then, now] = for version <- [previous.pending, state.pending], do: item_digests(version)
       [was, is] = for %{shown: shown} <- [previous, state], do: structure(shown, state.schema)
       told = for place <- previous.told, do: place.path
+      blocks = for %{name: name} <- assigns.form_blueprint.blocks, do: SharedText.block_state(socket, name)
 
       told =
         for %{path: path} = item <- state.items,
             path in told or then[path] != now[path],
             to = to(socket, item.target),
-            do: %{path: path, label: item.base_label, place: nil, to: to}
+            do: %{path: path, label: item.base_label, place: place(item.target, blocks), to: to}
 
       assign(socket, :translation, %{state | told: told, moved?: previous.moved? or was != is})
     else
@@ -169,6 +172,9 @@ defmodule BrandoAdmin.Components.Form.Translation do
   end
 
   def tell(socket, _before), do: socket
+
+  defp place({:block, uid, _module, _rest}, blocks), do: Enum.find_value(blocks, &(&1 && TypedOver.place(&1, uid)))
+  defp place(_target, _blocks), do: nil
 
   # As the other notices have a place (`Form.TypedOver`)
   defp to(_socket, {:block, uid, _module, _rest}), do: %{uid: uid}

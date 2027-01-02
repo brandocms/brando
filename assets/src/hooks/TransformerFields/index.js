@@ -14,35 +14,6 @@ const FIELD = /^transformer_item\[([a-z0-9_]+)\](?:\[[^\]]*\])*$/
 const TYPED = /^(text|search|url|email|number|tel)$/
 const CUSTOM_DEBOUNCE = 300
 
-// A code editor can receive an earlier edit after it has new local text.
-// Track what this row actually published. The form draws an edit after the
-// push has its reply, in a message of its own, and can draw several at once.
-// So a value is expected until it, or one published after it, has come back.
-export function trackFieldEdits(input) {
-  const row = input.closest('[phx-hook="Brando.TransformerFields"]')
-  if (!row) return
-  let sent = []
-  const onPush = ({ target, detail: { payload } }) => {
-    if (target !== row || !payload?.params || payload.field !== input.name.match(FIELD)?.[1]) return
-    const value = new URLSearchParams(payload.params).get(input.name)
-    if (value === null) return
-    // Ecto tests String.trim_leading(value) for emptiness. A blank edit
-    // can come back as nil (data-value=""), but indentation survives.
-    sent.push(/^\p{White_Space}+$/u.test(value) ? [value, ''] : [value])
-  }
-  row.addEventListener('phx:push:update_field', onPush)
-  return {
-    // Whether `value`, new from the server, is an edit made here. Any other
-    // is someone else's, and stands over what was published before it.
-    returned: value => {
-      const at = sent.findIndex(echoes => echoes.includes(value))
-      sent = at < 0 ? [] : sent.slice(at + 1)
-      return at >= 0
-    },
-    destroy: () => row.removeEventListener('phx:push:update_field', onPush),
-  }
-}
-
 // Only this row's controls for the edited field. The same names occur in
 // every row, so serializing the enclosing form would mix their values.
 // Keep bracketed names intact for Plug's query decoder on the server.

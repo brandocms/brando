@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
-import { drawing, forget, giveBack, own } from '../../assets/src/Presence/theirs.js'
+import { drawing, forget, giveBack, lost, own } from '../../assets/src/Presence/theirs.js'
 
 const input = value =>
   ({ value, defaultValue: value, dataset: {}, isConnected: true, closest: () => null, contains(el) { return el === this } })
@@ -154,4 +154,17 @@ test('an input nobody is in, a block\'s, and one that is gone are left alone', (
   focus()
   give()
   assert.deepEqual([still.value, block.value, gone.value], ['still', 'block', 'gone'])
+})
+
+test('what was noted before the connection was lost is not shown after it', () => {
+  const title = input('')
+  const { focus, give } = page()
+  focus(title)
+  type(title, 'by A')
+  type(title, 'by Ann')
+  drawing(title, server('by A'))
+  lost()
+  focus()
+  give()
+  assert.equal(title.value, 'by Ann')
 })

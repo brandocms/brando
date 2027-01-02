@@ -1,5 +1,6 @@
 import { tick } from 'svelte'
 import hookFactory from '../../../assets/src/hooks/TipTap/index.js'
+import pending from '../../../assets/src/Presence/pending.js'
 import './fixture.css'
 
 const app = { components: [] }
@@ -7,7 +8,7 @@ let sequence = 0
 const errors = []
 window.addEventListener('error', event => errors.push(event.message))
 window.harness = {
-  app, errors,
+  app, errors, pending,
   async activate() { this.current.hook.activate(); await tick() },
   async create(options = {}) {
     const id = `editor-${++sequence}`

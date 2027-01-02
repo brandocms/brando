@@ -17,6 +17,7 @@ defmodule BrandoAdmin.Content.ModuleFormLive do
   alias BrandoAdmin.Components.Form.Input.Blocks.TipTapLinkDialog
   alias BrandoAdmin.Components.Form.ModuleProps
   alias BrandoAdmin.Components.Form.Primitives
+  alias BrandoAdmin.Components.Form.TabNotice
   alias Ecto.Changeset
 
   import Ecto.Query, only: [from: 2]
@@ -32,6 +33,9 @@ defmodule BrandoAdmin.Content.ModuleFormLive do
         {:ok, redirect(socket, to: "/admin")}
 
       connected?(socket) ->
+        # The form is this page's own, and says by itself that it is closed
+        BrandoAdmin.Authorization.draws_closed()
+
         {:ok,
          socket
          |> assign(:socket_connected, true)
@@ -70,7 +74,8 @@ defmodule BrandoAdmin.Content.ModuleFormLive do
       <:badge :if={@shared_library?}>{gettext("Shared module library")}</:badge>
     </Primitives.form_header>
 
-    <div id="module_form-el" phx-hook="Brando.Form" data-skip-keydown>
+    <TabNotice.closed :if={assigns[:closed?]} id="module_form-closed" />
+    <div id="module_form-el" phx-hook="Brando.Form" data-skip-keydown data-closed={assigns[:closed?]}>
       <.form id="module_form" for={@form} class="main-form" phx-change="validate" phx-submit="save">
         <input type="hidden" name={"#{@form.name}[#{:__force_change}]"} phx-debounce="0" />
 

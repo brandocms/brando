@@ -324,10 +324,17 @@ in the form, and **Start over** leaves you an empty one.
 
 **When a colleague deletes the block you are writing in**, a line over the form says who
 did it. **Put it back** brings the block back with what you had written, for everybody,
-until the deletion is saved. After that **Have a look** shows your text. **Discard**
+until the deletion is saved. After that **Have a look** shows your text. When the block
+had been saved before, there is nothing left to put the text in, and it is there to copy.
+**Discard**
 answers for that block alone, and it is not asked about again. The form says so
 too when a colleague saves without a row you had changes in, once you have nothing else
 unsaved.
+
+**What is on your screen and isn't saved** can be a colleague's: the status by the save
+button says whose, "Ann has unsaved changes". When the entry itself is deleted, a line under
+the form's bar says by whom. You can go on writing and save, and the entry is restored from
+the list's **Deleted** filter.
 
 A copy is yours alone. It opens only while you may edit the entry, and leaves
 out a field, language or row your form no longer lets you edit.

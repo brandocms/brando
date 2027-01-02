@@ -198,7 +198,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # The blocks a save refused. A block's own form has the errors of what this editor typed
   # in it, and a colleague can have made the change: they are shown from the store with
   # their errors, now and whenever they are again. Then the page goes to the first.
-  def update(%{event: "show_refused", uids: uids}, socket) do
+  def update(%{event: "show_refused", uids: uids, theirs: theirs}, socket) do
     fields = MapSet.new(uids, &{:field, &1})
 
     socket =
@@ -208,11 +208,12 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       |> update(:remote_refresh, &MapSet.union(&1, fields))
       |> flush_remote_refresh()
 
-    send_update(__MODULE__, id: socket.assigns.id, event: "refused_shown")
+    send_update(__MODULE__, id: socket.assigns.id, event: "refused_shown", theirs: theirs)
     {:ok, socket}
   end
 
-  def update(%{event: "refused_shown"}, socket), do: {:ok, push_event(socket, "b:scroll_to_first_error", %{})}
+  def update(%{event: "refused_shown", theirs: theirs}, socket),
+    do: {:ok, push_event(socket, "b:scroll_to_first_error", %{theirs: theirs})}
 
   # A root block's "Move up" / "Move down" (`Block.Events`, "move_block"):
   # the `reposition` a drag sends, so a locked source refuses it the same way.
@@ -663,6 +664,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       event: "block_inputs_taken",
       apart: apart |> Enum.reverse() |> Enum.map(&with_item(socket, &1))
     )
+
+    answers = TypedInput.answers(inputs, apart, &in_block?(socket, &1))
+    socket = push_event(socket, "b:recovery", %{id: socket.assigns.form_id, answers: answers})
 
     # Once each: a container is shown with all that was typed in it
     roots = Ops.changed_roots(shown, socket.assigns.block_ops, Enum.map(inputs, & &1.uid))
@@ -1579,8 +1583,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp handle_session_message(socket, %{kind: :rescued} = message) do
     socket = update(socket, :rescue_standby, &Map.delete(&1, message.group))
     here? = self() in Map.get(message, :present, [])
-    tell_rescued(message.ok?, self() in message.owners, message.orphan? and here?)
-    socket
+    own? = self() in message.owners
+    removed? = own? and not message.ok? and socket.assigns.source_locked
+    tell_rescued(message.ok?, own? and not removed?, message.orphan? and here?)
+    if removed?, do: tell_removed(socket, message.group), else: socket
   end
 
   defp handle_session_message(socket, _message), do: socket
@@ -1602,6 +1608,14 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   defp tell_deleted(socket, _message, _before), do: socket
+
+  # The same for a block the source of a translation hasn't any more, which goes for good.
+  # The session tells of it just before the block goes.
+  defp tell_removed(%{assigns: %{block_ops: ops, block_field: field}} = socket, uid) do
+    uids = [uid | Ops.descendants(ops, uid)]
+    say_deleted(socket, %{field: field, uids: uids, by: nil, text?: true, state: :saved, source?: true})
+    update(socket, :deleted_here, &[%{uids: uids} | &1])
+  end
 
   # Whoever brought it back, and however (`assign_ops/2`): there is nothing more to ask
   defp tell_back(%{assigns: %{deleted_here: [_ | _], block_ops: ops}} = socket),
@@ -2366,13 +2380,14 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   # A form reads a field from the changes, then from the params. A list or a map that
-  # is no change is left out, as its params are not what the field holds.
+  # is no change is left out, as its params are not what the field holds. Of a map that
+  # is one they can have more: what was taken out of it, or LiveView's `_unused_price`.
   defp invalid_params(%{errors: [_ | _] = errors, params: %{} = params, changes: changes}) do
     for {field, _error} <- errors,
         {:ok, value} <- [Map.fetch(params, to_string(field))],
         is_map_key(changes, field) or not (is_map(value) or is_list(value)),
         into: %{},
-        do: {to_string(field), value}
+        do: {to_string(field), if(is_non_struct_map(changes[field]), do: changes[field], else: value)}
   end
 
   defp invalid_params(_changeset), do: nil
@@ -2821,6 +2836,17 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       end
     else
       _ -> {[], :gone}
+    end
+  end
+
+  # Whether the block has what the page sent
+  defp in_block?(socket, %{uid: uid} = input) do
+    with {:ok, params} <- block_params(socket, uid),
+         {:ok, address, _path} <- PageInput.input_path(input.path, input.rows, params) do
+      value = with :error <- Ops.fetch_part(params, address), do: {:ok, nil}
+      TypedInput.shows?(elem(value, 1), input.value)
+    else
+      _gone -> false
     end
   end
 
@@ -3603,7 +3629,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp apply_block_op(socket, op, mode \\ :local)
 
   # A tab that does not edit changes nothing (`LiveView.Form.Tabs`): its
-  # inert blocks send no edits, and what comes anyway (a shortcut, a
+  # closed blocks send no edits, and what comes anyway (a shortcut, a
   # recovered form) is not applied.
   defp apply_block_op(%{assigns: %{tab_editing?: false}} = socket, op, _mode) do
     Logger.info(
@@ -4687,7 +4713,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       id={"#{@id}-wrapper"}
       phx-hook="Brando.BlockField"
       hidden={@hidden}
-      inert={!@tab_editing?}
+      data-closed={!@tab_editing?}
+      tabindex={!@tab_editing? && "-1"}
       class={["blocks-wrapper", @note_collection? && "footnote-storage", @source_locked && "is-source-locked"]}
       data-site={@site_key}
       data-block-field={"#{@form_name}[#{@block_field}]"}

@@ -527,14 +527,14 @@ defmodule BrandoAdmin.BlockSettlementTest do
       a = open(c.conn, c.article)
       a |> element("[data-testid=draft-notice] button", "Have a look") |> render_click()
       assert a |> element("[data-testid=draft-panel]") |> render() =~ "Written by Ann"
-      a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+      restore = "[data-testid=draft-panel] button[phx-click=draft_restore]"
 
       if unquote(saved?) do
-        # It has no place to go to, and stays
-        await(fn -> has_element?(a, "[data-testid=draft-notice]") or has_element?(a, ".draft-save-history") end)
-        assert [draft] = drafts(c.ann)
-        assert inspect(edits(draft)) =~ "Written by Ann"
+        # It has no place to go to
+        refute has_element?(a, restore)
+        assert has_element?(a, "[data-testid=draft-stays]")
       else
+        a |> element(restore) |> render_click()
         await(fn -> shown_text(a, "two") == "<p>Written by Ann</p>" end)
       end
     end
@@ -649,7 +649,7 @@ defmodule BrandoAdmin.BlockSettlementTest do
     end
   end
 
-  for answer <- ~w(draft_dismiss draft_restore) do
+  for answer <- ~w(draft_dismiss draft_discard) do
     test "an editor is asked about what they went on writing after #{answer}", c do
       type(c.a, "two", "<p>Written by Ann</p>")
       settle(c.a)

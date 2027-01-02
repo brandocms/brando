@@ -273,8 +273,32 @@
   }
 }
 
+/* A form that only shows the entry (`hooks/Form/closed.js`) looks as locked fields do */
+[data-closed] {
+  outline: none;
+
+  :is(input.text, textarea.text) {
+    background-color: var(--brando-surface-shaded);
+    color: var(--brando-muted);
+    box-shadow: none;
+  }
+
+  :is(button, input, textarea, select, label, .switch) {
+    cursor: default;
+  }
+
+  :is(button:not([data-form-tab], .form-tool-meta, .form-tool-schedule, .drawer-close-button), .switch, .multiselect) {
+    opacity: 0.6;
+  }
+
+  button.block-plus {
+    opacity: 0.3;
+    pointer-events: none;
+  }
+}
+
 /* Read-only rich text: the text on the locked surface, without the toolbar */
-.field-wrapper[data-locked] .tiptap-wrapper {
+:is(.field-wrapper[data-locked], [data-closed]) .tiptap-wrapper {
   background: var(--brando-surface-shaded);
 
   .tiptap-menu {
