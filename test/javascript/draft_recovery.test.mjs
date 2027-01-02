@@ -682,6 +682,24 @@ test('what is typed on in a text that is kept apart goes out once its editor pau
   }
 })
 
+test('the toolbar of a rich text, and the dialog for its links, are where one writes in it', async t => {
+  const button = {}
+  const dialog = { closest: selector => selector === '#tiptap-link-dialog' ? {} : null }
+  for (const [to, left] of [[button, false], [dialog, false], [{ closest: () => null }, true]]) {
+    const e = editor(t)
+    const text = focusedText(e, form('block', 'u1'), 'child_block[text]', true, { type: 'hidden', classList: { contains: name => name === 'tiptap-text' } })
+    const tiptap = { contains: el => el === text.el || el === button, dispatchEvent() {} }
+    const { closest } = text.el
+    text.el.closest = selector => selector === '[phx-hook="Brando.TipTap"]' ? tiptap : closest(selector)
+    e.type(text.el, '<p>Hers</p>')
+    text.stored()
+    text.draw('<p>His</p>')
+    document.activeElement = to
+    await e.blur(to)
+    assert.equal(text.el.value, left ? '<p>His</p>' : '<p>Hers</p>')
+  }
+})
+
 // Any other text goes on showing what was typed in it
 test('a rich text of the entry follows the server once it is stored, and no longer when it was kept apart', t => {
   const e = editor(t)

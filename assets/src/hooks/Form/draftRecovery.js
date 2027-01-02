@@ -207,8 +207,8 @@ export default function draftRecovery(hook) {
 
   // After what LiveView, or a card, does when an input is left
   const giveTheirs = () => setTimeout(() => { if (enabled()) giveBack(buffer.settled, showIn) })
-  const onLeave = () => {
-    leave()
+  const onLeave = ({ relatedTarget }) => {
+    leave(relatedTarget)
     giveTheirs()
   }
 

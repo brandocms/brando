@@ -11,12 +11,20 @@
 
 const theirs = new Map()
 
-export const inUse = input => (input.closest('[phx-hook="Brando.TipTap"]') || input).contains(document.activeElement)
+// Whether `el` is where one writes in `input`: of a rich text its toolbar too, and the dialog
+// for its links
+const writesIn = (input, el) => {
+  const editor = input.closest('[phx-hook="Brando.TipTap"]')
+  return editor ? editor.contains(el) || !!el?.closest?.('#tiptap-link-dialog') : input.contains(el)
+}
 
-// The input its editor is in, once they have typed in it. They have left it with the window too,
-// and when the connection is lost: it has the focus still when they are back.
+export const inUse = input => writesIn(input, document.activeElement)
+
+// The input its editor is in, once they have typed in it, until the focus goes elsewhere (`to`).
+// They have left it with the window too, and when the connection is lost: it has the focus
+// still when they are back.
 let typedIn = null
-export const leave = () => { typedIn = null }
+export const leave = to => { if (!typedIn || !to || !writesIn(typedIn, to)) typedIn = null }
 
 // An input whose text is its editor's has a mark, `data-own-text`. The server never sends it,
 // so the input loses it when it is drawn.
