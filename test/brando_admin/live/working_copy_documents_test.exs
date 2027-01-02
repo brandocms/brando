@@ -163,6 +163,9 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     {:boxes, "a container that comes back for one of its blocks has the others of the stored one",
      [{:ann, :save}, {:ann, :revision, 3}, {:ann, :type, 5, :heard}, {:bob, :open}, {:bob, :activate, 1}] ++
        [{:bob, :save}, {:ann, :save}]},
+    {:boxes, "it has them at once when the same save takes the one out and brings the other",
+     [{:ann, :close}, {:ann2, :open}, {:ann2, :save}, {:ann2, :revision, 2}, {:bob, :follow}, {:ann2, :save}] ++
+       [{:ann2, :revision, 3}, {:server, :answers}, {:bob, :type, 4, :heard}, {:ann2, :save}]},
     {:boxes, "what such a container has from the stored one is shown as it was saved last",
      [{:bob, :save, {:ann, :save, 1}}, {:ann, :activate, 1}, {:ann, :revision, 4}, {:source, :grows}] ++
        [{:bob, :type_on, {7, :grows}, :save}, {:bob, :save}]},

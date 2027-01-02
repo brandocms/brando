@@ -9,3 +9,5 @@
 - A text that somebody has typed and taken back no longer stays over the source's new one, or that of a revision that is activated, and is no longer stored over it by their next save.
 
 - What a recovery copy still has after you have restored it, such as a text in a row that is gone, is no longer lost when the connection to the other editors begins again while you type on in the same block.
+
+- A container block that is brought back in a working copy of a synchronized translation shows the blocks it has from the stored one at once, also when one save has put another container in the place of the one you typed in.
