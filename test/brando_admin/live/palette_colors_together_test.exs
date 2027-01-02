@@ -6,6 +6,7 @@ defmodule BrandoAdmin.PaletteColorsTogetherTest do
 
   import Brando.EditSessionEditors, only: [await: 1]
   import Brando.Test.Support, only: [put_test_env: 2]
+  import Brando.TransformerForms, only: [form_assigns: 2]
   import Ecto.Query, only: [where: 2]
 
   alias Brando.Content.Palette
@@ -22,7 +23,7 @@ defmodule BrandoAdmin.PaletteColorsTogetherTest do
     path = "/admin/config/content/palettes/update/#{palette.id}"
     {a, _} = live_form(conn, path, "palette_form")
     {b, _} = live_form(log_in_user(Phoenix.ConnTest.build_conn(), other), path, "palette_form")
-    %{palette: palette, a: a, b: b, path: path}
+    %{palette: palette, a: a, b: b, path: path, other: other}
   end
 
   defp target(view), do: with_target(view, cid_of(view, "#palette_form-el"))
@@ -80,6 +81,21 @@ defmodule BrandoAdmin.PaletteColorsTogetherTest do
     assert stored(c.palette) == ["Paper by A", "Sea by B, again"]
     {reopened, _} = live_form(c.conn, c.path, "palette_form")
     assert names(reopened) == ["Paper by A", "Sea by B, again"]
+  end
+
+  # Another one's save puts its stamp in the form, over the one from this editor's own
+  test "the last editor is the one who saved last, also when they take turns", c do
+    for {view, %{id: id}, name} <- [
+          {c.a, c.current_user, "First"},
+          {c.b, c.other, "Second"},
+          {c.a, c.current_user, "Third"}
+        ] do
+      rename(view, 0, name)
+      both(c, [name, "Paper", "Sea"])
+      save(view)
+      assert %{updated_by_id: ^id} = Repo.reload!(c.palette)
+      await(fn -> Enum.all?([c.a, c.b], &(form_assigns(&1, "palette_form").entry.updated_by_id == id)) end)
+    end
   end
 
   test "of two colors that hold the same, the one that is removed goes", c do
