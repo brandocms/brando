@@ -46,6 +46,7 @@ defmodule Brando.EntryDocument do
   alias Brando.Blueprint.Sensitive
   alias Brando.Captions
   alias Brando.Content.Block
+  alias Brando.Content.TableRow
   alias Brando.Content.Transfer.EntryCodec
   alias Brando.Content.Var
   alias Brando.Drafts.Params
@@ -243,7 +244,9 @@ defmodule Brando.EntryDocument do
   @doc """
   `entry` as a document holds it: without the records it refers to. A variable
   typed `html`, as before 0.55, is `rich_text`, and a gallery that wasn't loaded
-  where the record names none is `nil`. `withhold: true` as `encode/2`.
+  where the record names none is `nil`. Variables that had the key of another one
+  in their block or table row have the one that `brando_262` gave them.
+  `withhold: true` as `encode/2`.
   """
   @spec own(struct(), keyword()) :: struct()
   def own(%schema{} = record, opts \\ []), do: own(record, opts, shapes(schema, opts, %{}))
@@ -261,6 +264,7 @@ defmodule Brando.EntryDocument do
         |> Map.merge(for {name, key} <- shape.parents, names_none?(record, name, key), into: %{}, do: {name, nil})
         |> map_values(&own_value(&1, opts, shapes))
         |> name_collections(shape.collections)
+        |> name_repeated_keys()
         |> rename_html()
     end
   end
@@ -301,6 +305,12 @@ defmodule Brando.EntryDocument do
   defp own_value([%_{} | _] = rows, opts, shapes), do: Enum.map(rows, &own(&1, opts, shapes))
   defp own_value(%_{} = value, opts, shapes), do: own(value, opts, shapes)
   defp own_value(value, _opts, _shapes), do: value
+
+  # Of the variables with one key the last one prints, and keeps it
+  defp name_repeated_keys(%schema{vars: [_, _ | _] = vars} = record) when schema in [Block, TableRow],
+    do: %{record | vars: Brando.Content.VarGuard.own_keys(vars)}
+
+  defp name_repeated_keys(record), do: record
 
   defp rename_html(%Var{type: :html} = var), do: %{var | type: :rich_text}
   defp rename_html(record), do: record

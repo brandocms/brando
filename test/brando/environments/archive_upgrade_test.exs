@@ -722,6 +722,7 @@ defmodule Brando.Environments.ArchiveUpgradeTest do
 
   defp in_loop?({:for, _, args}), do: Enum.any?(args, &match?({:<-, _, [_, {:prefixes, _, []}]}, &1))
   defp in_loop?({:flush, _, []}), do: true
+  defp in_loop?({:=, _, [{_name, _, nil}, loop]}), do: in_loop?(loop)
   defp in_loop?(_statement), do: false
 
   test "the test-only migrator setting is not documented" do

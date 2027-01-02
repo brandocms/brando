@@ -8,7 +8,10 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
   # browser's (block-media-fields.spec.js, block-image-editor.spec.js).
   use Brando.LiveCase, async: true
 
+  import Ecto.Query, only: [from: 2]
+
   alias Brando.BlockMedia
+  alias Brando.Content.Var
   alias Brando.EditSessionEditors
   alias Brando.ProposalFixtures, as: Fixtures
 
@@ -199,24 +202,27 @@ defmodule BrandoAdmin.BlockMediaPersistenceTest do
       assert Enum.find(collected.vars, &(&1.key == "image")).image_id == image.id
     end
 
-    test "variables sharing a key keep their own picks through a stale sibling edit", c do
+    test "variables that share a key in their module keep their own picks through a stale sibling edit", c do
       {view, uri} = open_create(c)
 
       module =
         Fixtures.module!(c.current_user, "Repeated key", "{{ notes }}",
           vars: [
-            %{type: "image", key: "photo", label: "First"},
-            %{type: "image", key: "photo", label: "Second"},
-            %{type: "file", key: "photo", label: "Download"},
+            %{type: "image", key: "first", label: "First"},
+            %{type: "image", key: "second", label: "Second"},
+            %{type: "file", key: "document", label: "Download"},
             %{type: "string", key: "notes", label: "Notes", value: ""}
           ]
         )
 
+      # No save stores a module with two of one key now
+      Repo.update_all(from(v in Var, where: v.module_id == ^module.id and v.key != "notes"), set: [key: "photo"])
       uid = insert(view, module)
       before = form_params(render(view), "#entry_block_form-#{uid}")
       [first, second] = for _ <- 1..2, do: image!(c)
       file = file!(c)
-      [a, b, download] = view |> render() |> Floki.parse_document!() |> Floki.attribute(var_field("photo"), "id")
+      page = view |> render() |> Floki.parse_document!()
+      [a, b, download] = Enum.flat_map(~w(photo__3 photo__2 photo), &Floki.attribute(page, var_field(&1), "id"))
 
       for {id, event, asset} <- [{a, "select_image", first}, {b, "select_image", second}, {download, "select_file", file}] do
         view |> with_target(cid_of(view, "#" <> id)) |> render_click(event, %{"id" => to_string(asset.id)})

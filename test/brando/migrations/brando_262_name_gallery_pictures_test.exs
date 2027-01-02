@@ -10,6 +10,8 @@ defmodule Brando.Migrations.Brando262NameGalleryPicturesTest do
   @recovery "brando_261_add_entry_recovery.exs"
   @template "brando_262_name_gallery_pictures.exs"
   @tenant "tenant_pictures_staging"
+  @tables ~w(galleries_gallery_objects content_modules content_table_templates content_blocks content_table_rows
+    content_vars)
 
   defp column(schema), do: List.keyfind(column_definitions(schema, "galleries_gallery_objects"), "uid", 0)
 
@@ -17,7 +19,7 @@ defmodule Brando.Migrations.Brando262NameGalleryPicturesTest do
     expected = column("public")
     assert expected
     query!("ALTER TABLE galleries_gallery_objects DROP COLUMN uid")
-    create_environment(@tenant, ["galleries_gallery_objects"])
+    create_environment(@tenant, @tables)
 
     query!("""
     INSERT INTO "#{@tenant}".galleries_gallery_objects (config, sequence, inserted_at, updated_at)
@@ -48,6 +50,131 @@ defmodule Brando.Migrations.Brando262NameGalleryPicturesTest do
     roll_back.()
     refute column("public")
     refute table?("public", "entry_recovery_drafts")
+  end
+end
+
+defmodule Brando.Migrations.Brando262RepeatedKeysTest do
+  # Not async: the migration locks public.galleries_gallery_objects until the sandbox rolls back
+  use Brando.ConnCase
+
+  import Brando.MigrationTemplates
+  import Ecto.Query, only: [from: 2]
+  import ExUnit.CaptureLog
+
+  alias Brando.Content.Block
+  alias Brando.Content.BlockPreloads
+  alias Brando.Content.Blocks
+  alias Brando.Content.Module
+  alias Brando.Content.TableTemplate
+  alias Brando.Content.Var
+  alias Brando.Pages.Page
+  alias Brando.ProposalFixtures
+  alias Brando.Revisions
+  alias Brando.StoredVersions
+
+  @template "brando_262_name_gallery_pictures.exs"
+  @tenant "tenant_keys_staging"
+  @tables ~w(galleries_gallery_objects content_modules content_table_templates content_blocks content_table_rows
+    content_vars)
+  @liquid "<p>{{ it }} {{ it__2 }}</p>{% for row in block.table_rows %}<i>{{ row.name }} {{ row.vars[0].value }}</i>{% endfor %}"
+  @heex "<p>{@it} {@it__2}</p><i :for={row <- @block.table_rows}>{row.name} {hd(row.vars).value}</i>"
+
+  # A page with a block of a Liquid and of a HEEx module. Each has two variables `it` beside
+  # an `it__2`, and a table of a template with two columns `name`.
+  setup do
+    user = Brando.Factory.insert(:random_user)
+    template = Repo.insert!(%TableTemplate{uid: Brando.Utils.generate_uid(), name: "People"})
+    add_vars!(table_template_id: template.id, name: "first", name: "last")
+    page = Brando.Factory.insert(:page, creator: user)
+
+    modules =
+      for {type, code} <- [liquid: @liquid, heex: @heex] do
+        module = ProposalFixtures.module!(user, "Module #{type}", "-", table_template_id: template.id)
+        module = module |> Ecto.Changeset.change(type: type, code: code) |> Repo.update!()
+        add_vars!(module_id: module.id, it: "first", it__2: "other", it: "last")
+
+        {:ok, block} =
+          module.id |> Blocks.build_module_block(user.id, nil, to_string(Page.Blocks), :module) |> Repo.insert()
+
+        row = Repo.insert!(%Brando.Content.TableRow{block_id: block.id, sequence: 0, sync_uid: Ecto.UUID.generate()})
+        add_vars!(table_row_id: row.id, name: "first cell", name: "last cell")
+        # Two of one key get names as they are stored now
+        Repo.update_all(from(v in Var, where: v.block_id == ^block.id and v.key == "it__3"), set: [key: "it"])
+        Repo.insert!(%Page.Blocks{entry_id: page.id, block_id: block.id, sequence: 0})
+        module
+      end
+
+    [page: page, modules: modules, template: template, user: user]
+  end
+
+  defp add_vars!([owner | vars]) do
+    for {{key, value}, place} <- Enum.with_index(vars) do
+      var = %Var{type: :string, key: to_string(key), label: %{"en" => "It"}, value: value, sequence: place}
+      Repo.insert!(struct!(var, [owner]))
+    end
+  end
+
+  defp load(page) do
+    Page
+    |> Repo.get!(page.id)
+    |> Repo.preload(BlockPreloads.for_schema(Page))
+    |> Map.update!(:entry_blocks, &Enum.sort_by(&1, fn %{id: id} -> id end))
+  end
+
+  defp html(page) do
+    page = load(page)
+    for %{block: %{module_id: id}} = block <- page.entry_blocks, do: {id, Brando.Villain.parse([block], page)}
+  end
+
+  defp named(vars), do: Enum.map(vars, &{&1.key, &1.value})
+  defp named(schema, prefix), do: schema |> Repo.all(prefix: prefix) |> Repo.preload(:vars) |> Enum.map(&named(&1.vars))
+
+  test "of the variables with one key the last one keeps it in every environment, and what prints is the same", c do
+    create_environment(@tenant)
+    copy_tables("public", @tenant, @tables, true)
+    before = html(c.page)
+    assert [{_, html}, {_, html}] = for({id, html} <- before, do: {id, String.replace(html, ~r/<!--.*?-->/s, "")})
+    assert html =~ "<p>last other</p>"
+    assert html =~ "<i>last cell first cell</i>"
+
+    # The test config logs errors only
+    migration = Brando.Repo.Migrations.Brando262NameGalleryPictures
+    Logger.put_module_level(migration, :warning)
+    on_exit(fn -> Logger.delete_module_level(migration) end)
+    log = capture_log(fn -> up(@template) end)
+
+    for schema <- ["public", @tenant] do
+      assert [same, same] = named(Module, schema)
+      assert same == [{"it__3", "first"}, {"it__2", "other"}, {"it", "last"}]
+      assert named(Block, schema) == [same, same]
+      assert named(TableTemplate, schema) == [[{"name__2", "first"}, {"name", "last"}]]
+
+      assert named(Brando.Content.TableRow, schema) ==
+               List.duplicate([{"name__2", "first cell"}, {"name", "last cell"}], 2)
+
+      assert log =~ "[brando_262] #{schema}: gave 7 variables a key of their own."
+    end
+
+    # Its own, its block's and its table's
+    for module <- c.modules, do: assert(log =~ "module #{module.id} (Module #{module.type}): 3, now it__3, name__2")
+    assert log =~ "table template #{c.template.id} (People): 1, now name__2"
+    assert html(c.page) == before
+
+    assert capture_log(fn -> up(@template) end) == ""
+    assert [[{"it__3", "first"} | _] | _] = named(Module, @tenant)
+  end
+
+  test "a revision from before goes in the same fields", c do
+    StoredVersions.revision!(load(c.page), 7)
+    up(@template)
+    Repo.update_all(Var, set: [value: "since"])
+    {:ok, _} = Revisions.set_entry_to_revision(Page, c.page.id, 7, c.user)
+
+    for %{block: block} <- load(c.page).entry_blocks do
+      assert named(block.vars) == [{"it__3", "first"}, {"it__2", "other"}, {"it", "last"}]
+      assert [%{vars: cells}] = block.table_rows
+      assert named(cells) == [{"name__2", "first cell"}, {"name", "last cell"}]
+    end
   end
 end
 

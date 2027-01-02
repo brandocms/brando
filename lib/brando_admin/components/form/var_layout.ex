@@ -87,7 +87,12 @@ defmodule BrandoAdmin.Components.Form.VarLayout do
         sequence: Changeset.get_field(var_form.source, :sequence) || 0
       }
     end)
+    |> Enum.map_reduce([], &{Map.put(&1, :preview, preview_name(&1, &2)), [&1.key | &2]})
+    |> elem(0)
   end
+
+  # The key is the one of another variable until its author has written another
+  defp preview_name(%{key: key, index: index}, taken), do: if(key in taken, do: "#{key}--#{index}", else: key)
 
   # A var with no key cannot be addressed by the canvas — it is mid-creation and
   # will appear as soon as it is named.
@@ -250,7 +255,7 @@ defmodule BrandoAdmin.Components.Form.VarLayout do
                   <.live_component
                     :for={entry <- row}
                     module={RenderVar}
-                    id={"#{@id}-preview-#{@surface}-#{entry.key}"}
+                    id={"#{@id}-preview-#{@surface}-#{entry.preview}"}
                     var={preview_form(entry.form)}
                     render={:all}
                   />

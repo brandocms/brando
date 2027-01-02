@@ -19,6 +19,7 @@ defmodule Brando.Content.Blocks do
   alias Brando.Content.RenderState
   alias Brando.Content.Var
   alias Brando.Content.Var.FollowLinkDefault
+  alias Brando.Content.VarGuard
   alias Brando.Repo
   alias Brando.RichText
   alias Brando.Tracing
@@ -85,7 +86,7 @@ defmodule Brando.Content.Blocks do
       block_identifiers: [],
       table_rows: []
     })
-    |> Changeset.put_assoc(:vars, remove_pk_from_vars(module.vars))
+    |> Changeset.put_assoc(:vars, module.vars |> remove_pk_from_vars() |> VarGuard.own_keys())
     |> Changeset.put_assoc(:refs, new_module_refs(module.refs))
     |> Map.put(:action, :insert)
   end
@@ -2074,15 +2075,10 @@ defmodule Brando.Content.Blocks do
         preload: [:vars, refs: Ref.preloads()]
       })
 
-    {:ok, blocks} =
-      Content.list_blocks(%{
-        filter: %{module_id: module_id},
-        preload: [:vars, refs: Ref.preloads()]
-      })
+    block_ids = list_block_ids_using_module(module_id)
+    Tracing.set_attributes(%{"brando.block_count": length(block_ids)})
 
-    Tracing.set_attributes(%{"brando.block_count": length(blocks)})
-
-    sync_loaded_blocks(blocks, module)
+    sync_blocks_to(block_ids, module)
   end
 
   @doc """
@@ -2123,7 +2119,7 @@ defmodule Brando.Content.Blocks do
 
     new_refs = current_refs ++ missing_refs
 
-    module_vars = module.vars || []
+    module_vars = VarGuard.own_keys(module.vars || [])
     module_var_keys = Enum.map(module_vars, & &1.key)
 
     current_vars = Changeset.get_assoc(changeset, :vars)
@@ -2251,14 +2247,13 @@ defmodule Brando.Content.Blocks do
   defp sync_source(module_id, :shared),
     do: Brando.Content.SharedLibrary.get_for_current_tenant(:module, module_id, :shared)
 
+  # The blocks are read once they are locked: another save can be giving one of them the
+  # variable this one would add. Rows that refer to a block don't wait for this lock.
   defp sync_blocks_to(block_ids, module) do
-    {:ok, blocks} =
-      Content.list_blocks(%{
-        filter: %{ids: block_ids},
-        preload: [:vars, refs: Ref.preloads()]
-      })
-
-    sync_loaded_blocks(blocks, module)
+    locked = from(b in Block, where: b.id in ^block_ids, order_by: b.id, lock: "FOR NO KEY UPDATE")
+    blocks = from(b in locked, preload: [:vars, refs: ^Ref.preloads()])
+    {:ok, synced} = Repo.transaction(fn -> blocks |> Repo.all() |> sync_loaded_blocks(module) end)
+    synced
   end
 
   # A template change can require a render even when Repo.update has nothing to write.
@@ -2291,29 +2286,38 @@ defmodule Brando.Content.Blocks do
   (moved, say), a new block (written as it was built), and one whose version
   the save sets itself (a revision's working copy restores the revision's).
 
-  Run it in the save's transaction, after authorization. A save that writes
-  no block runs no query; one that does reads the written blocks' stamps,
-  refs and vars in a query each. The changeset comes back unchanged when no
-  written block is stale.
+  Run it in the save's transaction, after authorization and with the entry
+  locked. It locks every saved block that the save changes, moves or deletes,
+  which takes a query when there is one. The refs and vars of the written blocks
+  are read in a query each. The changeset comes back unchanged when no written
+  block is stale.
   """
   @spec sync_written_blocks(changeset) :: changeset
   def sync_written_blocks(%Changeset{data: %schema{}} = changeset) do
     fields = written_block_fields(schema, changeset)
+    versions = lock_written_blocks(changeset)
 
-    written =
-      for field <- fields,
-          entry_block <- Changeset.get_change(changeset, field),
-          block <- written_blocks(Changeset.get_change(entry_block, :block)),
-          do: block
-
-    with [_ | _] <- written,
-         saved = saved_rows(written),
+    with [_ | _] = written <- changeset |> written_roots() |> Enum.flat_map(&written_blocks/1),
+         saved = saved_rows(written, versions),
          [_ | _] <- Enum.filter(written, &stale?(&1, saved)) do
       sync = &sync_stale(&1, saved)
       Enum.reduce(fields, changeset, &update_entry_blocks(&2, &1, sync))
     else
       _ -> changeset
     end
+  end
+
+  @doc """
+  Locks the saved blocks that `changeset`, of an entry, changes, moves or deletes, by their
+  IDs, as whatever writes many of them does. Gives the module version each of them is at.
+  """
+  @spec lock_written_blocks(changeset) :: %{optional(integer()) => integer() | nil}
+  def lock_written_blocks(changeset), do: changeset |> written_roots() |> Enum.flat_map(&saved_ids/1) |> lock_blocks()
+
+  defp written_roots(%Changeset{data: %schema{}} = changeset) do
+    for field <- written_block_fields(schema, changeset),
+        entry_block <- Changeset.get_change(changeset, field),
+        do: Changeset.get_change(entry_block, :block)
   end
 
   defp written_block_fields(schema, changeset) do
@@ -2344,16 +2348,38 @@ defmodule Brando.Content.Blocks do
 
   defp written?(_block), do: false
 
+  # The ids of the saved blocks that the save changes, moves or deletes, with those in them
+  defp saved_ids(%Changeset{action: action, data: block}) when action in [:replace, :delete], do: saved_ids(block)
+
+  defp saved_ids(%Changeset{data: %{id: id}, changes: changes}) when changes != %{},
+    do: [id | changes |> Map.get(:children, []) |> Enum.flat_map(&saved_ids/1)]
+
+  defp saved_ids(%Block{id: id, children: children}),
+    do: [id | if(is_list(children), do: Enum.flat_map(children, &saved_ids/1), else: [])]
+
+  defp saved_ids(_unchanged), do: []
+
+  # Locked for the same reason as in `sync_blocks_to/2`, and in the same order
+  defp lock_blocks(ids) do
+    case Enum.reject(ids, &is_nil/1) do
+      [] ->
+        %{}
+
+      ids ->
+        locked = from(b in Block, where: b.id in ^ids, order_by: b.id, lock: "FOR NO KEY UPDATE")
+        Map.new(Repo.all(from(b in locked, select: {b.id, b.module_version})))
+    end
+  end
+
   # The written blocks as they are saved now, by id
-  defp saved_rows(blocks) do
+  defp saved_rows(blocks, versions) do
     ids = Enum.map(blocks, & &1.data.id)
-    stamps = Repo.all(from(b in Block, where: b.id in ^ids, select: {b.id, b.module_version}))
     refs = Repo.all(from(r in Ref, where: r.block_id in ^ids, order_by: [asc: :sequence, asc: :id]))
     vars = Repo.all(from(v in Var, where: v.block_id in ^ids, order_by: [asc: :sequence, asc: :id]))
     refs = Enum.group_by(refs, & &1.block_id)
     vars = Enum.group_by(vars, & &1.block_id)
 
-    Map.new(stamps, fn {id, version} ->
+    Map.new(versions, fn {id, version} ->
       {id, %{module_version: version, refs: Map.get(refs, id, []), vars: Map.get(vars, id, [])}}
     end)
   end
@@ -2484,10 +2510,10 @@ defmodule Brando.Content.Blocks do
   defp put_data_edits(%Changeset{data: %Ref{data: saved}} = ref, edits),
     do: Changeset.put_change(ref, :data, %{saved | data: struct(saved.data, edits)})
 
-  # A module save migrates every block that uses it, one write at a time and
-  # outside a transaction. A block that fails keeps its old data and its old
-  # `module_version`, so it stays behind the module and shows up in
-  # `list_stale_block_ids/2` — a visible queue rather than silent mixed state.
+  # A module save migrates every block that uses it, one write at a time. A
+  # block that fails keeps its old data and its old `module_version`, so it
+  # stays behind the module and shows up in `list_stale_block_ids/2` — a
+  # visible queue rather than silent mixed state.
   defp log_failed_sync(block, module, changeset, acc) do
     require Logger
 

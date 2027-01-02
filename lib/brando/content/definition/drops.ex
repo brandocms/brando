@@ -184,6 +184,7 @@ defmodule Brando.Content.Definition.Drops do
   # locks them: no child is added to a slot while its ref goes
   defp lock!(module, keys) do
     ids = from(b in holders(module, keys), select: b.id)
+    ids |> Repo.all() |> BlockMoves.lock_entries()
 
     Repo.all(
       from(b in Block,
@@ -468,6 +469,7 @@ defmodule Brando.Content.Definition.Drops do
 
   defp verdicts(stored, modules) do
     block_ids = stored |> Enum.map(& &1.block_id) |> Enum.uniq()
+    BlockMoves.lock_entries(block_ids)
 
     blocks =
       from(b in Block,
