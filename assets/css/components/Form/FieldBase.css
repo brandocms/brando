@@ -287,7 +287,7 @@
     cursor: default;
   }
 
-  :is(button:not([data-form-tab], .drawer-close-button), .switch, .multiselect) {
+  :is(button:not([data-form-tab], .form-tool-meta, .form-tool-schedule, .drawer-close-button), .switch, .multiselect) {
     opacity: 0.6;
   }
 

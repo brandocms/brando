@@ -86,7 +86,11 @@ test('an entry form is closed, with what was typed, when its editor may change n
       sockets.push(socket)
       socket.connectToServer()
     })
-    await page.goto('/admin/pages/update/1')
+    // By a link, as LiveView goes back in the page then
+    await page.goto('/admin/pages')
+    await syncLV(page)
+    await page.locator('a[href="/admin/pages/update/1"]').first().click()
+    await expect(page).toHaveURL('/admin/pages/update/1')
     await syncLV(page)
     const title = page.getByLabel('Title', { exact: true })
     await title.fill('Typed before the demotion')
@@ -119,8 +123,96 @@ test('an entry form is closed, with what was typed, when its editor may change n
     await expect(page.locator('.toast')).toHaveCount(0)
 
     page.on('dialog', dialog => dialog.accept())
+    await page.goBack()
+    await expect(page.locator('.list-row').first()).toBeVisible()
+    await expect(page).toHaveURL('/admin/pages')
+  } finally {
+    await context.close()
+  }
+})
+
+// The text in it is the form's too, and the drawer needs no answer to open and close
+test('a closed form keeps the drawer one was writing in', async ({ browser, sandboxUserAgent }) => {
+  const { user, context, page } = await signedIn(browser, sandboxUserAgent, 'editor')
+
+  try {
+    await page.goto('/admin/pages/update/1')
+    await syncLV(page)
+    const meta = page.locator('[id$="-meta-drawer"]')
+    const description = meta.locator('textarea[name="page[meta_description]"]')
+    await page.locator('.form-tool-meta').click()
+    await description.fill('Written in the drawer')
+    await syncLV(page)
+
+    await fixture(sandboxUserAgent, 'set-role', { id: user.id, role: 'user' })
+    await expect(page.getByTestId('closed-notice')).toBeAttached()
+    await expect(description).toBeVisible()
+    await meta.locator('.drawer-close-button').click()
+    await expect(meta).toBeHidden()
+    await page.locator('.form-tool-meta').click()
+    await expect(description).toHaveValue('Written in the drawer')
+    await description.click()
+    await page.keyboard.type('gas')
+    await expect(description).toHaveValue('Written in the drawer')
+
+    // It is asked before one leaves, when the text is stored nowhere else
+    page.on('dialog', dialog => dialog.accept())
+    await meta.locator('.drawer-close-button').click()
     await page.getByRole('link', { name: 'Pages & Sections' }).click()
     await expect(page).toHaveURL('/admin/pages')
+  } finally {
+    await context.close()
+  }
+})
+
+// A push that comes as the process ends is never answered, and after 30 seconds LiveView
+// loads the page anew for it
+test('a letter on its way as a form is closed brings no other page', async ({ browser, sandboxUserAgent }) => {
+  const { user, context, page } = await signedIn(browser, sandboxUserAgent, 'editor')
+
+  try {
+    const lost = []
+    let losing = false
+    await page.routeWebSocket(/\/live\/websocket/, socket => {
+      const server = socket.connectToServer()
+      socket.onMessage(message => {
+        if (losing && String(message).includes('"event"')) lost.push(message)
+        else server.send(message)
+      })
+    })
+    await page.clock.install()
+    await page.goto('/admin/pages/update/1')
+    await syncLV(page)
+    const title = page.getByLabel('Title', { exact: true })
+    losing = true
+    await title.pressSequentially('x')
+    await expect.poll(() => lost.length).toBeGreaterThan(0)
+
+    await fixture(sandboxUserAgent, 'set-role', { id: user.id, role: 'user' })
+    await expect(page.getByTestId('closed-notice')).toBeVisible()
+    await page.evaluate(() => { window.staleAuthorityMarker = true })
+    // LiveView waits 30 seconds for the answer, and then up to 10 before it loads the page
+    await page.clock.runFor(31000)
+    await page.clock.runFor(11000)
+    expect(await page.evaluate(() => window.staleAuthorityMarker)).toBe(true)
+    await expect(page.getByTestId('closed-notice')).toBeVisible()
+  } finally {
+    await context.close()
+  }
+})
+
+// Its panels are changed by the server, which has nobody to ask
+test("a module's form that is closed shows all its panels", async ({ browser, sandboxUserAgent }) => {
+  const { user, context, page } = await signedIn(browser, sandboxUserAgent, 'superuser')
+
+  try {
+    await page.goto('/admin/config/content/modules/update/1')
+    await syncLV(page)
+    const panels = page.locator('.module-panel')
+    await expect(panels.filter({ visible: true })).toHaveCount(1)
+    await fixture(sandboxUserAgent, 'set-role', { id: user.id, role: 'editor' })
+    await expect(page.getByTestId('closed-notice')).toBeVisible()
+    await expect(panels.filter({ visible: true })).toHaveCount(await panels.count())
   } finally {
     await context.close()
   }
