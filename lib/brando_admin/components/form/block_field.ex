@@ -1692,7 +1692,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
          else: reload_entry_blocks(socket)
 
     new_rows = rows_by_uid(socket.assigns.entry_blocks)
-    rewritten = for {uid, row} <- new_rows, Map.has_key?(old_rows, uid), old_rows[uid] != row, do: uid
+    rewritten = for {uid, %{} = was} <- old_rows, row = new_rows[uid], anywhere(was) != anywhere(row), do: uid
     {replica, displayed} = Replica.reset(replica, message)
 
     socket
@@ -1704,6 +1704,10 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   defp rows_by_uid(entry_blocks), do: Map.new(entry_blocks || [], &{&1.block.uid, &1})
+
+  # A root's row without the number of its place, and when that was written. Neither is
+  # shown (`holds_persisted?/2`), and one block that comes in gives all after it another.
+  defp anywhere(%{block: block} = row), do: %{row | sequence: nil, block: %{block | sequence: nil, updated_at: nil}}
 
   # Unsaved work on a block that another write removed cannot be carried
   # onto the new rows. It comes back as a new block, with its changes, so
@@ -3992,12 +3996,17 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   #     mounted form is still its seed form. An edited root keeps a form
   #     rebased on pre-save data even when its values were saved verbatim.
   #   * The row it was seeded from snapshots equal to the reloaded row — ids,
-  #     sequence, children, vars and refs included. A form whose data is a
-  #     stale row (a reorder shifted its sequence, a child got an id) is not
-  #     the saved entry, even where that difference is ignored at save time.
+  #     children, vars and refs included. A form whose data is a stale row (a
+  #     child got an id) is not the saved entry, even where that difference is
+  #     ignored at save time.
   #   * What the editor would save for it — the store's materialization cast
   #     onto the seeded row, exactly what the save cast — equals it too. That
   #     catches structure the editor shows but the save did not persist.
+  #
+  # The number a root has for its place is no part of it. A block's place is its
+  # `list_index`, and the store's where it is saved: nothing reads the number in the
+  # form, which keeps the one it was drawn with. A block that was put in at the top
+  # had all the others drawn again, 803 KB at 115 roots.
   defp holds_persisted?(socket, form) do
     alias Brando.Drafts.Params
 
@@ -4008,16 +4017,19 @@ defmodule BrandoAdmin.Components.Form.BlockField do
            socket.assigns.seed_forms[uid] || socket.assigns.drawn_forms[uid],
          :persisted <- Map.get(ops.statuses, uid),
          false <- Enum.any?([uid | Ops.descendants(ops, uid)], &Map.has_key?(ops.diffs, &1)),
-         saved = Params.snapshot(form.source),
-         true <- Params.snapshot(seed) == saved,
+         saved = without_place(Params.snapshot(form.source)),
+         true <- without_place(Params.snapshot(seed)) == saved,
          true <- uid in ops.order do
       params = root_params(socket, ops, uid)
       held = socket.assigns.block_module.changeset(seeded_row, params, socket.assigns.current_user.id, true)
-      Params.snapshot(held) == saved
+      without_place(Params.snapshot(held)) == saved
     else
       _ -> false
     end
   end
+
+  defp without_place(%{"block" => block} = root),
+    do: %{root | "block" => Map.delete(block, "sequence")} |> Map.delete("sequence")
 
   # Capture the doomed subtree for undo BEFORE the delete tears it down.
   # Local deletes only — the deleting editor gets the undo toast; the restore

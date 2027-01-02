@@ -281,6 +281,41 @@ defmodule BrandoAdmin.BlocksInTurnTest do
     end
   end
 
+  # A place is a number in the saved row, which no block shows from its form
+  test "a save sends no form of a block for its place, here or on a colleague's page, and neither does the next", c do
+    roots!(c, named(c, 1..3))
+    views = [view, colleague] = [open(c), c |> colleague() |> open()]
+    click(view, "b3", "duplicate_block")
+    [new] = order(view) -- names(1..3)
+    drag(view, new, 3, 0)
+    await(fn -> order(colleague) == [new | names(1..3)] end)
+    assert sent_by_save(view, views) == [[new], [new]]
+
+    type(view, "b2", "Changed")
+    await(fn -> typed(colleague, "b2") == "Changed" end)
+    assert sent_by_save(view, views) == [["b2"], ["b2"]]
+
+    drag(view, "b3", 3, 0)
+    await(fn -> order(colleague) == ["b3", new, "b1", "b2"] end)
+    assert sent_by_save(view, views) == [[], []]
+
+    type(colleague, "b1", "Theirs")
+    await(fn -> typed(view, "b1") == "Theirs" end)
+    # A page's own save sends what it has had from others since it was opened, too
+    assert [["b1"], own] = sent_by_save(colleague, views)
+    assert Enum.sort(own) == Enum.sort([new, "b1", "b2"])
+
+    rows = Brando.EditSessionEditors.rows(c.page)
+
+    assert for(%{block: block} = row <- rows, do: {row.sequence, block.sequence, block.uid, hd(block.vars).value}) ==
+             [{0, 0, "b3", "3"}, {1, 1, new, "3"}, {2, 2, "b1", "Theirs"}, {3, 3, "b2", "Changed"}]
+
+    for page <- views do
+      assert order(page) == ["b3", new, "b1", "b2"]
+      assert all_typed(page) == %{"b3" => "3", new => "3", "b1" => "Theirs", "b2" => "Changed"}
+    end
+  end
+
   ## The page
 
   # It says that it asks for blocks, as the script does
@@ -393,6 +428,14 @@ defmodule BrandoAdmin.BlocksInTurnTest do
     drawn = count_drawn(view)
     fun.()
     for {uid, times} <- drawn.(), _time <- 1..times, do: uid
+  end
+
+  # The blocks whose form each of `views` is sent when one of them saves and stays
+  defp sent_by_save(saves, views) do
+    drawn = Enum.map(views, &count_drawn/1)
+    save_and_stay(saves)
+    for view <- views, do: refresh(view)
+    for count <- drawn, do: Map.keys(count.())
   end
 
   defp diffs(c) do
