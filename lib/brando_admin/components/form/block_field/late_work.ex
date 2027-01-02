@@ -422,7 +422,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
   defp list_unseen?({uid, part}, had, mine, %{saved_as: {_was, saved}} = ctx) do
     key = List.last(part)
     [shown, saved, loaded] = for blocks <- [ctx.shown, saved, ctx.loaded], do: rows_of(blocks[uid], part)
-    gone = without(had ++ loaded, mine, key)
+    gone = without(had ++ without(loaded, had, key), mine, key)
 
     (Ops.moved?(had, shown, key) and Ops.moved?(had, mine, key)) or
       same_ref?(without(shown, had, key), without(mine, had, key), key) or
