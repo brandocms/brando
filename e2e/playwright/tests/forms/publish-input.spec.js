@@ -275,6 +275,36 @@ test('a global set keeps the media picked and a switch changed before the picker
   await shown()
 })
 
+// LiveView's own (`keepAnswered` in assets/src/initializeLiveSocket.js)
+test('an input that is answered before its form is done loading', async ({ page }) => {
+  const socket = await replies(page)
+  await factory(page, 'Brando.Sites.GlobalSet', {
+    label: 'Switches', key: 'switches', language: 'en',
+    vars: ['one', 'two', 'three'].map((key, sequence) => ({ type: 'boolean', key, label: key, sequence, value_boolean: false })),
+  })
+  await page.goto('/admin/globals')
+  await syncLV(page)
+  const switches = page.locator('.global-tabs .slider')
+  await switches.nth(2).click()
+  await syncLV(page)
+
+  // The save's answer draws the form while the first switch and the form wait for theirs,
+  // and the second switch holds the form on when the first is answered
+  socket.hold()
+  const saved = socket.sent(frame => frame.includes('"submit"'))
+  await page.locator('.global-save-actions').getByRole('button', { name: 'Lagre', exact: true }).click()
+  await saved
+  for (const n of [0, 1]) {
+    const switched = socket.sent(frame => frame.includes('"validate"'))
+    await switches.nth(n).click()
+    await switched
+  }
+  socket.release()
+  await expect(page.locator('.global-tabs input:checked')).toHaveCount(3)
+  await expect(page.locator('.global-tabs [data-phx-ref-lock]')).toHaveCount(0)
+  await expect(page.locator('.global-tabs [data-phx-ref-loading]')).toHaveCount(0)
+})
+
 test('select and media choices reach the form and the open preview', async ({ page }) => {
   const fileTarget = 'file:E2eProject.Projects.Project:cover_file'
   const choices = [
