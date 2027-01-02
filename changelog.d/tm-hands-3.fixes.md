@@ -1,1 +1,3 @@
 - Opening a text in a block with "Edit text", or with a click below its last line, puts the cursor after the last word. It was before the first one. So does writing on with AI from a text that isn't open.
+
+- The buttons of the panel with unsaved changes ("Bring it back", "Discard") stay in sight at its bottom when the text in it is long.
