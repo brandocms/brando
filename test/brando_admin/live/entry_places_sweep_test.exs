@@ -610,7 +610,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   end
 
   defp behind(w, who, tab, _html, was, {:type, :picture, n}) do
-    with {_, _, _} <- thing(was, :picture, n), do: type(w, who, tab, was, :picture, n)
+    with {_, _, _} <- thing(was, :picture, n), do: type(w, who, tab, was, :picture, n, behind: true)
   end
 
   defp behind(w, _who, tab, html, was, {:take_out, place, n}) do
@@ -642,7 +642,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
 
     tab =
       if place == :picture do
-        EntryPlaces.type(tab.view, place, index, text)
+        EntryPlaces.type(tab.view, place, index, text, if(opts[:behind], do: tab.html))
         EditorTab.blur(tab)
       else
         tab = if opts[:behind], do: tab, else: come_to(w, tab, doc, place, n)
@@ -656,7 +656,8 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   defp typed_over(w, who, {place, _id} = at, text, drawn) do
     shown = shown(w, who, at, drawn)
     w = let_go(w, who, at)
-    w = put_in(w.focus[who], {at, text})
+    # A picture's popover is closed by then
+    w = if place == :picture, do: %{w | focus: Map.delete(w.focus, who)}, else: put_in(w.focus[who], {at, text})
     now = if there?(w.doc, at), do: text(w.doc, at)
 
     cond do
@@ -666,9 +667,9 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
     end
   end
 
-  # Whether the page says what was typed over there. A picture's text has a script of its own,
-  # which doesn't, and a text they share has what both of them type.
-  defp says?(w, place), do: place != :picture and not shared?(w, place)
+  # Whether the page says what was typed over there. A text they share has what both of them
+  # type.
+  defp says?(w, place), do: not shared?(w, place)
 
   defp a_text(w, who, place) do
     text = "#{who} #{String.pad_leading("#{w.n}", 3, "0")}"

@@ -320,7 +320,7 @@ defmodule BrandoAdmin.Components.Form.Block do
     new_refs = Enum.reduce(refs, [], &collect_ref_data_update(&1, &2, ref_name, ref_data, params, socket.assigns))
 
     socket
-    |> assign_refs(new_refs, render_live_preview_block?(socket) && !media_ref? && !whole?)
+    |> assign_refs(new_refs, render_live_preview_block?(socket) && !media_ref? && !whole?, params[:typed])
     |> maybe_reload_or_update_live_preview(media_ref?, whole?)
     |> then(&{:ok, &1})
   end
@@ -539,7 +539,8 @@ defmodule BrandoAdmin.Components.Form.Block do
   end
 
   # The block's form with `refs`, and with its preview HTML when asked for
-  defp assign_refs(%{assigns: assigns} = socket, refs, render_html?) do
+  # `typed` is what a picture's popover says of the text in it, as an input would
+  defp assign_refs(%{assigns: assigns} = socket, refs, render_html?, typed \\ nil) do
     %{form: %{source: changeset}, belongs_to: belongs_to, entry: entry} = assigns
     %{has_vars?: has_vars?, has_table_rows?: has_table_rows?} = assigns
 
@@ -551,7 +552,9 @@ defmodule BrandoAdmin.Components.Form.Block do
         do: render_and_update_entry_block_changeset(changeset, entry, has_vars?, has_table_rows?, render_html?),
         else: render_and_update_block_changeset(changeset, entry, has_vars?, has_table_rows?, render_html?)
 
-    assign_block_form(socket, build_form_from_changeset(changeset, assigns.uid, belongs_to))
+    typed = typed && Map.put(typed, "form", assigns.uid)
+    stamp = typed && Events.stamp(%{"__entry_operation" => typed["stamp"], "typed" => [typed]})
+    assign_block_form(socket, build_form_from_changeset(changeset, assigns.uid, belongs_to), stamp: stamp)
   end
 
   # Shows a change the store already holds: assigned directly, with no op

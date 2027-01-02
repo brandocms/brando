@@ -93,10 +93,13 @@ export default () => ({
     return this.el.querySelector('.tiptap-text')?.value || ''
   },
 
+  // With what an input says of what is typed in it (`says` in Presence/unstored.js), for the
+  // server to see whether a colleague has another text there
   save() {
     let params = {}
     try { params = JSON.parse(this.el.dataset.params || '{}') } catch { params = {} }
-    this.pushEventTo(this.el, this.el.dataset.saveEvent, { ...params, value: this.value() })
+    const typed = { value: this.value(), was: this._drawn, stamp: `${crypto.randomUUID?.()}:1` }
+    this.pushEventTo(this.el, this.el.dataset.saveEvent, { ...params, ...typed })
   },
 
   // Only Cancel drops what is typed

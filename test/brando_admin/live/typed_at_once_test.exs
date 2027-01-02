@@ -142,6 +142,48 @@ defmodule BrandoAdmin.TypedAtOnceTest do
     end
   end
 
+  # Opens the popover of the first picture's text. Returns what its script does with one that
+  # is typed there (`hooks/GalleryTextEditor`).
+  defp popover(%{view: view}, place) do
+    {within, kind} =
+      if place == :picture, do: {"#article_photos-gallery-upload-trigger", "alt"}, else: {"#block-album", "caption"}
+
+    view |> element("#{within} .gallery-object:nth-of-type(1) .gallery-tile-icon[phx-click*=#{kind}]") |> render_click()
+    [editor] = view |> render() |> Floki.parse_document!() |> Floki.find("#{within} .gallery-text-editor")
+    [save, params] = for name <- ~w(save-event params), do: editor |> Floki.attribute("data-#{name}") |> hd()
+    was = Floki.text(Floki.find(editor, "textarea")) <> Enum.join(Floki.attribute(editor, ".tiptap-text", "value"))
+
+    fn text ->
+      said = %{"value" => text, "was" => was, "stamp" => "#{Ecto.UUID.generate()}:1"}
+
+      view
+      |> with_target(cid_of(view, "#{within} .gallery-text-editor"))
+      |> render_hook(save, Map.merge(Jason.decode!(params), said))
+    end
+  end
+
+  for place <- [:picture, :block_picture] do
+    @tag place: place
+    test "a #{place}'s text that is written in its popover isn't put over one that came meanwhile", %{place: place} = c do
+      {a, b} = editors(c)
+      said = &if(place == :picture, do: &1, else: "<p>#{&1}</p>")
+      [anns, bobs] = for tab <- [a, b], do: popover(tab, place)
+      anns.(said.("Ann 1"))
+      a = heard(a)
+      b = heard(b)
+      bobs.(said.("Bob 1"))
+      {a, b} = {heard(a), heard(b)}
+      shows?([a, b], place, said.("Ann 1"))
+      assert asked?(b)
+      refute asked?(a)
+      assert [_kept] = kept(c, :bob) |> Enum.filter(&(&1 =~ "Bob 1"))
+
+      # What he has seen he can write over
+      popover(b, place).(said.("Bob 2"))
+      shows?([heard(a), heard(b)], place, said.("Bob 2"))
+    end
+  end
+
   # The session has refused his, and stored all it has of his, before his form hears of either
   for place <- @places do
     @tag place: place

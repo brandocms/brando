@@ -158,6 +158,46 @@ test("a text that was kept apart stays out when a picture is picked beside it", 
   await expect(mine).toHaveValue('By them and me')
 })
 
+// It has a popover, which sends its text when it is closed
+test("a picture's text that a colleague has written meanwhile isn't written over", async ({ page, secondUserPage: peer }) => {
+  test.setTimeout(90000)
+  const url = await create(page, ['Gallery with Controls'])
+  for (const on of [page, peer]) {
+    await on.goto(url)
+    await syncLV(on)
+  }
+  const gallery = on => on.locator('.gallery-block')
+  const alt = on => gallery(on).locator('textarea.gallery-text-editor-input')
+  const open = async on => {
+    await gallery(on).locator('.gallery-tile-icon[phx-click*=alt]').click()
+    await expect(alt(on)).toBeFocused()
+  }
+  const close = async on => {
+    await on.keyboard.press('Enter')
+    await expect(alt(on)).toHaveCount(0)
+  }
+  await gallery(page).locator('.file-input').setInputFiles('./fixtures/image.jpg')
+  for (const on of [page, peer]) {
+    await expect(gallery(on).locator('.gallery-tile-square img')).toBeVisible({ timeout: 30000 })
+    await syncLV(on)
+    await open(on)
+  }
+
+  await page.keyboard.type('Mine')
+  await close(page)
+  await expect(gallery(peer).locator('.gallery-object input[name$="[alt]"]').first()).toHaveValue('Mine')
+  await peer.keyboard.type('Theirs')
+  await close(peer)
+  await expect(notice(peer)).toContainText('changed this text while you were writing in it')
+  for (const on of [page, peer]) {
+    await open(on)
+    await expect(alt(on)).toHaveValue('Mine')
+    await close(on)
+  }
+  await notice(peer).getByRole('button', { name: 'Use mine' }).click()
+  await expect(gallery(page).locator('.gallery-object input[name$="[alt]"]').first()).toHaveValue('Theirs')
+})
+
 // A field of the entry that a colleague is in can't be clicked in, but the keyboard gets there
 const openClient = async (...pages) => {
   const inline_rows = ['First', 'Second'].map((title, sequence) => ({ title, slug: title.toLowerCase(), sequence, status: 'published' }))

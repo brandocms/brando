@@ -840,8 +840,8 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   defp drop_refused(list) when is_list(list), do: Enum.map(list, &drop_refused/1)
   defp drop_refused(value), do: value
 
-  # With what the page says of what was typed, for the session to judge (`Flush.unseen?/5`)
-  defp stamp(event),
+  @doc "Which input of a page an event is, with what the page says of what was typed, for the session to judge (`Flush.unseen/5`)."
+  def stamp(event),
     do: with(%{} = stamp <- SharedText.identity(event), do: Map.put(stamp, :typed, TypedInput.unstored(event)))
 
   # PublishInput echoes a server change that may have been superseded by
