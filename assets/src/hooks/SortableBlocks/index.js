@@ -67,41 +67,23 @@ export default app => ({
         // A drop into another list is the server's to show: the block goes
         // back, and the render moves it, or leaves it there when the server
         // refuses the move.
-        const after = e.item.previousElementSibling?.dataset.uid
         if (e.from !== e.to) {
           e.from.insertBefore(e.item, e.from.children[e.oldIndex] || null)
           if (!releasedInTarget) return
         }
         let params = { old: e.oldIndex, new: e.newIndex, to: {...e.to.dataset}, from: {...e.from.dataset}, ...e.item.dataset }
-        const answer = this.drop(params, e.to, after)
+        // Not pushed from the list, which would lock the blocks in it (`PushSource`), so a
+        // drop in it is held here
+        const answer = beside(this).pushEventTo(this.el, this.el.dataset['drop'] || 'reposition', params)
+        const stood = { uid: params.uid, after: [...e.from.children].filter(el => el !== e.item)[e.oldIndex - 1]?.dataset.uid }
+        this.unanswered = stood
+        answer.then(([result]) => {
+          if (result?.status === 'fulfilled' && this.unanswered === stood) this.unanswered = null
+        })
         if (e.from === e.to && e.oldIndex !== e.newIndex) this.hold(answer)
         renumberFootnotes(this.el)
       }
     })
-  },
-
-  // The form does it again when a lost connection is back, unless the server had it
-  drop(params, to, after) {
-    // Not pushed from the list, which would lock the blocks in it (`PushSource`), so a drop
-    // in it is held here
-    const push = params => beside(this).pushEventTo(this.el, this.el.dataset['drop'] || 'reposition', params)
-    const deed = again => {
-      const at = again ? this.placeFor(params, to, after) : params
-      return at ? push(at) : Promise.resolve([{ status: 'fulfilled' }])
-    }
-    const form = this.el.closest('[phx-hook="Brando.Form"]')
-    return form?.brandoDoes ? form.brandoDoes(`drop ${params.uid}`, deed) : push(params)
-  },
-
-  // The lists are as the server has them: it goes after the block it was put after. Null when
-  // it is there, or it or a list is gone.
-  placeFor(params, to, after) {
-    if (!this.el.isConnected || !to.isConnected) return null
-    const uids = list => [...list.children].map(el => el.dataset.uid)
-    const old = uids(this.el).indexOf(params.uid)
-    const others = uids(to).filter(uid => uid !== params.uid)
-    const at = after && !others.includes(after) ? Math.min(params.new, others.length) : others.indexOf(after) + 1
-    return old < 0 || (to === this.el && at === old) ? null : { ...params, old, new: at }
   },
 
   hold(answer) {
@@ -118,6 +100,14 @@ export default app => ({
   // Back with a new process, which draws the list as the server has it
   disconnected() {
     drops.delete(this.el)
+  },
+
+  // The server can have had the last drop, and then it isn't where it stood
+  reconnected() {
+    const { uid, after } = this.unanswered ?? {}
+    this.unanswered = null
+    const block = uid && [...this.el.children].find(el => el.dataset.uid === uid)
+    if (block && block.previousElementSibling?.dataset.uid === after) app.toast.notification('error', document.body.dataset.notMoved)
   },
 
   destroyed() {
