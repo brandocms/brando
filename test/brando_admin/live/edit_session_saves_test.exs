@@ -808,9 +808,9 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     assert c.identity |> rows() |> Enum.map(& &1.block.sync_uid) |> Enum.uniq() |> length() == 3
   end
 
-  # A change to a block another editor has just deleted is rejected by the
-  # session, and the editor who made it is told.
-  test "a change to a block another editor just deleted is reported to its author", c do
+  # A change to a block another editor has just deleted is rejected by the session. Who made it is
+  # told once, by the notice that the block is gone, and has it when the block is put back.
+  test "a change to a block another editor just deleted is its author's still", c do
     [_first, second | _] = c.uids
     a = open(c.conn, c.identity)
     b = open(c.other_conn, c.identity)
@@ -825,8 +825,11 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     type(b, second, "<p>Too late</p>")
     :sys.resume(session)
 
-    assert_receive %Phoenix.Socket.Broadcast{event: "toast"}
-    await(fn -> not (render(b) =~ ~s(data-block-uid="#{second}")) end)
+    await(fn -> has_element?(b, "[data-testid=taken-out]", "Your text is kept.") end)
+    refute render(b) =~ ~s(data-block-uid="#{second}")
+    b |> element("[data-testid=taken-out] button", "Put it back") |> render_click()
+    for view <- [a, b], do: await(fn -> shown_text(view, second) == "<p>Too late</p>" end)
+    refute_received %Phoenix.Socket.Broadcast{event: "toast"}
   end
 
   # A container with a child added in it, removed by an outside write. The names in the params

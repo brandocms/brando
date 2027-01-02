@@ -130,11 +130,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   for its rows. The options are `:streams`, the last input taken from each page in a
   block, by account and `stream/2`, `:set_back`, for what somebody has set back to
   what is saved (that is nothing to store, and is work where something else is there), and
-  `:gone`, what there is in blocks that are gone (`GoneWork`), the latest first.
+  `:gone`, what there is in blocks that are gone (`GoneWork`), the latest first. What of that is
+  lacking in a block that is there again is newer than what its author has in that.
   """
   @spec work(atom() | String.t(), Ops.t(), Ops.t(), saved(), keyword()) :: Recovery.work()
   def work(field, %Ops{authors: authors} = state, %Ops{} = base, saved, opts \\ []) do
     streams = opts[:streams] || fn _uid -> %{} end
+    {in_gone, opts} = Keyword.pop(opts, :gone, [])
 
     gone =
       for {state, authors, remover} <- Ops.taken_out(state),
@@ -155,27 +157,23 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
         work? = &(opts[:set_back] || not set_back?(&1, diff(state, uid), saved.parts, uid in in_place)),
         mine = Map.filter(marks, fn {part, operations} -> by?(operations, account) and work?.(part) end),
         mine != %{},
-        reduce: %{} do
+        reduce: in_gone(in_gone, field, state, opts) do
       work ->
         edit = edit({state, base}, uid, {marks, mine}, account, saved)
         streams = for {{^author, stream}, sequence} <- streams.(uid), into: %{}, do: {stream, sequence}
         edit = edit |> Map.put(:streams, streams) |> as_gone.()
         with_edit(work, account, ["blocks", to_string(field), uid], edit)
     end
-    |> with_gone(field, state, opts)
   end
 
   defp with_edit(work, account, address, edit),
     do: Map.update(work, account, %{address => edit}, &Map.update(&1, address, edit, fn first -> both(first, edit) end))
 
-  # Beside what its author has done in a block that is there again
-  defp with_gone(work, field, state, opts) do
-    {all, opts} = Keyword.pop(opts, :gone, [])
-
+  defp in_gone(all, field, state, opts) do
     for gone <- all,
         {account, edits} <- GoneWork.work(gone, field, opts),
         {[_, _, uid] = address, edit} <- edits,
-        reduce: work do
+        reduce: %{} do
       work ->
         gone = %{mark: {edit.mark, :gone}, gone?: not Ops.known?(state, uid), left?: true}
         with_edit(work, account, address, Map.merge(edit, gone))
@@ -210,8 +208,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       {beside |> Map.merge(value) |> Map.put("fields", Enum.reduce(taken, fields, &add_taken/2)), nil, nil}
     end
 
-    [gone?, left?] = for flag <- [:gone?, :left?], do: Map.get(first, flag, false) and row[flag]
-    Map.merge(first, %{mark: {first.mark, row.mark}, read: read, gone?: gone?, left?: left?})
+    [gone?, left?] = for flag <- [:gone?, :left?], do: Map.get(first, flag, false) and Map.get(row, flag, false)
+    streams = Map.merge(first.streams, row.streams)
+    Map.merge(first, %{mark: {first.mark, row.mark}, streams: streams, read: read, gone?: gone?, left?: left?})
   end
 
   # The metas of an entry that is picked again are no longer in the row that was taken out

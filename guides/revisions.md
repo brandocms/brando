@@ -323,8 +323,9 @@ entry you have started on is offered when you create another: **Continue** puts 
 in the form, and **Start over** leaves you an empty one.
 
 **When a colleague deletes the block you are writing in**, a line over the form says who
-did it. **Put it back** brings the block back where it was, with what you had written, for
-everybody, also when the deletion is saved by then. **Discard** answers for that block
+did it. **Put it back** brings the block back where it was, with what you had written until it
+went, for everybody, also when the deletion is saved by then. If your colleague undoes the
+deletion, your last words go in the block by themselves. **Discard** answers for that block
 alone, and it is not asked about again. It is the same when the entry is saved without the
 block in another way: a revision is activated, or a proposal applied. When that is undone, the
 block is there as it was saved, and **Put it back** puts what you had written in it. Your text is

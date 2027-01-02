@@ -844,7 +844,14 @@ defmodule Brando.EditSessionTest do
       EditSession.forget_gone(session, @field, ["a"])
       assert [_] = Data.gone(:sys.get_state(session).data, @field)
 
-      block = %{"block" => %{"uid" => "again", "sync_uid" => "b", "anchor" => "Ann's"}}
+      # What came late for the same part is instead of that
+      ann = Authors.operation(:ann, :default, "late")
+      {:ok, later} = Ops.apply_op(had, anchor("b", "Ann's last"), ann)
+      EditSession.gone(session, @field, GoneWork.new(later, Ops.authors_by(later, ann), %{}, :all))
+      assert [late] = Data.gone(:sys.get_state(session).data, @field)
+      assert GoneWork.operations(late) == [{"b", "late"}]
+
+      block = %{"block" => %{"uid" => "again", "sync_uid" => "b", "anchor" => "Ann's last"}}
       again = {:insert, "again", :end, block, %{"again" => %{["block", "anchor"] => [ann], inserted: [ann]}}}
       EditSession.submit(session, @field, again, 1)
       assert Data.gone(:sys.get_state(session).data, @field) == []

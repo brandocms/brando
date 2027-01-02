@@ -486,7 +486,9 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   def deleted(%{assigns: %{draft: draft}} = socket, %{by: by, uids: uids} = block) do
     block = Map.merge(%{name: name(socket, by), state: :here}, block)
-    socket |> put_draft(%{draft | deleted: [block | without(draft.deleted, uids)]}) |> offer_away()
+    # What they have answered was of another time
+    put_away = Enum.reject(draft.put_away, &(&1 in addresses(block.field, uids)))
+    socket |> put_draft(%{draft | deleted: [block | without(draft.deleted, uids)], put_away: put_away}) |> offer_away()
   end
 
   defp without(deleted, [uid | _]), do: Enum.reject(deleted, &(hd(&1.uids) == uid))
@@ -518,6 +520,9 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   def leave_out(%{assigns: %{draft: draft}} = socket, uid) do
     {answered, deleted} =
       Enum.split_with(draft.deleted, &if(uid, do: hd(&1.uids) == uid, else: &1.state == :saved))
+
+    for %{field: field, uids: [uid | _]} <- answered,
+        do: send_update(BlockField, id: "#{socket.assigns.id}-blocks-#{field}", event: "let_go", uid: uid)
 
     own = for %{id: id, edits: edits} <- draft.offers, is_nil(uid), id == draft.held, edit <- edits, do: put_away(edit)
     put_away = Enum.flat_map(answered, &addresses(&1.field, &1.uids)) ++ own ++ draft.put_away

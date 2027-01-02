@@ -298,14 +298,22 @@ defmodule Brando.EditSession.Data do
   @spec gone(t(), field()) :: [GoneWork.t()]
   def gone(%__MODULE__{fields: fields}, field), do: if(entry = fields[field], do: entry.gone, else: [])
 
-  @doc "Adds `gone`, without what `field` has or knows of already: what somebody took out is in `Ops`."
+  @doc """
+  Adds `gone`, which is later than what there is, without what `field` has or knows of
+  already: what somebody took out is in `Ops`.
+  """
   @spec put_gone(t(), field(), [GoneWork.t()]) :: t()
   def put_gone(%__MODULE__{} = data, field, gone) do
     update_field(data, field, fn entry ->
-      out = for {was, authors, _by} <- Ops.taken_out(entry.state), one <- GoneWork.new(was, authors, %{}, :all), do: one
-      known = Enum.flat_map(out ++ entry.gone, &GoneWork.operations/1)
-      %{entry | gone: Enum.flat_map(gone, &GoneWork.lacking(&1, entry.state, nil, known)) ++ entry.gone}
+      gone = unknown(entry, gone)
+      %{entry | gone: gone ++ GoneWork.without(entry.gone, gone)}
     end)
+  end
+
+  defp unknown(entry, gone) do
+    out = for {was, authors, _by} <- Ops.taken_out(entry.state), one <- GoneWork.new(was, authors, %{}, :all), do: one
+    known = Enum.flat_map(out ++ entry.gone, &GoneWork.operations/1)
+    Enum.flat_map(gone, &GoneWork.lacking(&1, entry.state, nil, known))
   end
 
   @doc "Forgets what `account` had in the blocks `uids` of it."
@@ -329,7 +337,11 @@ defmodule Brando.EditSession.Data do
         taken_out = for {was, authors, by} <- Ops.taken_out(was), do: {was, authors, {:except, by}}
         gone = gone_with(was, now, lost, by) ++ taken_out
         gone = Enum.flat_map(gone, fn {was, authors, whose} -> GoneWork.new(was, authors, saved, whose) end)
-        data |> settle_gone(field, nil) |> put_gone(field, gone)
+
+        # What came late for one that somebody had taken out is later than that
+        data
+        |> settle_gone(field, nil)
+        |> update_field(field, &%{&1 | gone: &1.gone ++ GoneWork.without(unknown(&1, gone), &1.gone)})
 
       _ ->
         data

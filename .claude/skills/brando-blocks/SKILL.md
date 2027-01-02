@@ -914,7 +914,9 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   was nobody's. The session takes it once by its name (`Ops.puts_back/1`), also from two who heard
   of it apart. The stored block can also be there again without the work, as when a proposal is
   undone: "Put it back" makes that again in it, as from a draft. Beside one under another uid the
-  text is on offer, to copy. In a working copy the tab that edits puts it back at once.
+  text is on offer, to copy. What the page sends late for a block on the notice belongs to that
+  too (`take_in_gone/2`): it is written in the block as it was, and goes in by itself when the
+  block is there again as it went. In a working copy the tab that edits puts it back at once.
   Restoring a whole copy from an earlier release is a `{:carry, carried, base}` op (two `Ops`
   states) over the session state, not a state replacement.
   Editors without `:update` on the entry (`:create` on the type while it is new,

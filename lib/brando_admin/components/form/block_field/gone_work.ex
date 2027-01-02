@@ -96,6 +96,21 @@ defmodule BrandoAdmin.Components.Form.BlockField.GoneWork do
 
   defp there?(name, operation, %{there: there}), do: {name, operation.id} in there
 
+  @doc "What there is in `all` without the parts that their author has again in `later`."
+  @spec without([t()], [t()]) :: [t()]
+  def without(all, later) do
+    again? = fn uid, part, operation ->
+      Enum.any?(later, fn %{state: %{authors: authors}} ->
+        Enum.any?((authors[uid] || %{})[part] || [], &(&1.author_id == operation.author_id))
+      end)
+    end
+
+    for %{state: state} = gone <- all,
+        authors = Map.new(state.authors, fn {uid, marks} -> {uid, filter(marks, &(not again?.(uid, &1, &2)))} end),
+        gone <- somebodys(%{gone | state: %{state | authors: Map.reject(authors, fn {_uid, marks} -> marks == %{} end)}}),
+        do: gone
+  end
+
   @doc "It without what `account` has in the blocks `uids`."
   @spec forget(t(), Drafts.account(), [Ops.uid()]) :: [t()]
   def forget(%__MODULE__{state: state} = gone, account, uids) do

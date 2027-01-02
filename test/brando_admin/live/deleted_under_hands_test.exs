@@ -228,6 +228,89 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
     view |> element(@panel) |> render()
   end
 
+  describe "what its editor was typing as it went" do
+    # They were in it, and their page had sent nothing of it yet
+    setup c do
+      render_hook(c.b, "block_focused", %{"uid" => "one", "field" => "f", "label" => "L"})
+      {:ok, page: settle(c.b)}
+    end
+
+    defp deleted(c) do
+      blocks(c.a, event: "delete_block", uid: "one")
+      await(fn -> has_element?(c.b, "#{@notice} button", "Put it back") end)
+    end
+
+    defp comes_late(c) do
+      last_letters(c.b, c.page, "one")
+      await(fn -> has_element?(c.b, @notice, "Your text is kept.") end)
+      flush_all()
+      settle(c.b)
+      refute has_element?(c.b, @before)
+    end
+
+    defp there_with_it(c, uid \\ "one") do
+      for view <- [c.a, c.b], do: await(fn -> shown_text(view, uid) == "<p>Last letters in one</p>" end)
+      flush_all()
+      settle(c.b)
+      refute has_element?(c.b, "#{@notice}, #{@before}")
+      assert [["blocks", "blocks", ^uid]] = c.bob |> drafts() |> hd() |> edits() |> Map.keys()
+      save(c.b)
+      assert {^uid, _, "<p>Last letters in one</p>"} = List.keyfind(stored(c.article), uid, 0)
+      assert drafts(c.bob) == []
+    end
+
+    test "is on the same notice, and comes back with the block", c do
+      deleted(c)
+      refute has_element?(c.b, @notice, "Your text is kept.")
+      comes_late(c)
+      c.b |> element("#{@notice} button", "Put it back") |> render_click()
+      there_with_it(c)
+    end
+
+    test "comes back with the block once that is saved away, over what they had written before", c do
+      both_see(c, "one")
+      deleted(c)
+      comes_late(c)
+      save(c.a)
+      settle(c.b)
+      c.b |> element("#{@notice} button", "Put it back") |> render_click()
+      await(fn -> length(state(c.article).order) == 3 end)
+      [uid] = state(c.article).order -- ~w(two three)
+      there_with_it(c, uid)
+    end
+
+    test "goes in the block by itself when who deleted it takes that back", c do
+      both_see(c, "one")
+      deleted(c)
+      comes_late(c)
+      c.a |> with_target(cid_of(c.a, "#block-field-blocks")) |> render_hook("restore_block", %{})
+      there_with_it(c)
+    end
+
+    # What they had written before isn't in it then, and neither goes in unasked
+    test "is asked about when the stored block is linked again", c do
+      both_see(c, "one")
+      deleted(c)
+      comes_late(c)
+      save(c.a)
+      %{id: block} = Repo.get_by!(Block, uid: "one")
+      Repo.insert!(%Article.Blocks{entry_id: c.article.id, block_id: block, sequence: 0})
+      EditSession.sync_saved(c.article)
+      for view <- [c.a, c.b], do: await(fn -> there?(view, "one") end)
+      settle(c.b)
+      refute shown_text(c.b, "one") =~ "Last letters"
+      c.b |> element("#{@notice} button", "Put it back") |> render_click()
+      there_with_it(c)
+    end
+
+    test "is theirs to copy when they load the page again", c do
+      deleted(c)
+      comes_late(c)
+      save(c.a)
+      assert look(loaded_again(c).b) =~ "Last letters in one"
+    end
+  end
+
   test "of two blocks that are gone, all that is discarded is shown", c do
     for uid <- ~w(one two), do: both_see(c, uid)
     page = settle(c.b)
@@ -654,7 +737,8 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
       assert [["blocks", "blocks", ^uid]] = c.bob |> drafts() |> hd() |> edits() |> Map.keys()
     end
 
-    test "leaves what was typed in it after it went on offer, when somebody else puts it back", c do
+    # Her page had not heard of it
+    test "leaves what came late for it on offer, when somebody else puts it back", c do
       both_see(c, "two")
       page = settle(c.b)
       describe(c.a, "two", "Ann's")
@@ -667,8 +751,8 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
       flush_all()
       settle(c.b)
       refute has_element?(c.b, "#{@notice} button", "Put it back")
-      c.b |> element("#{@before} button", "Have a look") |> render_click()
-      assert has_element?(c.b, @panel, "Last letters in two")
+      refute has_element?(c.b, @before)
+      assert look(c.b) =~ "Last letters in two"
       await(fn -> shown_text(c.b, uid) == "<p>Bob in two</p>" end)
     end
 
@@ -754,6 +838,7 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
       flush_all()
       settle(c.b)
       put_it_back(c.b)
+      settle(c.b)
       refute has_element?(c.b, "#{@notice} button", "Put it back")
       assert look(c.b) =~ "Bob in x"
     end
