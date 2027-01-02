@@ -122,7 +122,7 @@ export default app => ({
         const session = this._sessionRoot.brandoSession
         if (this._destroyed || (this._instance && !this._goes) || this._input.brandoText?.tiptap === this) return
         this._session = session
-        if (this._goes) this._before ??= this._editor?.getHTML()
+        if (this._goes) this._before ??= this._editor?.getJSON()
         if (!session?.bind(this._input, this)) this.startEditor()
       })
     } else this.startEditor()
@@ -259,9 +259,8 @@ export default app => ({
   },
 
   carryOver({ before, doc }) {
-    const { schema, state, options, view } = this._editor
-    const { tr } = state
-    const carry = carryOver(createDocument(before, schema, options.parseOptions), schema.nodeFromJSON(doc), tr)
+    const { schema, state: { tr }, view } = this._editor
+    const carry = carryOver(schema.nodeFromJSON(before), schema.nodeFromJSON(doc), tr)
     if (tr.docChanged) view.dispatch(tr)
     return carry
   },
