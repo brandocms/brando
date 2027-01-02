@@ -46,7 +46,7 @@ test.describe('A page without a line', () => {
     await expect(says(page)).toHaveCount(0)
     await page.clock.runFor(8000)
     await expect(says(page)).toHaveCount(1)
-    await expect(page.locator('.form-save-details')).toHaveText(told)
+    await expect(page.locator('.form-save-details').getByText(told)).toBeVisible()
 
     await page.locator('[data-tiptap-type="block"] .tiptap-activate').first().click()
     await expect(text(page)).toBeFocused()
@@ -76,38 +76,65 @@ test.describe('A page without a line', () => {
     await expect(text(page)).toHaveText('Article content goes here on the way home!')
   })
 
-  for (const gap of [10000, 45000]) {
-    test(`has a block that was dragged where it was put, after ${gap / 1000} s`, async ({ page: ann, secondUserPage: bo }) => {
-      const line = await hangingLine(ann)
-      await ann.clock.install()
-      const url = await openPage(ann, { colleague: bo })
-      const before = await headings(ann)
-      line.hang()
-      const handle = await ann.locator('.entry-block').nth(2).locator('.sort-handle').first().boundingBox()
-      const first = await ann.locator('.entry-block').first().boundingBox()
-      await ann.mouse.move(handle.x + 5, handle.y + 5)
-      await ann.mouse.down()
-      await ann.clock.runFor(200)
-      await ann.mouse.move(first.x + 200, first.y + 8, { steps: 20 })
-      await expect(ann.locator('.entry-block').first()).toHaveClass(/is-sorting/)
-      await ann.mouse.up()
-      await ann.clock.runFor(gap)
-      await expect(ann.locator('.draft-pending')).toHaveCount(1)
-      line.release()
-      const after = [before[2], before[0], before[1]]
-      await expect(ann.locator('.draft-pending')).toHaveCount(0, { timeout: 30000 })
-      for (const page of [ann, bo]) await expect.poll(() => headings(page)).toEqual(after)
-      expect(await sameDocument(ann)).toBe(true)
-      await save(ann)
-      await ann.goto(url)
-      await syncLV(ann)
-      await expect.poll(() => headings(ann)).toEqual(after)
-    })
+  const dragLastToTop = async page => {
+    const handle = await page.locator('.entry-block').nth(2).locator('.sort-handle').first().boundingBox()
+    const first = await page.locator('.entry-block').first().boundingBox()
+    await page.mouse.move(handle.x + 5, handle.y + 5)
+    await page.mouse.down()
+    await page.clock.runFor(200)
+    await page.mouse.move(first.x + 200, first.y + 8, { steps: 20 })
+    await expect(page.locator('.entry-block').first()).toHaveClass(/is-sorting/)
+    await page.mouse.up()
   }
+  // Nobody answers what the page asks beside its socket either
+  const quiet = (page, url) => page.route(url, route => route.request().method() === 'HEAD' ? route.abort() : route.fallback())
+  const notMoved = page => page.locator('.toast', { hasText: 'The block was not moved, as the connection was lost.' })
 
-  // It is dropped when the connection has to be made again
+  test('has a block that was dragged where it was put, once the line answers', async ({ page }) => {
+    const line = await hangingLine(page)
+    await page.clock.install()
+    await openPage(page)
+    const before = await headings(page)
+    line.hang()
+    await dragLastToTop(page)
+    await page.clock.runFor(10000)
+    line.release()
+    await expect(says(page)).toHaveCount(0)
+    await syncLV(page)
+    expect(await headings(page)).toEqual([before[2], before[0], before[1]])
+    await expect(notMoved(page)).toHaveCount(0)
+  })
+
+  // What a colleague has done there since stays as it is
+  test('puts a block back whose drag had no answer, and says so', async ({ page: ann, secondUserPage: bo }) => {
+    const line = await hangingLine(ann)
+    await ann.clock.install()
+    await bo.clock.install()
+    await quiet(ann, await openPage(ann, { colleague: bo }))
+    const before = await headings(ann)
+    line.hang()
+    await dragLastToTop(ann)
+    expect(await headings(ann)).toEqual([before[2], before[0], before[1]])
+    await ann.clock.runFor(45000)
+    await dragLastToTop(bo)
+    await syncLV(bo)
+    const after = await headings(bo)
+    line.release()
+    await expect(says(ann)).toHaveCount(0, { timeout: 30000 })
+    await expect.poll(() => headings(ann)).toEqual(after)
+    await expect(notMoved(ann)).toHaveCount(0)
+
+    line.hang()
+    await dragLastToTop(ann)
+    await ann.clock.runFor(45000)
+    line.release()
+    await expect(notMoved(ann)).toHaveCount(1, { timeout: 30000 })
+    for (const page of [ann, bo]) expect(await headings(page)).toEqual(after)
+  })
+
+  // It is dropped when the connection has to be made again, and the server can have had it
   for (const when of ['on its way', 'chosen without a line']) {
-    test(`says that a picture ${when} was not uploaded, which can be chosen again`, async ({ page }) => {
+    test(`says that it isn't certain of a picture ${when}, which can be chosen again`, async ({ page }) => {
       const line = await hangingLine(page)
       await page.clock.install()
       await openPage(page, { modules: ['Single Image with Caption'] })
@@ -124,8 +151,8 @@ test.describe('A page without a line', () => {
       await page.clock.runFor(60000)
       expect(await sameDocument(page)).toBe(true)
       line.release()
-      const notUploaded = page.locator('.toast', { hasText: 'The file was not uploaded, as the connection was lost. Choose it again.' })
-      await expect(notUploaded).toHaveCount(1, { timeout: 30000 })
+      const uncertain = page.locator('.toast', { hasText: "It isn't certain that the file came up. Look before you choose it again." })
+      await expect(uncertain).toHaveCount(1, { timeout: 30000 })
       await syncLV(page, 30000)
       await choose()
       await expect(picture.locator('img')).toBeVisible({ timeout: 30000 })
@@ -134,10 +161,10 @@ test.describe('A page without a line', () => {
 
   // As one that is stopping, or that stands in front of one that has
   test.describe('whose server takes it in no more', () => {
-    const open = async page => {
+    const open = async (page, opts) => {
       const socket = await routeLiveSocket(page)
       await page.clock.install()
-      const url = await openPage(page)
+      const url = await openPage(page, opts)
       return { socket, url }
     }
 
@@ -170,19 +197,67 @@ test.describe('A page without a line', () => {
       })
     }
 
-    test('keeps what is written in it, whatever the server answers', async ({ page }) => {
-      const { socket } = await open(page)
+    const over = "The server can't open this page again. Copy what you have written before you load it anew."
+    const saysOver = page => page.locator('.toast', { hasText: over })
+
+    test('keeps what is written in it, and says so, until the server will', async ({ page }) => {
+      const { socket } = await open(page, { modules: ['Single Image with Caption'] })
       await dropConnection(page)
       await title(page).fill('Written meanwhile')
       socket.refuseJoins(true)
       allowConnection(page)
       await page.clock.runFor(40000)
+      await expect(saysOver(page)).toHaveCount(1)
+      await expect(page.locator('.form-save-details').getByText(over)).toBeVisible()
+      await expect(page.locator('.form-save-details').getByText(told)).toBeHidden()
+      await expect(says(page)).toHaveCount(0)
+      // Nothing that looks like a save
+      await page.keyboard.press('ControlOrMeta+s')
+      await expect(saysOver(page)).toHaveCount(1)
+      await expect(page.locator('.draft-pending')).toHaveCount(1)
+      await title(page).selectText()
+      expect(await title(page).evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd))).toBe('Written meanwhile')
+
       socket.refuseJoins(false)
       await page.clock.runFor(12000)
       await syncLV(page, 30000)
+      await expect(saysOver(page)).toHaveCount(0)
       await expect(page.locator('.draft-pending')).toHaveCount(0)
       expect(await sameDocument(page)).toBe(true)
       await expect(title(page)).toHaveValue('Written meanwhile')
+      // LiveView had given up the upload manager, which is beside the page
+      await page.locator('.picture-block .file-input').first().setInputFiles('./fixtures/image.jpg')
+      await expect(page.locator('.picture-block img')).toBeVisible({ timeout: 30000 })
     })
+
+    // The login has ended, or the entry is deleted for good. (One in the trash can be written on in.)
+    const gone = {
+      'who is logged out': page => page.context().clearCookies(),
+      'whose entry is gone': async (page, id) => {
+        const response = await page.request.post('/e2e/drafts/delete-page', { data: { id } })
+        expect(response.ok(), await response.text()).toBe(true)
+      },
+    }
+    for (const [what, ends] of Object.entries(gone)) for (const writes of [true, false]) {
+      test(`${writes ? 'stays with what is written in it' : 'goes, with nothing in it'}, for one ${what}`, async ({ page }) => {
+        const { url } = await open(page)
+        await dropConnection(page)
+        if (writes) await title(page).fill('Written meanwhile')
+        await ends(page, url.split('/').at(-1))
+        allowConnection(page)
+        await page.clock.runFor(12000)
+        if (!writes) return await expect(page).not.toHaveURL(url)
+        await expect(saysOver(page)).toHaveCount(1)
+        expect(await sameDocument(page)).toBe(true)
+        await expect(title(page)).toHaveValue('Written meanwhile')
+        const asked = page.waitForEvent('dialog')
+        // Toasts are hidden here
+        saysOver(page).locator('button', { hasText: 'Load it anew' }).dispatchEvent('click')
+        const dialog = await asked
+        expect(dialog.type()).toBe('beforeunload')
+        await dialog.accept()
+        await expect(page).not.toHaveURL(url)
+      })
+    }
   })
 })

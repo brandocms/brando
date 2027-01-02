@@ -196,6 +196,8 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
         data-draft-form-id={@id}
         data-draft-leave-message={BrandoAdmin.Components.Form.leave_message()}
         data-line-lost={BrandoAdmin.Components.Form.DraftRecovery.line_lost()}
+        data-page-over={BrandoAdmin.Components.Form.DraftRecovery.page_over()}
+        data-page-anew={gettext("Load it anew")}
       >
         <span id={"#{@id}-draft-capture"} data-draft-capture phx-target={@myself} hidden></span>
         <span id={"#{@id}-save-source"} data-save-source phx-target={@myself} hidden></span>

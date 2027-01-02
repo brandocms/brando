@@ -52,11 +52,17 @@ export default class Toast {
   }
 
   // There is no connection: said for as long as that is so, and once more when it is asked.
-  // A form that keeps what is written says that too.
-  connection(lost) {
+  // A form that keeps what is written says that too. Or the page can't go on, and `anew`
+  // loads it.
+  connection(lost, anew) {
     this.remove(this.connectionToast)
-    const { lineLost } = (document.querySelector('[data-draft-enabled][data-line-lost]:not([data-closed])') || document.body).dataset
-    this.connectionToast = lost ? this.add({ kind: 'error', text: lineLost }) : null
+    const form = document.querySelector('[data-draft-enabled][data-line-lost]:not([data-closed])')
+    const words = { ...document.body.dataset, ...form?.dataset }
+    const load = document.createElement('button')
+    Object.assign(load, { type: 'button', className: 'btn btn--small', textContent: words.pageAnew, onclick: anew })
+    this.connectionToast = anew || lost
+      ? this.add({ kind: 'error', build: $text => anew ? $text.append(words.pageOver, load) : $text.append(words.lineLost) })
+      : null
   }
 
   // A report of background work: shows, updates or ends its toast. A work

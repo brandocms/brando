@@ -64,6 +64,11 @@
   overflow-wrap: break-word;
 }
 
+.toast-text > .btn {
+  display: flex;
+  margin-top: 8px;
+}
+
 .toast-mono {
   font-family: var(--brando-font-mono);
   font-size: var(--brando-text-xs);

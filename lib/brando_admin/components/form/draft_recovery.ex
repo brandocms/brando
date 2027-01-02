@@ -40,9 +40,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
     ~H"""
     <div id={@id} class="form-save-details">
       <p :if={save_state(@state) == "error"} class="draft-save-message draft-online-status">{status(@state)}</p>
-      <p class="draft-save-message draft-offline-status" role="status">
-        {line_lost()}
-      </p>
+      <p class="draft-save-message draft-offline-status" role="status"><.offline_message /></p>
     </div>
     """
   end
@@ -713,7 +711,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
       <%= if @compact do %>
         {gettext("Offline")}
       <% else %>
-        {line_lost()}
+        <.offline_message />
       <% end %>
     </span>
     <span :if={@compact} class="form-tool-divider" aria-hidden="true"></span>
@@ -738,8 +736,18 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
     """
   end
 
+  defp offline_message(assigns) do
+    ~H"""
+    <span class="draft-line-lost">{line_lost()}</span><span class="draft-page-over">{page_over()}</span>
+    """
+  end
+
   @doc "Said while the page has no connection, by the save state and a toast."
   def line_lost, do: gettext("No connection. What you write is kept here until it is back.")
+
+  @doc "The same where the server answers, and doesn't take the page back."
+  def page_over,
+    do: gettext("The server can't open this page again. Copy what you have written before you load it anew.")
 
   # "new" is clean, but not saved yet.
   defp save_state(state, saved_at) do

@@ -570,6 +570,13 @@
 
 }
 
+.draft-page-over,
+.draft-over .draft-line-lost {
+  display: none;
+}
+.draft-over .draft-page-over {
+  display: inline;
+}
 .draft-offline .draft-online-status {
   display: none;
 }

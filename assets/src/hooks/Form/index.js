@@ -65,7 +65,6 @@ export default (app) => ({
     if (this.el.hasAttribute('data-save-closes')) this.$form.brandoMayClose = () => this.draftRecovery.mayClose()
     // A rich text's own push of its form (`commitInput` in hooks/TipTap)
     this.el.brandoSent = input => this.draftRecovery.sent(input)
-    this.el.brandoDoes = (key, deed) => this.draftRecovery.does(key, deed)
     // A card's push of what was typed in it (hooks/TransformerFields)
     this.el.brandoPush = inputs => {
       if (inputs.length === 0) return {}

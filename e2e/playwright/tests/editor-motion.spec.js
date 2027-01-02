@@ -349,7 +349,7 @@ test('offline details sit below the toolbar and wrap on a phone', async ({ page 
   const status = page.locator('.form-save-details')
   const offline = status.locator('.draft-offline-status')
   await expect(offline).toBeVisible()
-  await expect(offline).toHaveText('Ingen forbindelse. Det du skriver, blir tatt vare på her til den er tilbake.')
+  await expect(offline.getByText('Ingen forbindelse. Det du skriver, blir tatt vare på her til den er tilbake.')).toBeVisible()
   await expect(page.locator('.form-tabs .draft-save-state')).toHaveCount(1)
   await expect(page.locator('.preview-chooser-trigger > .lucide-eye')).toBeVisible()
   await expect(page.locator('.preview-chooser-trigger .tab-text')).toHaveCount(0)

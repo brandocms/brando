@@ -8,13 +8,22 @@
 const QUIET_MS = 8000
 
 // When LiveView would load the page anew, the page has from this long to twice that to
-// connect again by itself. Not all of them come at once then.
+// connect again by itself. Not all of them come at once then. A page that has been loaded
+// so many times and still isn't in has longer, as in LiveView, which keeps the count.
 const NEW_PAGE_MS = 5000
+const LOADS = 10
+const LATER_MS = 30000
+// A server that is starting, or stopping, can refuse a page once or twice
+const REFUSALS = 3
 
 let lost = false
 let connected = () => true
 // Nothing that is sent now gets there
 export const lineIsLost = () => lost || !connected()
+
+// The server answers, and doesn't take the page back: what loads it anew
+let over = null
+export const pageIsOver = () => over
 
 // A form that has no process to come back to, which its editor can read on (`Form/closed.js`)
 const closed = new Set()
@@ -38,11 +47,13 @@ export default function watchLine(liveSocket, holds) {
   const socket = liveSocket.getSocket()
   connected = () => socket.isConnected()
   let timer = null
+  let refusals = 0
 
+  const tell = () => window.dispatchEvent(new CustomEvent('brando:line'))
   const say = is => {
     if (is === lost) return
     lost = is
-    window.dispatchEvent(new CustomEvent('brando:line'))
+    tell()
   }
   const ask = (ms, unanswered) => {
     clearTimeout(timer)
@@ -52,39 +63,88 @@ export default function watchLine(liveSocket, holds) {
   socket.onSent = () => {
     timer ??= setTimeout(() => ask(QUIET_MS / 2, () => say(true)), QUIET_MS / 2)
   }
-  const heard = () => {
+  const heard = message => {
     clearTimeout(timer)
     timer = null
+    if (message?.payload?.response?.rendered && message.topic === liveSocket.main?.channel.topic) cameIn()
     say(false)
   }
   socket.onMessage(heard)
-  socket.onOpen(heard)
+  socket.onOpen(() => {
+    refusals = 0
+    heard()
+  })
+
+  const isOver = anew => {
+    const told = !!over === !!anew
+    over = anew
+    if (!told) tell()
+  }
+  const cameIn = () => {
+    refusals = 0
+    isOver(null)
+    // LiveView gives up what is beside the page, as the upload manager, after three refusals
+    for (const view of Object.values(liveSocket.roots)) {
+      if (!view.isDestroyed() || !view.el.isConnected || !view.el.hasAttribute('data-phx-sticky')) continue
+      delete liveSocket.roots[view.id]
+      liveSocket.newRootView(view.el).join()
+    }
+  }
 
   // The browser knows of a network that goes, and of one that comes: no need to wait for
   // the next try. A connection from before it went can be dead and not know it.
   window.addEventListener('offline', () => say(true))
   window.addEventListener('online', () => {
-    if (socket.isConnected()) ask(QUIET_MS / 4, () => socket.breakOff())
+    if (socket.isConnected()) ask(QUIET_MS / 2, () => socket.breakOff())
     else socket.handleVisibilityChange()
   })
 
-  // LiveView loads the page anew when something it sent had no answer, when it can't join
-  // and when the server closes the connection in good order, as one that stops does. What
-  // an editor has written goes with the page then, and when nobody answers, the browser's
-  // own page stands there, also after the server is back.
+  // While the page holds something, nothing takes it away without asking: not LiveView, when
+  // something it sent had no answer, when it can't join or when a server that stops closes
+  // the connection, and no redirect, as of one whose login has ended. When nobody answers,
+  // the browser's own page would stand there, also after the server is back.
   //
-  // Here the page connects again, as after any connection that breaks. Phoenix does that by
-  // itself but for the unanswered push. It is loaded anew only when it still isn't in, has
-  // nothing that would go with it, and there is a server to load it from.
-  const load = liveSocket.reloadWithJitter
+  // So the page connects again, as after any connection that breaks. Phoenix does that by
+  // itself but for the unanswered push. It is loaded anew only when it still isn't in, holds
+  // nothing, and there is a server to load it from. Where that won't have it back, it says so.
+  const load = () => {
+    if (liveSocket.pendingLink) window.location.href = liveSocket.pendingLink
+    else window.location.reload()
+  }
   let later = null
   liveSocket.reloadWithJitter = function (view, unanswered) {
     if (isClosed(view)) return
     if (unanswered && view.isConnected()) socket.breakOff()
+    if (!unanswered && socket.isConnected() && ++refusals >= REFUSALS && holds()) isOver(load)
     clearTimeout(later)
     const stays = () => view.isDestroyed() || view.isConnected() || holds() || isClosed(view)
+    const count = `${window.location.pathname}-consecutive-reloads`
+    const loads = Number(this.localStorage.getItem(count)) || 0
     later = setTimeout(async () => {
-      if (!stays() && await answers() && !stays()) load.call(this, view, unanswered)
-    }, NEW_PAGE_MS * (1 + Math.random()))
+      if (stays() || !await answers() || stays()) return
+      this.localStorage.setItem(count, loads + 1)
+      load()
+    }, (loads < LOADS ? NEW_PAGE_MS : LATER_MS) * (1 + Math.random()))
   }
+
+  // A redirect is what the server answers a page that it won't have back. One that is in can
+  // be led on, as to the entry that a new one is saved as, with what is written in it.
+  const goes = () => !holds() || (liveSocket.main.isConnected() && !liveSocket.main.isJoinPending())
+  const { redirect, historyRedirect, unload } = liveSocket
+  liveSocket.redirect = function (...to) {
+    const go = () => redirect.apply(this, to)
+    goes() ? go() : isOver(go)
+  }
+  liveSocket.historyRedirect = function (...to) {
+    const [event, href] = to
+    if (event.type !== 'phx:server-navigate' || goes()) historyRedirect.apply(this, to)
+    else isOver(() => { window.location.href = href })
+  }
+  // Where the browser asks, the page is still there for one who stays
+  liveSocket.unload = function () { if (!holds()) unload.call(this) }
+  window.addEventListener('beforeunload', event => {
+    if (!holds()) return
+    event.preventDefault()
+    event.returnValue = ''
+  })
 }

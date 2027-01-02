@@ -4073,6 +4073,12 @@ defmodule E2EFixtureController do
     json(conn, %{ok: true})
   end
 
+  # A page that somebody has open is deleted, and the trash emptied
+  def drafts(conn, %{"action" => "delete-page", "id" => id}) do
+    Pages.Page |> Repo.get!(id) |> Repo.delete!()
+    json(conn, %{ok: true})
+  end
+
   # The entry's edit session answers nothing, until it is let go or dies
   def drafts(conn, %{"action" => "hold-session"} = params) do
     json(conn, %{held: params |> edit_session() |> :sys.suspend()})

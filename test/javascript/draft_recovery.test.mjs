@@ -69,11 +69,8 @@ function editor(t, { page = `page_form_${++pages}`, main = form('main'), enabled
     listeners.get('phx:push')({ target: input.form, detail: { eventType: 'change' } })
     return data
   }
-  const unloads = () => {
-    let prevented = false
-    listeners.get('beforeunload')({ preventDefault: () => { prevented = true } })
-    return prevented
-  }
+  // `line.js` asks that before the page goes
+  const unloads = () => recovery.waiting
   return {
     el, sent, classes, recovery, type, push, unloads,
     tell: event => handlers.get('b:recovery')({ id: 'page_form', ...event }),

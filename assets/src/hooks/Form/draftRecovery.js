@@ -2,7 +2,7 @@ import { draw } from '../../Presence/drawn.js'
 import pendingInputs from '../../Presence/pending.js'
 import { giveBack, own } from '../../Presence/theirs.js'
 import { forget, moved, unstoredOn } from '../../Presence/unstored.js'
-import { lineIsLost } from '../../line.js'
+import { lineIsLost, pageIsOver } from '../../line.js'
 import { flushChanges } from './saveForm.js'
 
 // The download already contains the full, formatted JSON. Mirror its UTF-8
@@ -84,7 +84,10 @@ export default function draftRecovery(hook) {
     shown = buffer.waiting
     hook.js()[shown ? 'addClass' : 'removeClass'](hook.el, 'draft-pending')
   }
-  const showLine = () => hook.js()[away || lineIsLost() ? 'addClass' : 'removeClass'](hook.el, 'draft-offline')
+  const showLine = () => {
+    hook.js()[away || lineIsLost() || pageIsOver() ? 'addClass' : 'removeClass'](hook.el, 'draft-offline')
+    hook.js()[pageIsOver() ? 'addClass' : 'removeClass'](hook.el, 'draft-over')
+  }
   // The database can be back though the connection never went. The server's alert
   // about it (`b:alert`) closes when all of it has gone through.
   let told = buffer.refused
@@ -141,9 +144,6 @@ export default function draftRecovery(hook) {
     if (left) send(left)
   }
 
-  const beforeUnload = event => {
-    if (buffer.waiting) { event.preventDefault(); event.returnValue = '' }
-  }
   const beforeNavigate = event => {
     if (!buffer.waiting || event.defaultPrevented || event.button !== 0) return
     // A control the server answers by navigating away, such as the content
@@ -223,7 +223,6 @@ export default function draftRecovery(hook) {
   hook.el.addEventListener('phx:push', onPush)
   hook.el.addEventListener('focusout', onLeave)
   hook.el.addEventListener('click', copyContent)
-  window.addEventListener('beforeunload', beforeUnload)
   window.addEventListener('click', beforeNavigate, true)
   window.addEventListener('phx:navigate', onNavigate)
   window.addEventListener('phx:page-loading-start', onLoading)
@@ -284,12 +283,6 @@ export default function draftRecovery(hook) {
       buffer.takenBack(input)
       showPending()
     },
-    does(key, deed) {
-      const answer = buffer.does(key, deed)
-      showPending()
-      answer.then(showPending)
-      return answer
-    },
     // A push that is not LiveView's own of a form's change: its number
     number: () => buffer.number(),
     sent(input, number = push?.number) {
@@ -325,7 +318,6 @@ export default function draftRecovery(hook) {
       hook.el.removeEventListener('phx:push', onPush)
       hook.el.removeEventListener('focusout', onLeave)
       hook.el.removeEventListener('click', copyContent)
-      window.removeEventListener('beforeunload', beforeUnload)
       window.removeEventListener('click', beforeNavigate, true)
       window.removeEventListener('phx:navigate', onNavigate)
       window.removeEventListener('phx:page-loading-start', onLoading)

@@ -11728,6 +11728,11 @@ msgid_plural "It is used in %{count} places: %{places}."
 msgstr[0] ""
 msgstr[1] ""
 
+#: lib/brando_admin/components/layouts/root.html.heex
+#, elixir-autogen, elixir-format
+msgid "It isn't certain that the file came up. Look before you choose it again."
+msgstr ""
+
 #: lib/brando_admin/components/form.ex
 #, elixir-autogen, elixir-format
 msgid "It isn’t saved yet"
@@ -12637,6 +12642,12 @@ msgstr ""
 #: lib/brando_admin/live/sites/mcp_live.ex
 #, elixir-autogen, elixir-format
 msgid "Load into editor"
+msgstr ""
+
+#: lib/brando_admin/components/form/frontend_editor.ex
+#: lib/brando_admin/components/layouts/root.html.heex
+#, elixir-autogen, elixir-format
+msgid "Load it anew"
 msgstr ""
 
 #: lib/brando_admin/live/users/groups_live.ex
@@ -22628,6 +22639,11 @@ msgstr ""
 msgid "The block template failed. Check the application log for this entry and correct the template."
 msgstr ""
 
+#: lib/brando_admin/components/layouts/root.html.heex
+#, elixir-autogen, elixir-format
+msgid "The block was not moved, as the connection was lost."
+msgstr ""
+
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen, elixir-format
 msgid "The block you were writing in was deleted"
@@ -22986,11 +23002,6 @@ msgstr ""
 #: lib/brando_admin/components/authorization_tools.ex
 #, elixir-autogen, elixir-format
 msgid "The file is too large. Choose a JSON file under 1 MB."
-msgstr ""
-
-#: lib/brando_admin/components/layouts/root.html.heex
-#, elixir-autogen, elixir-format
-msgid "The file was not uploaded, as the connection was lost. Choose it again."
 msgstr ""
 
 #: lib/brando/uploads/content_type.ex
@@ -23649,6 +23660,11 @@ msgstr ""
 msgid "The served hosts file could not be written. The reverse proxy may not have heard of new hosts."
 msgstr ""
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "The server can't open this page again. Copy what you have written before you load it anew."
+msgstr ""
+
 #: lib/brando_admin/live/sites/delivery_setup_live.ex
 #, elixir-autogen, elixir-format
 msgid "The settings changed while the test ran. Test again."
@@ -23921,6 +23937,11 @@ msgstr ""
 #: lib/brando_admin/components/form/input/blocks/tiptap_link_dialog.ex
 #, elixir-autogen, elixir-format
 msgid "The text changed while this dialog was open. Cancel and select the text again."
+msgstr ""
+
+#: lib/brando_admin/components/form/shared_text.ex
+#, elixir-autogen, elixir-format
+msgid "The text could not be opened for sharing. It is read-only until the page is loaded anew."
 msgstr ""
 
 #: lib/brando_admin/components/form/notes_drawer.ex

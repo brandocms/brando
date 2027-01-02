@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import watchLine, { keepPage, lineIsLost } from '../../assets/src/line.js'
+import watchLine, { keepPage, lineIsLost, pageIsOver } from '../../assets/src/line.js'
 
 // The line to the server as a page sees it (`assets/src/line.js`): when it says that there
 // is none, and what it does instead of LiveView's load of a new page. The socket is a
@@ -13,7 +13,7 @@ function setup(t, { holds = () => false, answers = true } = {}) {
   const before = { window: globalThis.window, fetch: globalThis.fetch }
   Object.assign(globalThis, { window: page, fetch: () => page.fetch() })
   t.after(() => Object.assign(globalThis, before))
-  page.location = { href: 'https://example.com/admin/pages/update/1' }
+  page.location = { href: 'https://example.com/admin/pages/update/1', pathname: '/admin/pages/update/1' }
   page.fetch = async () => {
     if (answers === false) throw new TypeError('Failed to fetch')
     return { type: 'basic', status: answers === true ? 200 : answers }
@@ -30,18 +30,36 @@ function setup(t, { holds = () => false, answers = true } = {}) {
     handleVisibilityChange: () => socket.tried++,
   }
   const view = {
-    connected: true, destroyed: false, isConnected: () => view.connected, isDestroyed: () => view.destroyed,
+    id: 'page', connected: true, destroyed: false, channel: { topic: 'lv:page' },
+    isConnected: () => view.connected, isDestroyed: () => view.destroyed, isJoinPending: () => view.pending,
     el: { contains: form => form === view.form },
   }
   const loads = []
-  const liveSocket = { getSocket: () => socket, reloadWithJitter: view => loads.push(view) }
+  page.location.reload = () => loads.push(view)
+  // As LiveView's: it waits by itself, and then takes the page with what is in it
+  const storage = new Map()
+  const liveSocket = {
+    main: view, roots: { page: view }, pendingLink: null,
+    localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)) },
+    getSocket: () => socket,
+    reloadWithJitter() {
+      socket.connected = false
+      setTimeout(() => { view.destroyed = true; loads.push("LiveView's own") }, 5000)
+    },
+    unload() { view.destroyed = true },
+    redirect(...to) { this.unload(); loads.push(to) },
+    historyRedirect(...to) { loads.push(to) },
+    newRootView: el => ({ join: () => joined.push(el) }),
+  }
+  const joined = []
   watchLine(liveSocket, holds)
   const wait = async ms => {
     t.mock.timers.tick(ms)
     for (let i = 0; i < 5; i++) await Promise.resolve()
   }
   return {
-    page, socket, view, told, loads, wait, liveSocket,
+    page, socket, view, told, loads, wait, liveSocket, storage, joined,
+    isIn: () => { view.connected = true; on.message({ topic: 'lv:page', payload: { response: { rendered: {} } } }) },
     send: () => socket.onSent(), hear: () => on.message(), open: () => { socket.connected = true; on.open() },
   }
 }
@@ -161,6 +179,102 @@ test('what is written while the server is asked stays', async t => {
   assert.deepEqual(loads, [])
 })
 
+test('a page that holds something is refused three times, and says that the server will not have it back', async t => {
+  let holds = true
+  const { liveSocket, view, loads, told, wait, isIn, page } = setup(t, { holds: () => holds })
+  view.connected = false
+  for (const over of [false, false, true]) {
+    liveSocket.reloadWithJitter(view)
+    assert.equal(!!pageIsOver(), over)
+  }
+  await wait(60000)
+  assert.deepEqual([loads, told], [[], [false]])
+  pageIsOver()()
+  assert.deepEqual(loads, [view], 'its editor loads it')
+
+  // The server was only starting
+  isIn()
+  assert.deepEqual([pageIsOver(), told.length], [null, 2])
+
+  // And one with nothing in it goes by itself, in the same moment as it is asked
+  holds = false
+  view.connected = false
+  liveSocket.reloadWithJitter(view)
+  page.fetch = async () => ({ type: 'basic', status: 200 })
+  await wait(10000)
+  assert.deepEqual(loads, [view, view])
+})
+
+test('a redirect takes no page that holds something and wants in again, and nothing in it is taken down', async t => {
+  let holds = true
+  const { liveSocket, view, loads, isIn } = setup(t, { holds: () => holds })
+  const login = ['/admin/login', null, null]
+  view.connected = false
+  liveSocket.redirect(...login)
+  assert.deepEqual([loads, view.destroyed, !!pageIsOver()], [[], false, true])
+  pageIsOver()()
+  assert.deepEqual([loads, view.destroyed], [[login], false], 'the browser asks, and one can stay')
+  // From a page that is in, it asks too
+  isIn()
+  liveSocket.redirect(...login)
+  assert.deepEqual([loads.length, view.destroyed, pageIsOver()], [2, false, null])
+  holds = false
+  view.connected = false
+  liveSocket.redirect(...login)
+  assert.deepEqual([loads.length, view.destroyed], [3, true])
+})
+
+test('a live redirect takes no page that holds something and wants in again, and leads on one that is in', async t => {
+  const { liveSocket, view, loads } = setup(t, { holds: () => true })
+  const [server, click] = [new Event('phx:server-navigate'), new Event('click')]
+  for (const [event, connected, pending, goes] of [
+    [server, false, true, false], [server, true, true, false], [server, true, false, true], [click, false, true, true],
+  ]) {
+    loads.length = 0
+    Object.assign(view, { connected, pending })
+    liveSocket.historyRedirect(event, '/admin/pages')
+    assert.equal(loads.length === 1, goes)
+  }
+})
+
+test('the browser asks for as long as the page holds something', t => {
+  let holds = true
+  const { page } = setup(t, { holds: () => holds })
+  const leaves = () => {
+    const event = new Event('beforeunload', { cancelable: true })
+    page.dispatchEvent(event)
+    return !event.defaultPrevented
+  }
+  assert.equal(leaves(), false)
+  holds = false
+  assert.equal(leaves(), true)
+})
+
+test('a page that has been loaded again and again waits longer, by the count that LiveView keeps', async t => {
+  const { liveSocket, view, loads, wait, storage } = setup(t)
+  const count = '/admin/pages/update/1-consecutive-reloads'
+  view.connected = false
+  liveSocket.reloadWithJitter(view)
+  await wait(10000)
+  assert.deepEqual([loads.length, storage.get(count)], [1, '1'])
+  storage.set(count, '10')
+  liveSocket.reloadWithJitter(view)
+  await wait(29999)
+  assert.equal(loads.length, 1)
+  await wait(30001)
+  assert.equal(loads.length, 2)
+})
+
+test('what LiveView has given up beside the page joins again with it', t => {
+  const { liveSocket, isIn, joined } = setup(t)
+  const root = (destroyed, sticky, isConnected = true) => ({ isDestroyed: () => destroyed, el: { isConnected, hasAttribute: () => sticky } })
+  const uploads = root(true, true)
+  Object.assign(liveSocket.roots, { uploads: { id: 'uploads', ...uploads }, nav: root(false, true), before: root(true, false), gone: root(true, true, false) })
+  liveSocket.main.el.hasAttribute = () => false
+  isIn()
+  assert.deepEqual(joined, [uploads.el])
+})
+
 // There is no public way to this in LiveView
 test('LiveView asks for a new page where the page expects it, and says why of an unanswered push alone', async () => {
   const at = ['deps', 'e2e/deps', 'assets/node_modules']
@@ -170,4 +284,7 @@ test('LiveView asks for a new page where the page expects it, and says why of an
   assert.match(source, /\n {2}reloadWithJitter\(view, log\)/)
   assert.equal(source.match(/\.reloadWithJitter\(this(\.main)?\)/g).length, 3)
   assert.equal(source.match(/\.reloadWithJitter\(this, \(\) =>/g).length, 1)
+  assert.match(source, /\n {2}isJoinPending\(\)/)
+  assert.match(source, /CONSECUTIVE_RELOADS = "consecutive-reloads"/)
+  for (const name of ['redirect\\(to, flash, reloadToken\\)', 'historyRedirect\\(e, href,', 'unload\\(\\)', 'newRootView\\(el,']) assert.match(source, new RegExp(`\\n {2}${name}`))
 })

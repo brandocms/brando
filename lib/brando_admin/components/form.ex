@@ -1771,11 +1771,12 @@ defmodule BrandoAdmin.Components.Form do
     end
   end
 
-  # A missing entry (a stale link, or one deleted in another tab) is not a crash.
-  # Raising for it took the LiveView down after it had connected, and the
-  # client's rejoin mounted it again straight into the same load — forever. Say
-  # so and go back to the listing instead.
-  defp entry_not_found(socket) do
+  @doc """
+  Says that the entry is missing (a stale link, or one deleted in another tab) and goes back
+  to the listing. That is not a crash: raising for it took the LiveView down after it had
+  connected, and the client's rejoin mounted it again straight into the same load, forever.
+  """
+  def entry_not_found(socket) do
     %{schema: schema, current_user: current_user} = socket.assigns
 
     BrandoAdmin.Toast.send_to(

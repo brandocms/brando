@@ -2,7 +2,7 @@ import tippy from 'tippy.js'
 import { Dom } from '@brandocms/jupiter'
 import { alertError, alertWarning, alertInfo, closeAlert } from '../../alerts'
 import { prefersReducedMotion } from '../../motion'
-import { lineIsLost } from '../../line'
+import { lineIsLost, pageIsOver } from '../../line'
 import visitBlock from '../Form/visitBlock'
 
 // For an entry field, which is always there. `Form/visitBlock.js` goes to a
@@ -126,8 +126,9 @@ export default app => ({
     })
 
     // Nothing is heard (`line.js`), or a save asks for the server meanwhile
-    this.onLine = () => app.toast.connection(app.disconnected || lineIsLost())
+    this.onLine = () => app.toast.connection(app.disconnected || lineIsLost(), pageIsOver())
     window.addEventListener('brando:line', this.onLine)
+    this.onLine()
 
     this.tippys = []
     this.initializeTippy()
