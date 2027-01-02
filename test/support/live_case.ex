@@ -47,6 +47,7 @@ defmodule Brando.LiveCase do
   import Phoenix.ConnTest, only: [get: 2]
 
   alias Brando.Test.AdminPage
+  alias Phoenix.LiveViewTest.TreeDOM
 
   require Phoenix.LiveViewTest
 
@@ -406,6 +407,18 @@ defmodule Brando.LiveCase do
   def settle(view) do
     Phoenix.LiveViewTest.render(view)
     Phoenix.LiveViewTest.render(view)
+  end
+
+  @doc """
+  The page of `view`, a form, once its account may not change the entry any more. The form is
+  drawn a last time, its process ends, and the page is told that it is closed, so it stays as
+  it is. When a process ends in another way this page is gone with it.
+  """
+  def closed_page(%{pid: pid, proxy: {_ref, _topic, proxy}}) do
+    gone = Process.monitor(pid)
+    ExUnit.Assertions.assert_receive({:DOWN, ^gone, _, _, _})
+    {:ok, {page, _path}} = GenServer.call(proxy, :html)
+    TreeDOM.to_html(page)
   end
 
   @doc """

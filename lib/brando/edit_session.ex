@@ -798,6 +798,17 @@ defmodule Brando.EditSession do
   end
 
   @doc """
+  Tells the forms an entry is open in that it is deleted, `%{name: by whom, for_good?: _}`,
+  or with nil that it is back. Once that has committed.
+  """
+  @spec tell_deleted(struct(), %{name: String.t() | nil, for_good?: boolean()} | nil) :: :ok
+  def tell_deleted(%schema{id: id}, deleted) do
+    topic = Tenant.Topic.entry("field_sync", schema, id)
+    Brando.Repo.after_commit(fn -> PubSub.broadcast(Brando.pubsub(), topic, {:entry_deleted, deleted}) end)
+    :ok
+  end
+
+  @doc """
   The caller has saved the working copy that is edited in the session with `ref`, or
   activated a revision from it. The other forms that show it hear so,
   `:edit_session_copy_over`, and the session ends as they leave: nobody comes back to it,

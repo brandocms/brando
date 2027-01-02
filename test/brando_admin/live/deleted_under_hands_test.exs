@@ -10,6 +10,8 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
   alias Brando.EditSession
 
   @notice "[data-testid=taken-out]"
+  @before "[data-testid=draft-notice]"
+  @panel "[data-testid=draft-panel]"
 
   setup :two_editors
 
@@ -147,6 +149,114 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
     refute has_element?(c.b, @notice)
     for uid <- ~w(one two), do: assert(shown_text(c.b, uid) == "<p>Bob in #{uid}</p>")
     assert state(c.article).order == ~w(one two three)
+  end
+
+  # The block was saved before, and its deletion is too: nothing is left to put the text in
+  test "what was written in a block that is gone is there to copy, and stays until its editor lets go", c do
+    both_see(c, "one")
+    type(c.b, "two", "<p>Bob in two</p>")
+    saved_away(c, "one")
+    c.b |> element("#{@notice} button", "Have a look") |> render_click()
+    panel = "[data-testid=draft-panel]"
+    assert_push_event(c.b, "b:scroll_to", %{selector: "#article_form-draft-recovery .draft-recovery-panel"})
+    assert has_element?(c.b, "#{panel} [data-testid=draft-stays]", "It can’t go back by itself. Copy what you need.")
+    refute has_element?(c.b, "#{panel} button[phx-click=draft_restore]")
+    # By no number or ID, and without a word of what can't be done
+    panel = c.b |> element(panel) |> render() |> Floki.parse_fragment!()
+    assert panel |> Floki.find("ins.text-diff-text") |> Enum.map(&Floki.text/1) == ["Bob in one"]
+    refute Floki.text(panel) =~ "bring them back"
+    refute Floki.text(panel) =~ "if this fails"
+  end
+
+  test "what has a place goes back, and the rest stays on offer", c do
+    type(c.b, "one", "<p>Bob in one</p>")
+    type(c.b, "two", "<p>Bob in two</p>")
+    flush_all()
+    for view <- [c.b, c.a], do: kill_live(view)
+    await(fn -> is_nil(EditSession.whereis(EditSession.ref_for(c.article))) end)
+    a = open(c.conn, c.article)
+    blocks(a, event: "delete_block", uid: "one")
+    save(a)
+
+    b = open(c.bob_conn, c.article)
+    b |> element("[data-testid=draft-notice] button", "Have a look") |> render_click()
+    assert has_element?(b, "[data-testid=draft-stays]", "What some of this was in is gone")
+    b |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+    await(fn -> shown_text(b, "two") == "<p>Bob in two</p>" end)
+    flush_all()
+    settle(b)
+
+    await(fn -> has_element?(b, "#{@notice} button, [data-testid=draft-notice] button", "Have a look") end)
+    b |> element("#{@notice} button, [data-testid=draft-notice] button", "Have a look") |> render_click()
+    panel = b |> element("[data-testid=draft-panel]") |> render()
+    assert panel =~ "Bob in one"
+    refute panel =~ "Bob in two"
+    assert panel =~ "What this was in is gone"
+  end
+
+  # The letters that were on their way as it went are beside their draft
+  defp last_letters(view, page, uid) do
+    path = ~w(entry_block block refs 0 data data text)
+    hand_typing(view, "article_form", [typed_in_block(page, uid, "blocks", path, "<p>Last letters in #{uid}</p>")])
+    settle(view)
+  end
+
+  defp look(view) do
+    await(fn -> has_element?(view, "#{@notice} button", "Have a look") end)
+    view |> element("#{@notice} button", "Have a look") |> render_click()
+    view |> element(@panel) |> render()
+  end
+
+  test "of two blocks that are gone, all that is discarded is shown", c do
+    for uid <- ~w(one two), do: both_see(c, uid)
+    page = settle(c.b)
+    for uid <- ~w(one two), do: blocks(c.a, event: "delete_block", uid: uid)
+    save(c.a)
+    await(fn -> has_element?(c.b, "#{@notice} button", "Have a look") end)
+    last_letters(c.b, page, "one")
+
+    shown = look(c.b)
+    for text <- ["Last letters in one", "Bob in two"], do: assert(shown =~ text)
+    c.b |> element("#{@panel} button[phx-click=draft_discard]") |> render_click()
+    for notice <- [@notice, @before], do: refute(has_element?(c.b, notice))
+  end
+
+  test "letters that come after the answer are asked about", c do
+    both_see(c, "one")
+    page = settle(c.b)
+    blocks(c.a, event: "delete_block", uid: "one")
+    await(fn -> has_element?(c.b, @notice) end)
+    discard(c.b)
+    save(c.a)
+    settle(c.b)
+    for notice <- [@notice, @before], do: refute(has_element?(c.b, notice))
+
+    last_letters(c.b, page, "one")
+    assert look(c.b) =~ "Last letters in one"
+    c.b |> element("#{@panel} button[phx-click=draft_dismiss]") |> render_click()
+    for notice <- [@notice, @before], do: refute(has_element?(c.b, notice))
+  end
+
+  # By the block alone it was taken for what they typed now, and put away with it
+  test "an older copy of what was in the block stays on offer by itself", c do
+    both_see(c, "one")
+    page = settle(c.b)
+    blocks(c.a, event: "delete_block", uid: "one")
+    await(fn -> has_element?(c.b, @notice) end)
+    last_letters(c.b, page, "one")
+    for view <- [c.b, c.a], do: kill_live(view)
+    await(fn -> is_nil(EditSession.whereis(EditSession.ref_for(c.article))) end)
+
+    # Nobody saved that, so the block is there
+    c = %{c | a: open(c.conn, c.article), b: open(c.bob_conn, c.article)}
+    type(c.b, "one", "<p>Written today</p>")
+    await(fn -> shown_text(c.a, "one") == "<p>Written today</p>" end)
+    saved_away(c, "one")
+    discard(c.b)
+    refute has_element?(c.b, @notice)
+    c.b |> element("#{@before} button", "Have a look") |> render_click()
+    assert has_element?(c.b, @panel, "Last letters in one")
+    refute has_element?(c.b, @panel, "Written today")
   end
 
   test "one that is put away in the panel is asked about no more", c do

@@ -83,6 +83,7 @@ defmodule BrandoAdmin.Components.Form do
   alias BrandoAdmin.Components.Form.Preview
   alias BrandoAdmin.Components.Form.PreviewChooser
   alias BrandoAdmin.Components.Form.Primitives
+  alias BrandoAdmin.Components.Form.Refused
   alias BrandoAdmin.Components.Form.RevisionsDrawer
   alias BrandoAdmin.Components.Form.RichTextAI
   alias BrandoAdmin.Components.Form.Rows
@@ -174,6 +175,10 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:tab_access, Tabs.current())
      |> assign(:tab_editing?, Tabs.editing?())
      |> assign(:tab_release, nil)
+     # Its editor may not change the entry any more (`BrandoAdmin.Authorization`)
+     |> assign(:closed?, false)
+     # Who deleted the entry, when it is
+     |> assign(:deleted, nil)
      # What a page that is back brings, until the blocks are there
      |> assign(:returned, nil)
      |> assign(:page_token, nil)
@@ -380,11 +385,19 @@ defmodule BrandoAdmin.Components.Form do
   #
   # Of an editor's tabs on the entry, one edits (`LiveView.Form.Tabs`). The
   # others show the entry as the editing tab has it, through the edit
-  # session, and change nothing: the form and its block fields
-  # are inert, events that would change the entry are ignored
+  # session, and change nothing: nothing goes in the form and its block fields
+  # (`hooks/Form/closed.js`), events that would change the entry are ignored
   # (`@read_only_events`), its block fields send no ops, uploads finishing
   # there are not attached (`LiveView.Form.Hooks`), and what its page typed
   # offline goes to a draft the editing tab offers (`keep_typing_apart/2`).
+
+  def update(%{event: "entry_deleted", deleted: deleted}, socket), do: {:ok, assign(socket, :deleted, deleted)}
+
+  # The last time it is drawn
+  def update(%{event: "closed"}, socket) do
+    BrandoAdmin.Authorization.draws_closed()
+    {:ok, assign(socket, closed?: true, tab_editing?: false)}
+  end
 
   # This tab's mode changed. A tab that came to edit takes what the other tab's page
   # had typed and not sent (`handover`). The rest is in the session already.
@@ -1487,10 +1500,18 @@ defmodule BrandoAdmin.Components.Form do
   defp entry_opened(socket, entry) do
     socket
     |> assign(:entry, entry)
+    |> assign(:deleted, deleted(entry))
     |> find_copy()
     |> finish_form_update()
     |> announce_join()
   end
+
+  defp deleted(%schema{id: id, deleted_at: %{}}) do
+    by = schema |> Brando.Activity.trashed_by([id]) |> Map.get(id)
+    %{name: by && by.name, for_good?: false}
+  end
+
+  defp deleted(_entry), do: nil
 
   ## Working copies
   #
@@ -4459,6 +4480,7 @@ defmodule BrandoAdmin.Components.Form do
         data-draft-leave-message={leave_message()}
         data-save-closes={@layout == :entry}
         data-notes={notes?(@layout, @entry_id) && "#{@id}-notes"}
+        data-closed={@closed?}
       >
         <%!-- Typing that isn't stored is sent again from this empty element, see `draftRecovery.js` --%>
         <span id={"#{@id}-draft-capture"} data-draft-capture phx-target={@myself} hidden></span>
@@ -4507,12 +4529,14 @@ defmodule BrandoAdmin.Components.Form do
           />
 
           <TabNotice.render
+            :if={!@closed?}
             id={"#{@id}-tab-notice"}
             access={@tab_access}
             close_to={tab_close_path(@schema)}
           />
 
           <.live_component
+            :if={!@closed?}
             module={DraftRecoveryComponent}
             id={DraftRecoveryComponent.id(@id)}
             dom_id={"#{@id}-draft-recovery"}
@@ -4622,6 +4646,7 @@ defmodule BrandoAdmin.Components.Form do
                 read_generation={@read_generation}
               />
               <.live_component
+                :if={!@closed?}
                 module={DraftRecoveryComponent}
                 id={DraftRecoveryComponent.status_id(@id)}
                 dom_id={"#{@id}-save-state"}
@@ -4726,6 +4751,9 @@ defmodule BrandoAdmin.Components.Form do
             </div>
           </div>
 
+          <TabNotice.closed :if={@closed?} id={"#{@id}-closed"} />
+          <TabNotice.deleted :if={@deleted && !@closed?} id={"#{@id}-deleted"} deleted={@deleted} />
+
           <.live_component
             :if={@layout == :entry}
             module={DraftRecoveryComponent}
@@ -4780,7 +4808,8 @@ defmodule BrandoAdmin.Components.Form do
             data-entry={@fields_seed.form.name}
             phx-change="validate"
             phx-auto-recover="recover_form"
-            inert={!@tab_editing?}
+            data-closed={!@tab_editing?}
+            tabindex={!@tab_editing? && "-1"}
           >
             <input type="hidden" name={"#{@fields_seed.form.name}[#{:__force_change}]"} phx-debounce="0" />
             <input :if={@creation_token} type="hidden" name="__entry_creation" value={@creation_token} />
@@ -5343,11 +5372,15 @@ defmodule BrandoAdmin.Components.Form do
 
   def handle_event("leave_out", params, socket), do: {:noreply, Drafts.leave_out(socket, params["uid"])}
 
-  def handle_event("draft_open", %{"id" => id}, socket), do: {:noreply, Drafts.review(socket, id)}
+  # The panel is at the top of the form, and what opens it can be anywhere
+  def handle_event("draft_open", %{"id" => id}, %{assigns: %{id: form}} = socket) do
+    panel = %{selector: "##{form}-draft-recovery .draft-recovery-panel"}
+    {:noreply, socket |> Drafts.review(id) |> push_event("b:scroll_to", panel)}
+  end
 
   def handle_event("draft_open", _, socket) do
     case Drafts.offered(socket.assigns.draft) do
-      [offer | _] -> {:noreply, Drafts.review(socket, offer.id)}
+      [offer | _] -> handle_event("draft_open", %{"id" => offer.id}, socket)
       [] -> {:noreply, socket}
     end
   end
@@ -8691,71 +8724,37 @@ defmodule BrandoAdmin.Components.Form do
 
   # `env` says what the errors stopped: a save, or opening the live preview.
   defp push_errors(socket, changeset, form, schema, env \\ :save) do
-    error_title = gettext("Error")
-
-    error_notice =
-      case env do
-        :save ->
-          gettext("Error while saving form. Please correct marked fields and resubmit<br><br>Fields marked invalid:")
-
-        :live_preview ->
-          gettext(
-            "Cannot open Live Preview with errors in form. Please correct marked fields and try again<br><br>Fields marked invalid:"
-          )
-      end
-
-    traversed_errors =
-      traverse_errors(changeset, fn {msg, opts} ->
-        String.replace(msg, "%{count}", to_string(opts[:count]))
-      end)
-
-    error_keys = Map.keys(traversed_errors)
-
-    {group_items, _grouped_keys} = group_constraint_items(changeset, form, schema)
+    title = if env == :save, do: gettext("It isn’t saved yet"), else: gettext("The preview can’t be shown yet")
+    {groups, grouped_keys} = group_constraint_items(changeset, form, schema)
 
     # A field this form does not draw (a named form that leaves it out) can
-    # still be refused: no input marks it, so the alert gives its messages
+    # still be refused: no input marks it
     {drawn_keys, undrawn_keys} = split_error_keys(changeset, form, schema)
+    items = Refused.items(socket, changeset, form, drawn_keys)
 
     tab_with_first_error =
-      (drawn_keys ++ error_keys)
+      (drawn_keys ++ grouped_keys ++ undrawn_keys)
       |> List.first()
       |> Brando.Blueprint.Forms.get_tab_for_field(form)
 
-    translated_error_keys =
-      drawn_keys
-      |> Brando.Blueprint.Utils.translate_error_keys(form, schema)
-      |> Kernel.++(group_items)
+    drawn =
+      Enum.map(groups, &gettext("%{what}: choose one.", what: "<b>#{Alert.escape(&1)}</b>")) ++ Enum.map(items, & &1.html)
 
-    # Include nested association errors as "parent → child → field" paths
-    nested_error_paths = traversed_errors |> Map.drop(undrawn_keys) |> flatten_nested_errors()
-
-    all_error_items =
-      for key <- translated_error_keys do
-        "<li class=\"text-mono\">#{Alert.escape(key)}</li>"
-      end ++
-        for {path, messages} <- nested_error_paths do
-          "<li class=\"text-mono\">#{Alert.escape(path)}: #{Alert.escape(Enum.join(messages, ", "))}</li>"
-        end
-
-    undrawn_items =
+    undrawn =
       for key <- undrawn_keys do
         {label, message} = ErrorTranslator.undrawn_entry(changeset, key, schema, &Primitives.translate_error/1)
-        "<li class=\"text-mono\">#{Alert.escape(label)}: #{Alert.escape(message)}</li>"
+        "<b>#{Alert.escape(label)}</b>: #{Alert.escape(message)}"
       end
 
-    undrawn_notice =
-      if undrawn_items != [] do
-        """
-        <br>#{gettext("This form does not show these fields:")}<br><br>
-        <ul class="error-keys">#{undrawn_items}</ul>
-        """
-      end
+    # Never a refusal without a word of what it is for
+    drawn =
+      if drawn == [] and undrawn == [],
+        do: [gettext("Something in the entry can’t be saved as it is, and the form can’t tell what.")],
+        else: drawn
 
-    error_msg = """
-    #{error_notice}<br><br>
-    <ul class="error-keys">#{all_error_items}</ul>
-    #{undrawn_notice}
+    html = """
+    #{error_list(drawn)}
+    #{if undrawn != [], do: "<br>#{gettext("This form does not show these fields:")}<br><br>" <> error_list(undrawn)}
     """
 
     require Logger
@@ -8765,41 +8764,37 @@ defmodule BrandoAdmin.Components.Form do
 
     Changeset errors:
 
-    #{inspect(traversed_errors, pretty: true)}
+    #{inspect(traverse_errors(changeset, & &1), pretty: true)}
 
     """)
 
     socket
     |> assign(:active_tab, tab_with_first_error)
     |> push_event("b:select_form_tab", %{id: "#{socket.assigns.id}-el", name: tab_with_first_error})
-    |> push_event("b:alert", %{title: error_title, html: error_msg, type: "error"})
-    |> go_to_first_error(refused_blocks(changeset, form))
+    |> push_event("b:alert", %{title: title, html: html, type: "error"})
+    |> go_to_first_error(Refused.blocks(changeset, form), for(%{theirs: id} when id != nil <- items, do: id))
   end
 
-  # The page goes to the first error it shows. A block may not show its own yet, so the
-  # blocks that are refused come first (`BlockField`, "show_refused").
-  defp go_to_first_error(socket, []), do: push_event(socket, "b:scroll_to_first_error", %{})
+  defp error_list(items), do: ~s(<ul class="error-keys">#{Enum.map(items, &"<li>#{&1}</li>")}</ul>)
 
-  defp go_to_first_error(socket, refused) do
-    for {field, uids} <- refused,
-        do: send_update(BlockField, id: "#{socket.assigns.id}-blocks-#{field}", event: "show_refused", uids: uids)
+  # The page goes to the first error it shows. A block may not show its own yet, so the
+  # blocks that are refused come first (`BlockField`, "show_refused"). The cursor goes along,
+  # but not where a colleague who is here did it (`theirs`, by their place in the page): it
+  # would lock the field for them, who are the ones to mend it.
+  defp go_to_first_error(socket, [], theirs), do: push_event(socket, "b:scroll_to_first_error", %{theirs: theirs})
+
+  defp go_to_first_error(socket, refused, theirs) do
+    for {field, blocks} <- refused do
+      send_update(BlockField,
+        id: "#{socket.assigns.id}-blocks-#{field}",
+        event: "show_refused",
+        uids: Enum.map(blocks, &elem(&1, 0)),
+        theirs: theirs
+      )
+    end
 
     socket
   end
-
-  # The blocks with an error in them, by block field
-  defp refused_blocks(changeset, form) do
-    for %{name: name} <- form.blocks,
-        uids = changeset |> get_change(:"entry_#{name}", []) |> Enum.flat_map(&refused_uids/1),
-        uids != [],
-        do: {name, uids}
-  end
-
-  defp refused_uids(%Changeset{valid?: true}), do: []
-  defp refused_uids(%Changeset{changes: %{block: %Changeset{} = block}}), do: refused_uids(block)
-
-  defp refused_uids(%Changeset{changes: changes} = block),
-    do: [get_field(block, :uid) | changes |> Map.get(:children, []) |> Enum.flat_map(&refused_uids/1)]
 
   # The fields `changeset` refuses, apart from those in a `one_of` or
   # `exactly_one_of` set, as `{drawn, undrawn}` by `form`.
@@ -8838,32 +8833,6 @@ defmodule BrandoAdmin.Components.Form do
   defp group_error_key(changeset, field) do
     relation_key = :"#{field}_id"
     if Map.has_key?(changeset.data, relation_key), do: relation_key, else: field
-  end
-
-  defp flatten_nested_errors(errors, prefix \\ []) do
-    Enum.flat_map(errors, fn
-      {field, messages} when is_list(messages) ->
-        flatten_error_messages(messages, prefix, prefix ++ [field])
-
-      {field, nested} when is_map(nested) ->
-        flatten_nested_errors(nested, prefix ++ [field])
-
-      _ ->
-        []
-    end)
-  end
-
-  defp flatten_error_messages(messages, prefix, path) do
-    if Enum.all?(messages, &is_binary/1) do
-      # Only include if this is a nested path (not top-level, those are handled separately)
-      if prefix == [], do: [], else: [{Enum.join(path, " → "), messages}]
-    else
-      # messages contains nested maps (from associations)
-      Enum.flat_map(messages, fn
-        nested when is_map(nested) -> flatten_nested_errors(nested, path)
-        _ -> []
-      end)
-    end
   end
 
   @doc """

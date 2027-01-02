@@ -98,7 +98,7 @@ defmodule BrandoAdmin.OneTabPerUserTest do
   test "a tab opened alone edits", c do
     assert mode(c.a) == :editing
     refute has_element?(c.a, ~s([data-testid="tab-notice"]))
-    refute has_element?(c.a, "#page_form_form[inert]")
+    refute has_element?(c.a, "#page_form_form[data-closed]")
   end
 
   test "the second tab shows the notice, and changes nothing", c do
@@ -106,7 +106,7 @@ defmodule BrandoAdmin.OneTabPerUserTest do
 
     assert mode(b) == :waiting
     assert notice(b, "waiting")
-    assert has_element?(b, "#page_form_form[inert]")
+    assert has_element?(b, "#page_form_form[data-closed]")
     assert mode(c.a) == :editing
 
     # What gets through anyway is ignored
@@ -133,9 +133,9 @@ defmodule BrandoAdmin.OneTabPerUserTest do
     settle(b)
 
     assert notice(c.a, "released")
-    assert has_element?(c.a, "#page_form_form[inert]")
+    assert has_element?(c.a, "#page_form_form[data-closed]")
     refute has_element?(b, ~s([data-testid="tab-notice"]))
-    refute has_element?(b, "#page_form_form[inert]")
+    refute has_element?(b, "#page_form_form[data-closed]")
 
     # B goes on with A's work, which is in one draft and not on offer
     assert {field(b, :title), field(b, :css_classes)} == {"Om oss, A", "wide"}
@@ -238,7 +238,7 @@ defmodule BrandoAdmin.OneTabPerUserTest do
     await(fn -> b |> render() |> String.contains?("The other tab was closed") end, div(@presence_wait, 20))
 
     assert mode(b) == :waiting
-    assert has_element?(b, "#page_form_form[inert]")
+    assert has_element?(b, "#page_form_form[data-closed]")
 
     # Edit here: no tab to hand over
     claim(b)

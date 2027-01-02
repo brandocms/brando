@@ -333,8 +333,7 @@ defmodule BrandoAdmin.Forms.FormFormLiveTest do
         rows = for value <- colleagues, do: %{"value" => value, "label" => String.upcase(value)}
         {:ok, _} = with_options(c.form, rows, c.current_user)
         before = options(c.form)
-        view = back_and_restored(c, typed, "Web app, offline")
-        assert view |> element(".loose-rows") |> render() =~ "Web app, offline"
+        view = back_without_a_place(c, typed, "Web app, offline")
         save(view)
         assert options(c.form) == before
       end
@@ -346,29 +345,31 @@ defmodule BrandoAdmin.Forms.FormFormLiveTest do
       typed =
         for {name, value} <- [{"value", ""}, {"label", "Site, offline"}], do: typed_in_option(c.html, 0, name, value)
 
-      view = back_and_restored(c, typed, "Site, offline")
-      assert view |> element(".loose-rows") |> render() =~ "Site, offline"
+      view = back_without_a_place(c, typed, "Site, offline")
       save(view)
       assert options(c.form) == before
     end
 
     test "is offered when all it has is the value of another one", c do
       before = options(c.form)
-      view = back_and_restored(c, [typed_in_option(c.html, 0, "value", "app")], "Typed in rows that are gone")
-      assert view |> element(".loose-rows") |> render() =~ "app"
+      view = back_without_a_place(c, [typed_in_option(c.html, 0, "value", "app")], "Typed in rows that are gone")
       save(view)
       assert options(c.form) == before
     end
 
     test "is offered as an option taken out when it was cleared", c do
       typed = for name <- ["value", "label"], do: typed_in_option(c.html, 0, name, "")
-      c |> back_and_restored(typed, "app") |> save()
+      view = back_and_offered(c, typed, "app")
+      refute has_element?(view, "[data-testid=draft-stays]")
+      view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+      settle(view)
+      save(view)
       assert options(c.form) == %{option_values: ["app"], option_labels: %{"app" => "App"}}
     end
 
     # The page lets go of what is on offer, and the options are as they were
     # until its editor restores it
-    defp back_and_restored(c, typed, offered) do
+    defp back_and_offered(c, typed, offered) do
       {view, _html} = open(c.conn, c.form.id)
 
       shown = fn ->
@@ -384,8 +385,14 @@ defmodule BrandoAdmin.Forms.FormFormLiveTest do
 
       view |> element("[data-testid=draft-notice] button[phx-click=draft_open]") |> render_click()
       assert view |> element("[data-testid=draft-panel]") |> render() =~ offered
-      view |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
-      settle(view)
+      view
+    end
+
+    # It can be read and copied, and no button says that it brings it back
+    defp back_without_a_place(c, typed, offered) do
+      view = back_and_offered(c, typed, offered)
+      assert has_element?(view, "[data-testid=draft-panel] [data-testid=draft-stays]")
+      refute has_element?(view, "[data-testid=draft-panel] button[phx-click=draft_restore]")
       view
     end
   end
