@@ -1,3 +1,5 @@
+- When the connection to the server goes quiet, the admin says so within some seconds and keeps what an editor writes or drags until it is back. The page no longer loads itself again with that in it, and a save meanwhile says that there is no connection.
+
 - An editor who opens an entry just after a colleague has left a field no longer finds that field locked.
 
 - With shared typing on, a text is no longer read-only for the rest of the visit when the server was busy for some seconds as the editor went into it.
