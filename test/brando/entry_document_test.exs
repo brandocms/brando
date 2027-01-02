@@ -76,6 +76,33 @@ defmodule Brando.EntryDocumentTest do
       assert EntryDocument.differing(document, c.load.()) == []
     end
 
+    # As `brando_262` names the ones the entry has
+    test "from before every variable had a key of its own gives them one, and the last keeps the key it prints by", c do
+      var = &%Brando.Content.Var{key: &1, value: &2}
+
+      vars = [
+        var.("a", "1"),
+        var.("b", "2"),
+        var.("a", "3"),
+        var.("a__2", "4"),
+        var.("a", "5"),
+        var.(nil, "6"),
+        var.(nil, "7")
+      ]
+
+      named = [{"a__4", "1"}, {"b", "2"}, {"a__3", "3"}, {"a__2", "4"}, {"a", "5"}, {nil, "6"}, {nil, "7"}]
+
+      stored =
+        update_in(c.load.(), [Access.key(:entry_blocks), Access.at(1), Access.key(:block)], fn block ->
+          [row | _] = block.table_rows
+          %{block | vars: vars, table_rows: [%{row | vars: vars}]}
+        end)
+
+      assert {:ok, document} = stored |> Brando.Utils.term_to_binary() |> EntryDocument.decode()
+      [_, %{block: %{vars: vars, table_rows: [%{vars: cells}]}}] = document.entry_blocks
+      for vars <- [vars, cells], do: assert(Enum.map(vars, &{&1.key, &1.value}) == named)
+    end
+
     test "is loaded in as many queries for many rows as for few", c do
       load = fn -> Article |> Repo.get!(Stored.article_id()) |> EntryDocument.complete() end
       few = queries(load)

@@ -732,7 +732,8 @@ string or a per-language map, `%{"en" => "Keep it short", "no" => "Hold den kort
 accept `{label, value}` pairs or maps with `label` and `value`. Layout declarations
 are `width` (`:full`, `:half`, `:third`, `:fourth`, `:auto`, `:fill`), `new_row`
 and `placement` (`:content`, `:config`, `:hidden`). Var order is declaration order.
-HEEx's reserved assign names cannot be used as var keys.
+HEEx's reserved assign names cannot be used as var keys, and no two vars of a
+module or a table template can have the same key.
 
 A `:link` var can point at an entry of any status. A template that loads that
 entry (`{% assign e = card.identifier | get_entry %}`) gets it on the site only

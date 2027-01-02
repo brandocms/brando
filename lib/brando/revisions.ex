@@ -598,6 +598,8 @@ defmodule Brando.Revisions do
           |> Brando.Trait.run_trait_before_save_callbacks(entry_schema, user)
           |> Content.Blocks.clear_restored_fields()
 
+        Content.Blocks.lock_written_blocks(changeset)
+
         with :ok <- Brando.Authorization.Boundary.change(user, :update, without_past_date(changeset, revision)),
              {:ok, updated_entry} <- Query.update(changeset),
              {:ok, updated_entry} <- settle_blocks(entry_schema, updated_entry, target_entry, revision),

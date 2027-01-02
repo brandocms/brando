@@ -1036,14 +1036,7 @@ defmodule Brando.Content.Transfer do
     field = Catalog.field!(entry.__struct__, expected["field"])
     current = Map.fetch!(entry, field.association) |> Params.snapshot()
 
-    # A receipt from before brando_234 digested var instructions as text,
-    # and one from before brando_225 rich_text vars as html
-    fingerprints =
-      for current <- [current, Contracts.with_plain_instructions(current)],
-          current <- [current, Contracts.with_html_vars(current)],
-          do: Value.digest(current)
-
-    unless expected["fingerprint"] in fingerprints,
+    unless expected["fingerprint"] in Enum.map(Contracts.earlier(current), &Value.digest/1),
       do:
         Error.fail!(
           dgettext(
@@ -1099,8 +1092,7 @@ defmodule Brando.Content.Transfer do
     snapshot = Params.snapshot(entry)
 
     for snapshot <- [EntryCodec.without_derived(snapshot, entry), snapshot],
-        snapshot <- [snapshot, Contracts.with_plain_instructions(snapshot)],
-        snapshot <- [snapshot, Contracts.with_html_vars(snapshot)],
+        snapshot <- Contracts.earlier(snapshot),
         do: Value.digest(snapshot)
   end
 

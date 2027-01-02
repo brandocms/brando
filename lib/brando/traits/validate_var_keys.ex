@@ -1,6 +1,7 @@
 defmodule Brando.Trait.ValidateVarKeys do
   @moduledoc """
-  Validates that module var keys do not collide with reserved HEEx assigns or a Liquid translation dictionary.
+  Validates that the var keys of a module or a table template do not collide with each other, and a
+  module's not with reserved HEEx assigns or a Liquid translation dictionary.
   """
   use Brando.Trait
 

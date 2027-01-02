@@ -683,8 +683,7 @@ defmodule Brando.Content.Transfer.EntryCodec do
 
     fingerprint in for(
       snapshot <- [without_derived(snapshot, entry), snapshot],
-      snapshot <- [snapshot, Brando.Content.Transfer.Contracts.with_plain_instructions(snapshot)],
-      snapshot <- [snapshot, Brando.Content.Transfer.Contracts.with_html_vars(snapshot)],
+      snapshot <- Brando.Content.Transfer.Contracts.earlier(snapshot),
       do: Value.digest(snapshot)
     )
   end
