@@ -23,7 +23,7 @@ defmodule BrandoAdmin.Components.Form.Chain do
 
   @persistent_id "_persistent_id"
 
-  def new(list), do: List.foldr(list, nil, &%{first: &1, rest: &2})
+  def new(list), do: list |> Enum.reverse() |> Enum.reduce(nil, &%{first: &1, rest: &2})
 
   attr :chain, :map, required: true, doc: "what `new/1` gives: nil for an empty list"
   slot :inner_block, required: true

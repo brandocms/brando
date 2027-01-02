@@ -34,17 +34,13 @@ defmodule BrandoAdmin.BlockTemplatesTest do
       )
 
     for _ <- 1..count do
-      refs =
-        for {type, n} <- Enum.with_index(refs),
-            do: %{"uid" => uid(), "name" => type, "sequence" => n, "data" => %{"type" => type, "data" => %{}}}
-
-      vars =
-        for {var, n} <- Enum.with_index(vars),
-            do: var |> Map.new(fn {key, value} -> {to_string(key), value} end) |> Map.put("sequence", n)
-
-      %{"uid" => uid(), "module_id" => module.id, "refs" => refs, "vars" => vars}
+      refs = for type <- refs, do: %{"uid" => uid(), "name" => type, "data" => %{"type" => type, "data" => %{}}}
+      vars = for var <- vars, do: Map.new(var, fn {key, value} -> {to_string(key), value} end)
+      %{"uid" => uid(), "module_id" => module.id, "refs" => in_order(refs), "vars" => in_order(vars)}
     end
   end
+
+  defp in_order(rows), do: for({row, n} <- Enum.with_index(rows), do: Map.put(row, "sequence", n))
 
   # One of each module is there when the other two come
   test "a block that comes has no templates with it that the page has had", c do

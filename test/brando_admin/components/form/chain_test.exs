@@ -14,6 +14,7 @@ defmodule BrandoAdmin.Components.Form.ChainTest do
   alias Brando.Villain.Blocks.TextBlock
   alias BrandoAdmin.Components.Form.Block.Render
   alias BrandoAdmin.Components.Form.Chain
+  alias Ecto.Changeset
 
   @text %TextBlock{type: "text", data: %TextBlock.Data{text: "Hei"}}
   @header %HeaderBlock{type: "header", data: %HeaderBlock.Data{text: "Hei"}}
@@ -30,14 +31,14 @@ defmodule BrandoAdmin.Components.Form.ChainTest do
 
   defp block_form(block, params) do
     block
-    |> Ecto.Changeset.cast(params, [])
-    |> Ecto.Changeset.cast_assoc(:refs, with: &Ecto.Changeset.cast(&1, &2, [:name]))
+    |> Changeset.cast(params, [])
+    |> Changeset.cast_assoc(:refs, with: &Changeset.cast(&1, &2, [:name]))
     |> to_form(as: "block", id: "block_form-abc")
   end
 
   defp root(block) do
     %Brando.Pages.Page.Blocks{id: 7, entry_id: 1, sequence: 0, block: block}
-    |> Ecto.Changeset.change()
+    |> Changeset.change()
     |> to_form(as: "entry_block", id: "entry_block_form-abc")
   end
 
