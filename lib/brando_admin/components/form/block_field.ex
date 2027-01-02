@@ -2100,8 +2100,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp session_ops(socket), do: socket.assigns.block_ops
 
   # What a save collects, for the Form to tell what it stored of it
-  # (`Settlement.after_save/3`). A guard puts back what this account may not
-  # write (`Brando.Content.RefGuard`), and somebody else may have changed it.
+  # (`Settlement.after_save/3`), and the pending version that is beneath it. A
+  # guard puts back what this account may not write (`Brando.Content.RefGuard`),
+  # and somebody else may have changed it.
   defp collected(socket, %Ops{} = ops, identities) do
     changed =
       ops.authors |> Map.keys() |> Enum.filter(&Ops.known?(ops, &1)) |> Enum.map(&Ops.root_of(ops, &1)) |> Enum.uniq()
@@ -2110,7 +2111,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       if changed != [] and not Brando.Authorization.Boundary.superuser?(socket.assigns.current_user),
         do: Enum.map(changed, &root_changeset(socket, ops, &1, identities, :system))
 
-    %{ops: ops, unguarded: unguarded}
+    %{ops: ops, unguarded: unguarded, version: socket.assigns[:save_version]}
   end
 
   defp save_tag?({:save, _}), do: true
@@ -2120,8 +2121,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp session_ops_for(%{assigns: %{edit_session: %Replica{session: session}}} = socket, :save) do
     case EditSession.fetch(session, socket.assigns.block_field, purpose: :save) do
-      {:ok, %{state: %Ops{} = state, rev: rev}} -> {state, assign(socket, :save_rev, rev)}
-      _ -> {socket.assigns.block_ops, assign(socket, :save_rev, nil)}
+      {:ok, %{state: %Ops{} = state, rev: rev, version: version}} ->
+        {state, assign(socket, save_rev: rev, save_version: version)}
+
+      _ ->
+        {socket.assigns.block_ops, assign(socket, save_rev: nil, save_version: nil)}
     end
   end
 

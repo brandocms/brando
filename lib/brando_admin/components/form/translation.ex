@@ -15,19 +15,14 @@ defmodule BrandoAdmin.Components.Form.Translation do
 
   ## Which pending version the form holds
 
-  The form's entry fields and its block fields load one version: the edit
-  session's (`Brando.EditSession.version/1`), the one the session's
-  unsaved block state is built on. The form decides once, at mount (and so
-  at a reconnect), and again after its own save and after a revision is
-  activated (`decide/2`); a parent
-  update reads the database again only to say that a newer version waits
-  (`waiting?`). When the session moves on to a version with changes the
-  form does not hold (another write), the form is `behind?` and
-  refuses to save (`session_moved/2`). It catches up in place, as a reload
-  would (`catch_up/2`): at once when the editor has no unsaved changes in
-  the entry's own fields, otherwise when they press the notice's button,
-  which replaces those changes. A form without block fields has no session
-  and decides alone, at the same moments.
+  The one there is now. The form is made of the entry as it is saved, the version's
+  changes, and what somebody has unsaved, in that order, as the block fields are
+  (`BlockField.Ground`). It is made again when it opens, when the entry is written and when
+  another version is computed (`Brando.EditSession.version/1`), which it hears of
+  from the entry's session. One line tells the editor what came in since it opened
+  (`source_changes/1`).
+
+  A working copy, and the editor on the website, have the entry without a version.
   """
   use BrandoAdmin, :component
   use Gettext, backend: Brando.Gettext
@@ -38,39 +33,42 @@ defmodule BrandoAdmin.Components.Form.Translation do
   alias Brando.Translations.PendingVersion
   alias Brando.Translations.Sync
   alias BrandoAdmin.Components.AIAction
+  alias BrandoAdmin.Components.Form.DraftRecovery
+  alias BrandoAdmin.Components.Form.EntryRows
+  alias BrandoAdmin.Components.Form.FrontendEditor
   alias BrandoAdmin.Components.Form.TranslationFill
+  alias BrandoAdmin.Components.Form.TypedOn
   alias Phoenix.LiveView.JS
 
-  @doc "Assigns the translation state of the form's entry."
-  def assign_state(%{assigns: %{schema: schema, entry: %{id: id} = entry}} = socket) when not is_nil(id) do
+  @doc """
+  Assigns the translation state of the form's entry, with the pending version there is now.
+  `saved` is the entry with the blocks that are stored, which the form's can be behind in.
+  """
+  def assign_state(socket, saved \\ nil)
+
+  def assign_state(%{assigns: %{schema: schema, entry: %{id: id} = entry}} = socket, saved) when not is_nil(id) do
+    # Before the version is read, so that none is missed
+    if Phoenix.LiveView.connected?(socket) and Translations.synchronized?(schema),
+      do: EditSession.subscribe(EditSession.ref_for(entry))
+
     case Translations.editor_state(schema, id) do
       nil ->
         state = if Translations.synchronized?(schema), do: unlinked(schema, entry, socket.assigns.current_user)
         assign(socket, :translation, state)
 
       state ->
-        previous =
-          case socket.assigns[:translation] do
-            %{entry_id: ^id} = previous -> previous
-            _ -> nil
-          end
-
-        state = build(schema, socket.assigns.entry, state, previous, socket.assigns.current_user)
-
-        state =
-          case socket.assigns[:translation_acknowledged] do
-            paths when is_list(paths) and state.acknowledged == [] -> %{state | acknowledged: paths}
-            _ -> state
-          end
-
         socket
-        |> assign(:translation, state)
+        |> assign(:translation, in_group(socket, state, saved || entry))
         |> assign(:translation_acknowledged, nil)
     end
     |> TranslationFill.assign_visibility()
   end
 
-  def assign_state(socket), do: assign(socket, :translation, nil)
+  def assign_state(socket, _saved), do: assign(socket, :translation, nil)
+
+  @doc "Whether the state is the one of the form's entry."
+  def assigned?(%{translation: %{entry_id: id}, entry: %{id: id}}), do: true
+  def assigned?(_assigns), do: false
 
   # A synchronized schema's entry that has no translations yet: it becomes the
   # source when the first one is created.
@@ -92,28 +90,30 @@ defmodule BrandoAdmin.Components.Form.Translation do
       structure_changed?: false,
       changes?: false,
       applied_version_id: nil,
-      decided?: false,
-      waiting?: false,
-      older?: false,
       unreadable?: false,
-      behind?: false,
-      caught_up?: false,
       acknowledged: [],
-      stale?: false,
+      shown: entry,
+      told: [],
+      moved?: false,
       ai?: false
     }
   end
 
-  # `previous`: the state of the same entry, if any. Once the form decided
-  # which version it holds, its content and work are that version's,
-  # whatever the database's current one is (`waiting?` says one is newer).
-  defp build(schema, entry, state, previous, user) do
+  defp in_group(%{assigns: %{schema: schema, current_user: user} = assigns} = socket, state, entry) do
+    previous = if assigned?(%{translation: assigns[:translation], entry: entry}), do: assigns.translation
+    holds? = is_nil(assigns[:copy]) and not FrontendEditor.frontend?(socket)
+    state = build(schema, entry, state, previous, {user, holds?})
+    if state.acknowledged == [], do: %{state | acknowledged: assigns[:translation_acknowledged] || []}, else: state
+  end
+
+  # `previous`: the state of the same entry, if any
+  defp build(schema, entry, state, previous, {user, holds?}) do
     %{member: member, source: source, pending: current} = state
     entry_id = entry.id
-    %{pending: pending} = version = version_state(previous, current, schema, member)
+    pending = if is_struct(current), do: current
     payload = pending && Translations.pending_content(pending, entry)
 
-    Map.merge(version, %{
+    %{
       schema: schema,
       entry_id: entry_id,
       role: member.role,
@@ -124,62 +124,95 @@ defmodule BrandoAdmin.Components.Form.Translation do
       missing_languages: missing_languages(schema, entry),
       languages_in_trash: languages_in_trash(schema, member.group_id),
       can_create?: can_create?(schema, user),
+      pending: pending,
+      # The version the form holds, if any
+      applied_version_id: if(holds?, do: pending && pending.id),
+      # A newer release stored it, and the form opens without it
+      unreadable?: is_tuple(current),
       payload: payload,
       items: items(schema, pending, payload, member.language),
-      structure_changed?: payload != nil and structure(payload, schema) != structure(entry, schema),
-      changes?: payload != nil and changes?(schema, payload, pending),
-      behind?: match?(%{behind?: true}, previous),
-      # it caught up with the session in place (`catch_up/2`), until it
-      # decides again
-      caught_up?: match?(%{caught_up?: true}, previous),
-      acknowledged: (previous && previous.acknowledged) || [],
-      stale?: false,
+      structure_changed?: structure_changed?(schema, payload, entry),
+      changes?: changes?(schema, payload, pending),
+      acknowledged: still_reviewed(previous, pending),
+      # What the form is without anybody's unsaved changes, for what it gets next
+      shown: payload || entry,
+      # What came in since the form opened, or was saved: where there is something to go
+      # through, and whether blocks or rows have moved
+      told: [],
+      moved?: false,
       # Translate with AI (`Form.TranslationFill`), where AI is configured
       ai?: ai?(member)
-    })
-  end
-
-  defp version_state(previous, current, schema, member) do
-    {decided?, held, version} = held(previous, current, schema, member)
-    pending = if is_struct(version), do: version
-    unreadable? = is_tuple(version) or is_tuple(current)
-
-    %{
-      pending: pending,
-      # The version the form holds (`nil` for none), once it decided.
-      applied_version_id: held,
-      decided?: decided?,
-      waiting?: decided? and not unreadable? and waiting?(current, pending),
-      # Computed before the translation was last saved
-      older?: pending != nil and not match?(%{base_fingerprint: base} when base == pending.base_fingerprint, current),
-      # A newer release stored it, and the form opens without it
-      unreadable?: unreadable?
     }
   end
 
-  # Whether the form decided, the version id it holds, and that version: the
-  # current one, or one superseded since (they stay in the table), or none.
-  # `Translations.held_version/3` may answer with another for one that cannot
-  # be read, which the form then holds.
-  defp held(%{decided?: true, applied_version_id: held}, %PendingVersion{id: held} = current, _schema, _member),
-    do: {true, held, current}
+  @doc """
+  The form that was `before` has been made again: what has come in since it opened are the
+  items of the work list that are new, for as long as they are on it.
+  """
+  def tell(%{assigns: %{translation: %{applied_version_id: id} = state} = assigns} = socket, before) when id != nil do
+    if assigned?(%{translation: before.assigns[:translation], entry: assigns.entry}) do
+      previous = before.assigns.translation
+      [then, now] = for version <- [previous.pending, state.pending], do: item_digests(version)
+      [was, is] = for %{shown: shown} <- [previous, state], do: structure(shown, state.schema)
+      told = for place <- previous.told, do: place.path
 
-  defp held(%{decided?: true, applied_version_id: held}, _current, schema, member) do
-    case Translations.held_version(schema, member, held) do
-      %PendingVersion{id: id} = version -> {true, id, version}
-      none -> {true, held, none}
+      told =
+        for %{path: path} = item <- state.items,
+            path in told or then[path] != now[path],
+            to = to(socket, item.target),
+            do: %{path: path, label: item.base_label, place: nil, to: to}
+
+      assign(socket, :translation, %{state | told: told, moved?: previous.moved? or was != is})
+    else
+      socket
     end
   end
 
-  defp held(_previous, current, _schema, _member), do: {false, nil, current}
+  def tell(socket, _before), do: socket
 
-  # The source changed again since the version the form holds: its changes
-  # load after the save. A version recomputed from the same source save
-  # (another save of the translation, an applied proposal) is not newer.
-  defp waiting?(nil, _held), do: false
-  defp waiting?(_current, nil), do: true
-  defp waiting?(%{id: id}, %{id: id}), do: false
-  defp waiting?(current, held), do: current.source_generation > held.source_generation
+  # As the other notices have a place (`Form.TypedOver`)
+  defp to(_socket, {:block, uid, _module, _rest}), do: %{uid: uid}
+  defp to(socket, {:row, subform, name, field}), do: EntryRows.input(socket, subform, name, field)
+  defp to(%{assigns: %{singular: name}}, target), do: %{name: field_name(target, name), row: nil}
+
+  @doc """
+  The editor has come to `place`, a block by its uid or an input by its name
+  (`EntryRows.shared_name/2`): they have seen what is told of it.
+  """
+  def seen(%{assigns: %{translation: %{told: [_ | _] = told} = state}} = socket, place) when place != nil,
+    do: assign(socket, :translation, %{state | told: Enum.reject(told, &String.starts_with?(place, at(&1)))})
+
+  def seen(socket, _place), do: socket
+
+  defp at(%{to: %{uid: uid}}), do: uid
+  defp at(%{to: %{name: name, row: row}}), do: String.replace(name, "[]", "[#{row}]")
+
+  # A tick stays on an item that is the same in the version there is now: the same path,
+  # raised against the same source text. One on a text that the source has changed again
+  # was for the older text.
+  defp still_reviewed(nil, _pending), do: []
+
+  defp still_reviewed(previous, pending) do
+    [then, now] = for version <- [previous.pending, pending], do: item_digests(version)
+    Enum.filter(previous.acknowledged, &(Map.has_key?(now, &1) and now[&1] == then[&1]))
+  end
+
+  defp item_digests(%PendingVersion{work_items: items}) when is_list(items),
+    do: Map.new(items, &{&1.path, &1.source_digest})
+
+  defp item_digests(_version), do: %{}
+
+  @doc """
+  This editor has saved the translation: nothing is reviewed in what they have next. What
+  came in after their page was last drawn they haven't been told of yet.
+  """
+  def saved(%{assigns: %{translation: %{} = state} = assigns} = socket) do
+    drawn? = match?(%{version_id: id} when id == state.applied_version_id, assigns[:translation_review])
+    state = if drawn?, do: %{state | told: [], moved?: false}, else: state
+    assign(socket, :translation, %{state | acknowledged: []})
+  end
+
+  def saved(socket), do: socket
 
   defp ai?(%{role: :target, synchronized: true}), do: Brando.AI.configured?()
   defp ai?(_member), do: false
@@ -228,10 +261,13 @@ defmodule BrandoAdmin.Components.Form.Translation do
         do: %{code: code, label: language_label(code)}
   end
 
+  defp structure_changed?(_schema, nil, _entry), do: false
+  defp structure_changed?(schema, payload, entry), do: structure(payload, schema) != structure(entry, schema)
+
   # Block and row membership, order and nesting. A source that only moves or
   # removes blocks raises no work item, but the translation still changes.
   defp structure(entry, schema) do
-    for {path, :structure, value} <- Brando.Translations.Sync.flatten_entry(entry, schema), do: {path, value}
+    for {path, :structure, value} <- Sync.owned_rows(entry, schema), do: {path, value}
   rescue
     _ -> nil
   end
@@ -292,16 +328,14 @@ defmodule BrandoAdmin.Components.Form.Translation do
   # is saved again.
   # A payload stored by an earlier Brando that cannot be read is applied, as
   # before.
+  defp changes?(_schema, nil, _pending), do: false
+
   defp changes?(schema, payload, pending) do
     Brando.Translations.Sync.base_fingerprint(payload, schema, Translations.module_uids([payload], schema)) !=
       pending.base_fingerprint
   rescue
     _ -> true
   end
-
-  @doc "Whether the form has yet to decide which pending version it holds (`decide/2`)."
-  def apply?(%{translation: %{role: :target, synchronized?: true, decided?: false}}), do: true
-  def apply?(_assigns), do: false
 
   @doc """
   The pending version for the block fields, which bring it to the edit session
@@ -310,108 +344,6 @@ defmodule BrandoAdmin.Components.Form.Translation do
   """
   def for_blocks(%{role: :target, synchronized?: true, pending: pending}, nil), do: {:version, pending}
   def for_blocks(_state, _copy), do: :unset
-
-  @doc """
-  The form decides which pending version it holds: at mount, at a
-  reconnect, and after its own save. It is the one that its block fields hold
-  in the edit session (`session`, a `Brando.EditSession.ref/3`), or the current
-  one without block fields (`nil`).
-  """
-  def decide(%{assigns: %{translation: state}} = socket, session) do
-    # the session tells this LiveView when it gets another
-    if session, do: EditSession.subscribe(session)
-
-    case if(session, do: EditSession.version(session), else: :unset) do
-      :unset -> hold(socket, state.pending && state.pending.id)
-      version -> hold(socket, version)
-    end
-  end
-
-  @doc "The form loads `version`'s content from now on: the state is rebuilt on it."
-  def hold(%{assigns: %{translation: state}} = socket, version) do
-    socket
-    |> assign(:translation, %{
-      state
-      | decided?: true,
-        applied_version_id: version,
-        behind?: false,
-        caught_up?: false
-    })
-    |> assign_state()
-    # the notice of a save whose version the source had moved past stays
-    |> then(fn
-      %{assigns: %{translation: %{} = held}} = socket -> assign(socket, :translation, %{held | stale?: state.stale?})
-      # the entry is no translation any more (made independent meanwhile)
-      socket -> socket
-    end)
-  end
-
-  @doc "The form could not load the version it decided on: it decides again at the next parent update."
-  def undecide(%{assigns: %{translation: state}} = socket),
-    do: assign(socket, :translation, %{state | decided?: false, applied_version_id: nil})
-
-  @doc """
-  Another form moved the edit session onto `version` (its save, or a
-  first load). The form takes a version it holds nothing different from:
-  none, or one without changes (its work only). One with changes is in the
-  block fields now but not in the entry fields: the form is behind, and
-  refuses to save until it catches up (`catch_up/2`).
-  """
-  def session_moved(%{assigns: %{translation: %{decided?: true, applied_version_id: held}}} = socket, version)
-      when version != :unset and version != held do
-    held_socket = hold(socket, version)
-
-    if held_socket.assigns.translation.changes? do
-      state = socket.assigns.translation
-      assign(socket, :translation, %{state | behind?: true})
-    else
-      held_socket
-    end
-  end
-
-  def session_moved(socket, _version), do: socket
-
-  @doc """
-  A form behind the edit session takes its version in place, as a reload
-  would: it decides again (`decide/2`). The Form puts its entry fields back as
-  saved first. The socket's state is `nil` when the entry is no translation any
-  more.
-  """
-  #
-  # A review tick stays only on an item that is the same in the version
-  # caught up with: same path, raised against the same source text. A tick
-  # on a text the source changed again was for the older text.
-  def catch_up(%{assigns: %{translation: state}} = socket, session) do
-    reviewed = item_digests(state.pending)
-
-    socket
-    |> assign(:translation, %{state | decided?: false, applied_version_id: nil})
-    |> assign_state()
-    |> case do
-      %{assigns: %{translation: %{role: :target, synchronized?: true}}} = socket ->
-        socket
-        |> decide(session)
-        |> update_state(fn state ->
-          now = item_digests(state.pending)
-          ticks = Enum.filter(state.acknowledged, &(Map.has_key?(now, &1) and now[&1] == reviewed[&1]))
-          %{state | caught_up?: true, acknowledged: ticks}
-        end)
-
-      socket ->
-        socket
-    end
-  end
-
-  defp item_digests(%PendingVersion{work_items: items}) when is_list(items),
-    do: Map.new(items, &{&1.path, &1.source_digest})
-
-  defp item_digests(_version), do: %{}
-
-  defp update_state(%{assigns: %{translation: %{} = state}} = socket, fun), do: assign(socket, :translation, fun.(state))
-
-  @doc "Whether the form refuses to save: the edit session moved on to a version it does not hold."
-  def behind?(%{translation: %{behind?: true}}), do: true
-  def behind?(_assigns), do: false
 
   @doc "The pending version the form holds, for the save."
   def version_id(%{translation: %{applied_version_id: id}}) when is_integer(id), do: id
@@ -441,7 +373,7 @@ defmodule BrandoAdmin.Components.Form.Translation do
   def put_acknowledged(socket, _params), do: socket
 
   # Ticks sent from the form as it showed another version than the one held
-  # now (an event in flight while the form caught up) are that version's:
+  # now (an event in flight while the form got that) are that version's:
   # a text ticked there may have changed in the source since.
   defp other_version?(%{"translation_review" => %{"version_id" => sent}}, %{applied_version_id: held})
        when not is_nil(held),
@@ -449,11 +381,35 @@ defmodule BrandoAdmin.Components.Form.Translation do
 
   defp other_version?(_params, _state), do: false
 
-  @doc "What the save reports to `Brando.Translations.target_saved/3`."
-  def review(%{translation: %{} = state} = assigns),
-    do: %{version_id: version_id(assigns), acknowledged: state.acknowledged}
+  @doc """
+  Keeps what the save reports to `Brando.Translations.target_saved/3`, from the `params`
+  that the page sent: the version it was drawn with, and the paths ticked there. The save
+  can have content of the version the form has too, of an earlier one in the field its
+  editor is in, and of the ones its blocks were on. And on which version each text was typed,
+  as the `operations` say that the save has collected.
+  """
+  def put_review(%{assigns: assigns} = socket, params, operations) do
+    review = params["translation_review"] || %{}
+    of_blocks = for {_field, %{version: id}} <- assigns[:collected_blocks] || %{}, do: id
 
-  def review(_assigns), do: nil
+    review = %{
+      version_id: sent_version(review["version_id"]),
+      acknowledged: for(path when is_binary(path) <- List.wrap(review["acknowledged"]), do: path),
+      held: Enum.filter([version_id(assigns) | (assigns[:earlier_versions] || []) ++ of_blocks], &is_integer/1),
+      typed: TypedOn.versions(socket, (assigns[:translation] || %{items: []}).items, operations || %{})
+    }
+
+    socket |> put_acknowledged(params) |> assign(:translation_review, review)
+  end
+
+  defp sent_version(id) when is_binary(id) do
+    case Integer.parse(id) do
+      {id, ""} -> id
+      _ -> nil
+    end
+  end
+
+  defp sent_version(_id), do: nil
 
   ## Work items
 
@@ -573,15 +529,51 @@ defmodule BrandoAdmin.Components.Form.Translation do
 
   ## Rendering
 
+  attr :id, :string, required: true
+  attr :state, :map, required: true
+  attr :target, :any, required: true
+
+  @doc """
+  The line that says what came in from the source while the form was open. A name goes when
+  its editor has been there, and the whole line at the save. The element around it is always
+  there, as that of the other notices (`Form.LooseRows`).
+  """
+  def source_changes(assigns) do
+    ~H"""
+    <div id={@id} class="draft-recovery" role="status">
+      <div :if={told?(@state)} class="draft-recovery-notice draft-typed-over" data-testid="source-changes">
+        <div class="draft-notice-content">
+          <span class="draft-heading-icon"><Brando.HTML.Icon.icon name="languages" class="draft-icon" /></span>
+          <div>
+            <h2 :if={@state.told == []}>{gettext("The source has changed")}</h2>
+            <h2 :if={@state.told != []}>
+              <DraftRecovery.names
+                sentence={gettext("The source has changed: %{places}", places: "\0")}
+                items={Enum.uniq_by(@state.told, & &1.to)}
+                visited={&JS.push(&1, "source_change_seen", value: %{place: at(&2)}, target: @target)}
+                more={JS.focus(to: "#translation-panel")}
+              />
+            </h2>
+            <p>
+              <%= if @state.moved? do %>
+                {gettext("Blocks or rows have been added, moved or removed.")}
+              <% end %>
+              {gettext("It is in the form, and is saved with the translation.")}
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  defp told?(state), do: state != nil and (state.told != [] or state.moved?)
+
   attr :state, :map, required: true
   attr :form_name, :string, required: true
   attr :target, :any, required: true
   attr :fill, :map, default: nil, doc: "Translate with AI's run (`Form.TranslationFill`)"
   attr :editing, :boolean, default: true, doc: "whether this tab edits the entry"
-
-  attr :loadable, :boolean,
-    default: true,
-    doc: "whether the form can load the session's version now: not while it saves or holds a working copy"
 
   attr :actionable, :any, default: MapSet.new(), doc: "the items with an AI action (`TranslationFill.actionable/1`)"
 
@@ -648,6 +640,7 @@ defmodule BrandoAdmin.Components.Form.Translation do
       class="translation-panel is-target"
       aria-labelledby="translation-panel-title"
       id="translation-panel"
+      tabindex="-1"
       phx-hook="Brando.TranslationWork"
       data-blocks={Jason.encode!(block_uids(@state.items))}
       data-notes={Jason.encode!(block_notes(@state))}
@@ -672,47 +665,6 @@ defmodule BrandoAdmin.Components.Form.Translation do
         name="translation_review[version_id]"
         value={@state.applied_version_id}
       />
-
-      <div :if={@state.behind?} class="translation-notice translation-behind" role="alert" data-translation-behind>
-        <p>
-          {gettext(
-            "Another editor saved this translation, and its blocks now have newer changes from the source. Load them to save. Your unsaved changes to the other fields are replaced; your block changes are kept."
-          )}
-        </p>
-        <p :if={@editing and not @loadable}>
-          {gettext("They can be loaded once the revision you have open is closed, or the save in progress is done.")}
-        </p>
-        <div :if={@editing and @loadable} class="translation-notice-actions">
-          <button
-            type="button"
-            class="btn btn--sm"
-            phx-click="load_session_version"
-            phx-target={@target}
-            data-testid="translation-load-version"
-          >
-            {gettext("Load the newer changes")}
-          </button>
-        </div>
-      </div>
-
-      <p
-        :if={@state.caught_up? and not @state.behind?}
-        class="translation-notice"
-        role="status"
-        data-translation-caught-up
-      >
-        {gettext(
-          "Another editor saved this translation, and newer changes from the source were loaded into the form. They are not saved yet."
-        )}
-      </p>
-
-      <p :if={@state.stale?} class="translation-notice" role="status">
-        {gettext("The source changed again while you were editing. Its newer changes are loaded below and are not saved yet.")}
-      </p>
-
-      <p :if={@state.waiting? and not @state.behind?} class="translation-notice" role="status" data-translation-waiting>
-        {gettext("The source changed again. Its changes are loaded when you save the translation.")}
-      </p>
 
       <p :if={@state.unreadable?} class="translation-notice" role="alert" data-translation-unreadable>
         {Translations.unreadable_message()}
@@ -907,7 +859,7 @@ defmodule BrandoAdmin.Components.Form.Translation do
         {gettext("Translating with AI failed. Nothing was changed; try again.")}
       </p>
       <p :if={@status == :dropped} class="translation-ai-status is-error" data-ai-status="dropped" role="alert">
-        {gettext("The source changed while AI was translating, so nothing was filled in. Save, then try again.")}
+        {gettext("The source changed while AI was translating, so nothing was filled in. Try again.")}
       </p>
     </div>
     """
@@ -1111,16 +1063,12 @@ defmodule BrandoAdmin.Components.Form.Translation do
     if Gettext.get_locale(Brando.Gettext) == "en", do: label, else: String.downcase(label)
   end
 
-  defp field_names(items, form_name) do
-    for %{target: target} <- items, uniq: true do
-      case target do
-        {:field, field} -> "#{form_name}[#{field}]"
-        {:row, subform, _uid, _field} -> "#{form_name}[#{subform}]"
-        _ -> nil
-      end
-    end
-    |> Enum.reject(&is_nil/1)
-  end
+  defp field_names(items, form_name),
+    do: for(%{target: target} <- items, name = field_name(target, form_name), uniq: true, do: name)
+
+  defp field_name({:field, field}, form_name), do: "#{form_name}[#{field}]"
+  defp field_name({:row, subform, _uid, _field}, form_name), do: "#{form_name}[#{subform}]"
+  defp field_name(_target, _form_name), do: nil
 
   @doc "The label of a language code, from the configured languages."
   def language_label(nil), do: ""

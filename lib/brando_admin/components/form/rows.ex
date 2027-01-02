@@ -50,6 +50,7 @@ defmodule BrandoAdmin.Components.Form.Rows do
             shown: %{},
             rev: 0,
             read_at: 0,
+            fields_read_at: 0,
             history: [],
             gone: %{},
             dismissed: MapSet.new()
@@ -78,7 +79,9 @@ defmodule BrandoAdmin.Components.Form.Rows do
   newer than the entry.
   """
   def context(entry, registers, grants, %__MODULE__{} = state) do
-    registers = state.layer |> Map.merge(registers) |> Map.merge(state.private) |> Rows.unify(&Entry.reconcile/2)
+    # An edit there is compared with what the session has, whatever that says (`Entry.compared/3`)
+    over = fn _key, made, held -> if newer?(state, held), do: held, else: %{made | order: held.order} end
+    registers = state.layer |> Map.merge(registers, over) |> Map.merge(state.private) |> Rows.unify(&Entry.reconcile/2)
 
     ctx = %Context{
       entry: entry,
@@ -128,7 +131,16 @@ defmodule BrandoAdmin.Components.Form.Rows do
   @doc "The time by which a register was settled before or after a read of the entry."
   def now, do: System.unique_integer([:positive, :monotonic])
 
-  defp newer?(ctx, held), do: held.pending? or (held[:observed] || 0) > ctx.state.read_at
+  @doc """
+  Whether a register of the session says something that the entry doesn't, as the form has
+  read it, and what a pending version has over that. One that a save had settled by then
+  doesn't. That of an ordinary field is asked too (`EntryRows.newer?/2`). A value that no
+  write has been seen with is unsaved, though one is under way with it.
+  """
+  def newer?(%__MODULE__{read_at: read_at}, held),
+    do: held[:pending?] != false or held[:value] != held[:initial] or (held[:observed] || 0) > read_at
+
+  def newer?(%Context{state: state}, held), do: newer?(state, held)
 
   def spec(%Context{grants: grants}, list), do: Grants.spec(grants.lists, list)
 

@@ -1,7 +1,7 @@
 defmodule BrandoAdmin.SharedTextTest do
   use Brando.LiveCase, async: true
 
-  import Brando.EditSessionEditors, only: [await: 1, with_call_timeout: 2]
+  import Brando.EditSessionEditors, only: [await: 1, snapshot: 1, with_call_timeout: 2]
   import Brando.EditSessionRejoin, only: [await_joined: 2, hold: 1, kill_session: 1, release: 1]
   import Brando.Test.EditSessionFlushes, only: [flush_all: 0, stored_edits: 1]
   import Brando.Test.Support, only: [put_test_env: 2]
@@ -342,6 +342,25 @@ defmodule BrandoAdmin.SharedTextTest do
     assert EditSession.text(pid, :values).title == page.title
     save(b, "page", stale)
     assert Repo.reload!(page).title == page.title
+  end
+
+  # B has read the entry again since A's title was saved, and hasn't heard of what A types on
+  test "a save has what a colleague types over a saved title before it is delivered", %{a: a, b: b, page: page} do
+    assert %{ok: true} = text(a, insert(text(a, %{bind: true}), "New "))
+    save(a, "page", form_params(render(a), "#page_form_form"))
+    await(fn -> source(b).data.title == "New Om oss" end)
+    stale = form_params(render(b), "#page_form_form")
+    newer = insert(text(a, %{bind: true}), "Brand ")
+    pid = EditSession.whereis(EditSession.ref_for(page))
+
+    :sys.replace_state(b.pid, fn state ->
+      :ok = EditSession.text(pid, {:update, {:entry, :title}, newer.name, newer.update, nil})
+      assert_receive {:edit_text, ^pid, {:change, {:entry, :title}, _, _}}, 5_000
+      state
+    end)
+
+    save(b, "page", stale)
+    assert Repo.reload!(page).title == "Brand New Om oss"
   end
 
   test "a collision on save replaces the shared URI with the stored one", %{a: a, b: b, page: page, me: me} do
@@ -980,7 +999,7 @@ defmodule BrandoAdmin.SharedTextTest do
   end
 
   defp collect_title(pid) do
-    {:check, checked} = EditSession.text(pid, :collect_for_save)
+    {:check, checked} = EditSession.text(pid, {:collect_for_save, %{}, []})
     EditSession.text(pid, {:collect_for_save, checked, [:title]})
   end
 
@@ -1542,7 +1561,7 @@ defmodule BrandoAdmin.SharedTextTest do
     store_note_revision(a, note)
     assert %{ok: true} = text(b, append_rich(text(b, %{bind: true}, path), " earlier"), path)
     {:ok, ^pid, _, _} = EditSession.join_text(EditSession.ref_for(note), [])
-    {:check, checked} = EditSession.text(pid, :collect_for_save)
+    {:check, checked} = EditSession.text(pid, {:collect_for_save, %{}, []})
     {older, versions, seen} = EditSession.text(pid, {:collect_for_save, checked, [:subtitle]})
     assert older.subtitle == "<p>Stored earlier</p>"
 
@@ -1668,7 +1687,7 @@ defmodule BrandoAdmin.SharedTextTest do
     path = ~w(note subtitle)
     assert %{ok: true} = text(b, append_rich(text(b, %{bind: true}, path), " two"), path)
     {:ok, pid, _, _} = EditSession.join_text(EditSession.ref_for(note), [])
-    {:check, checked} = EditSession.text(pid, :collect_for_save)
+    {:check, checked} = EditSession.text(pid, {:collect_for_save, %{}, []})
     assert {%{subtitle: "<p>One two</p>"}, _, _} = EditSession.text(pid, {:collect_for_save, checked, [:subtitle]})
     assert %{ok: true} = text(a, append_rich(text(a, %{bind: true}, path), " three"), path)
     save(a, "note", form_params(render(a), "#note_form_form"), false)
@@ -1700,7 +1719,7 @@ defmodule BrandoAdmin.SharedTextTest do
     %{name: name} = field = text(b, %{bind: true}, path)
     assert %{ok: true} = text(b, append_rich(field, " two"), path)
     {:ok, pid, _, _} = EditSession.join_text(EditSession.ref_for(note), [])
-    {older, versions, seen} = EditSession.text(pid, :collect)
+    {older, versions, seen} = snapshot(pid)
     assert older.subtitle == "<p><strong>One</strong> two</p>"
     assert %{ok: true} = text(a, append_rich(text(a, %{bind: true}, path), " three"), path)
     first = pause_after_save(a, "note")
@@ -3302,7 +3321,7 @@ defmodule BrandoAdmin.SharedTextTest do
     assert %{error: true} = SharedText.event(socket, bind)
     refute SharedText.may_save?(socket)
     assert {^socket, []} = SharedText.receive_message(socket, pid, message)
-    assert SharedText.overlay(%{}, socket) == {%{}, [], %{}}
+    assert SharedText.overlay(%{}, socket, {:validate, %{}, nil}, nil) == {%{}, [], %{}}
     transferred |> Ecto.Changeset.change(creator_id: user.id) |> Repo.update!()
     assert %{value: "Private Initial"} = SharedText.event(socket, bind)
     Repo.delete!(Repo.get_by!(Brando.Authorization.Membership, group_id: group.id, user_id: user.id))

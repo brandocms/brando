@@ -19,6 +19,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.TextFill do
   alias Brando.Villain.Blocks.HtmlBlock
   alias Brando.Villain.Blocks.PictureBlock
   alias Brando.Villain.Blocks.VideoBlock
+  alias BrandoAdmin.Components.Form.BlockField.Ops
 
   @doc "The block with `uid` in a block tree (its children at any depth), or nil."
   def find_block(%Block{uid: uid} = block, uid), do: block
@@ -43,6 +44,32 @@ defmodule BrandoAdmin.Components.Form.BlockField.TextFill do
       :error -> :error
     end
   end
+
+  @doc "Where the text at `path` is for whoever changed it (`Authors.address/1`). Also a gallery's for one of its pictures."
+  def address(%Block{} = block, ["refs", name, "gallery", media, field]) do
+    with {:ok, index, %{data: %{data: data}}} <- find(block.refs, &(&1.name == name)),
+         {:ok, text, _} <- find(data.gallery_object_overrides, &(Sync.media_path(&1) == media)),
+         do: {:ok, named(["refs", index, "data", "data", "gallery_object_overrides", text, field], block)}
+  end
+
+  def address(%Block{} = block, path) do
+    with {:ok, params_path, _value} <- locate(block, path), do: {:ok, named(params_path, block)}
+  end
+
+  # A row by what names it, in place of its index. A list whose rows have no names is set whole.
+  defp named([key, index | path], owner) when is_integer(index) do
+    row = owner |> Map.get(String.to_existing_atom(key)) |> Enum.at(index)
+
+    case Ops.row_key(Map.new(Map.from_struct(row), fn {name, value} -> {to_string(name), value} end), key) do
+      :none -> [key]
+      name -> [{key, name} | named(path, row)]
+    end
+  end
+
+  # A plain map has whatever keys somebody has given it
+  defp named([key | path], %_{} = owner), do: [key | named(path, Map.get(owner, String.to_existing_atom(key)))]
+  defp named([key | path], %{} = owner), do: [key | named(path, owner[key])]
+  defp named(path, _owner), do: path
 
   @doc """
   Puts `text` at `path` into `params`, the full params of `block`.
