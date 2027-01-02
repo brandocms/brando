@@ -24,6 +24,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   import Phoenix.Component, only: [assign: 3]
   import Phoenix.LiveView, only: [connected?: 1, push_event: 3, send_update: 2]
 
+  alias Brando.Content.BlockIdentity
   alias Brando.Drafts
   alias Brando.Drafts.Content
   alias Brando.Drafts.Modules
@@ -1304,7 +1305,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
       Drafts.content_replaced?(refused) -> :content_replaced
       saved_id -> {:already_saved, saved_id}
       Drafts.copy_over?(refused) -> :copy_over
-      Drafts.another_entry?(refused) -> :try_again
+      Drafts.another_entry?(refused) or BlockIdentity.name_taken?(refused) -> :try_again
       mutation_type == :create -> Drafts.clear_reserved_id(refused)
       true -> refused
     end
