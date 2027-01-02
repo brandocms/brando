@@ -84,6 +84,16 @@ defmodule BrandoAdmin.ClosedFormTest do
     assert closed_page(view) =~ @closed
   end
 
+  # There is nothing on the screen that somebody has written
+  @tag mode: :groups
+  test "a form's page that shows no form is denied, as a list is", c do
+    user = TestUsers.insert_user(role: :editor, permissions: [])
+    group = TestUsers.grant_permissions(user, ~w(brando.admin.access brando.sites_seos.read brando.sites_seos.create))
+    {:ok, view, _} = live(log_in_user(Phoenix.ConnTest.build_conn(), user), "/admin/config/seo?tab=content")
+    {:ok, :ok} = Groups.remove_member(Scope.current(c.ann), group.id, user.id)
+    assert_redirect(view, "/admin/access-denied")
+  end
+
   # They may still write that, and mount again with the role they have now
   @tag mode: :legacy
   test "an account's own profile isn't closed to it", c do

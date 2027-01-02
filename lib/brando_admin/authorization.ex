@@ -41,7 +41,9 @@ defmodule BrandoAdmin.Authorization do
   alias BrandoAdmin.Authorization.Events
 
   @legacy_actor_key {__MODULE__, :legacy_actor}
+  @open {__MODULE__, :open}
   @closed {__MODULE__, :closed}
+  @drawn {__MODULE__, :drawn_closed}
 
   # View names are registry data, not dependencies of the authorization engine.
   # Module aliases here would close compile-connected cycles through LiveView macros.
@@ -161,22 +163,39 @@ defmodule BrandoAdmin.Authorization do
   defp deny(socket) do
     cond do
       socket.host_uri == :not_mounted_at_router -> {:halt, socket}
-      connected?(socket) and form_view?(socket.view) -> close_form(socket)
-      true -> {:halt, redirect(socket, to: "/admin/access-denied")}
+      open_form?(socket) -> close_form(socket, :denied)
+      true -> denied(socket)
     end
   end
 
+  defp denied(socket), do: {:halt, redirect(socket, to: "/admin/access-denied")}
+
+  # While it mounts there is nothing on the screen yet
+  defp open_form?(%{view: view} = socket), do: connected?(socket) and form_view?(view) and Process.get(@open) == true
+
   # It is drawn a last time, and has no process after that (`end_process/1`). What comes before
-  # it has ended is denied as well.
-  defp close_form(%{view: view} = socket) do
+  # it has ended is denied as well. Where no form is on the page there is nothing to keep, and
+  # it is `otherwise`: `:denied`, or `:remount` for a role that is lower.
+  defp close_form(%{view: view} = socket, otherwise) do
     {:form, schema} = view.__authorization_resource__()
 
     if !Process.put(@closed, true) do
       send_update(BrandoAdmin.Components.Form, id: "#{schema.__naming__().singular}_form", event: "closed")
-      send(self(), @closed)
+      send(self(), {@closed, otherwise})
     end
 
     {:halt, socket |> assign(:closed?, true) |> push_event("b:closed", %{})}
+  end
+
+  @doc "Said by who draws the page of a form closed: it stays on the screen then."
+  def draws_closed, do: Process.put(@drawn, true)
+
+  defp closed(socket, otherwise) do
+    cond do
+      Process.get(@drawn) -> end_process(socket)
+      otherwise == :remount -> remount(socket)
+      true -> denied(socket)
+    end
   end
 
   # The page is told that it is closed, and stays as it is. When a process only ends, the
@@ -187,7 +206,7 @@ defmodule BrandoAdmin.Authorization do
   end
 
   defp legacy_params_hook(params, _url, socket) do
-    socket |> assign(:legacy_site_rule, legacy_site_rule(socket, params)) |> legacy_recheck()
+    socket |> assign(:legacy_site_rule, legacy_site_rule(socket, params)) |> legacy_recheck() |> opened()
   end
 
   # Runs before every other hook of the view, a listing's and a form's included.
@@ -201,7 +220,7 @@ defmodule BrandoAdmin.Authorization do
     end
   end
 
-  defp legacy_info_hook(@closed, socket), do: end_process(socket)
+  defp legacy_info_hook({@closed, otherwise}, socket), do: closed(socket, otherwise)
 
   # Always halted: most views have no `handle_info` clause for it. A view
   # that still stands checks what it shows again, as with groups.
@@ -227,17 +246,27 @@ defmodule BrandoAdmin.Authorization do
     site_id = if site && Brando.Tenant.mode() == :multi, do: site.id
 
     case Access.legacy_standing(user.id, site_id) do
-      nil -> deny(socket)
-      {role, true} -> if lowered?(user.role, role), do: lowered(socket), else: {:cont, legacy_hold_role(socket, role)}
-      {role, false} -> if lowered?(user.role, role), do: lowered(socket), else: site_lost(socket, role, trigger)
+      nil ->
+        deny(socket)
+
+      # Before a lower role: the page is mounted again for that, and denied for this
+      {_role, false} when socket.assigns.legacy_site_rule == :leave ->
+        deny(socket)
+
+      {role, enterable?} ->
+        cond do
+          lowered?(user.role, role) -> lowered(socket)
+          enterable? -> {:cont, legacy_hold_role(socket, role)}
+          true -> site_lost(socket, role, trigger)
+        end
     end
   end
 
   # What the lower role allows, the view mounts again for: a `:user` in the form of its own
   # profile, an editor in a page
   defp lowered(%{view: view} = socket) do
-    if connected?(socket) and form_view?(view) and not may_change?(view, socket.assigns),
-      do: close_form(socket),
+    if open_form?(socket) and not may_change?(view, socket.assigns),
+      do: close_form(socket, :remount),
       else: remount(socket)
   end
 
@@ -253,7 +282,6 @@ defmodule BrandoAdmin.Authorization do
 
     cond do
       site_rule == :ignore or (site_rule == :rejoin and trigger == :broadcast) -> {:cont, legacy_hold_role(socket, role)}
-      site_rule == :leave -> deny(socket)
       rejoins_on_same_site?(user, site) -> {:halt, socket}
       true -> remount(socket)
     end
@@ -330,6 +358,12 @@ defmodule BrandoAdmin.Authorization do
     |> assign(:authorization_requirement, requirement)
     |> assign(:authorization_scope, scope(socket, requirement, params))
     |> recheck()
+    |> opened()
+  end
+
+  defp opened(result) do
+    Process.put(@open, true)
+    result
   end
 
   # Of a view that is open
@@ -352,7 +386,7 @@ defmodule BrandoAdmin.Authorization do
     end
   end
 
-  defp info_hook(@closed, socket), do: end_process(socket)
+  defp info_hook({@closed, otherwise}, socket), do: closed(socket, otherwise)
 
   defp info_hook({:authorization_changed, _}, socket) do
     Boundary.next_read_generation()

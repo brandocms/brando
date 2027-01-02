@@ -453,6 +453,28 @@ defmodule BrandoAdmin.StaleAuthorityTest do
       assert closed_page(form) =~ "closed-notice"
     end
 
+    # Either would do. Mounted anew for the lower role, it was denied for the site.
+    test "a form whose editor has a lower role and no site any more is closed", c do
+      admin = account(:admin)
+      {:ok, _} = Access.grant(admin, c.site, :admin)
+      {:ok, form, _} = live(log_in_user(build_conn(), admin), "/admin/pages/update/#{c.page.id}")
+      ignore_authority_news(form)
+      lower_unannounced(admin, :editor)
+      Repo.delete_all(from(a in UserSite, where: a.user_id == ^admin.id), prefix: "public")
+      render_hook(form, "block_focused", %{"uid" => "none", "field" => "f", "label" => "L"})
+      assert closed_page(form) =~ "closed-notice"
+    end
+
+    # As far as this node knows the site is there, and lets them in
+    test "a form that is only being opened is denied, and shows nothing of its entry", c do
+      {:ok, list, _} = live(c.editor_conn, "/admin/pages")
+      ignore_authority_news(list)
+      Repo.update_all(from(s in Brando.Sites.Site, where: s.id == ^c.site.id), set: [status: :suspended])
+
+      assert {:error, {:redirect, %{to: "/admin/access-denied"}}} =
+               live_redirect(list, to: "/admin/pages/update/#{c.page.id}?brando_site_key=#{c.site.key}")
+    end
+
     test "a revocation no broadcast told of is found on the next event", c do
       {:ok, view, _} = live(c.editor_conn, "/admin/pages")
 

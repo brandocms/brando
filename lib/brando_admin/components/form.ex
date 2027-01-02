@@ -393,7 +393,10 @@ defmodule BrandoAdmin.Components.Form do
   def update(%{event: "entry_deleted", deleted: deleted}, socket), do: {:ok, assign(socket, :deleted, deleted)}
 
   # The last time it is drawn
-  def update(%{event: "closed"}, socket), do: {:ok, assign(socket, closed?: true, tab_editing?: false)}
+  def update(%{event: "closed"}, socket) do
+    BrandoAdmin.Authorization.draws_closed()
+    {:ok, assign(socket, closed?: true, tab_editing?: false)}
+  end
 
   # This tab's mode changed. A tab that came to edit takes what the other tab's page
   # had typed and not sent (`handover`). The rest is in the session already.

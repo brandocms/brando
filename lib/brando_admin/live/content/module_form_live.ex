@@ -33,6 +33,9 @@ defmodule BrandoAdmin.Content.ModuleFormLive do
         {:ok, redirect(socket, to: "/admin")}
 
       connected?(socket) ->
+        # The form is this page's own, and says by itself that it is closed
+        BrandoAdmin.Authorization.draws_closed()
+
         {:ok,
          socket
          |> assign(:socket_connected, true)
