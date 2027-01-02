@@ -51,7 +51,7 @@ async function open(page, url) {
 async function editHere(page) {
   await notice(page).getByRole('button', { name: 'Edit here' }).click()
   await expect(notice(page)).toBeHidden()
-  await expect(mainForm(page)).not.toHaveAttribute('inert')
+  await expect(mainForm(page)).not.toHaveAttribute('data-closed')
 }
 
 // A duplicated tab, or a window a script opens, copies sessionStorage and
@@ -89,7 +89,7 @@ test('a tab that comes back with offline edits after another took over makes a r
   // Its old process is gone: it comes back as a tab beside the one that edits
   await restoreConnection(first)
   await expect(notice(first)).toContainText('You have this entry open in another tab')
-  await expect(mainForm(first)).toHaveAttribute('inert')
+  await expect(mainForm(first)).toHaveAttribute('data-closed')
 
   // The editing tab offers the copy; nothing was applied or saved
   await expect(page.getByTestId('draft-notice')).toBeVisible({ timeout: 15000 })
@@ -98,4 +98,47 @@ test('a tab that comes back with offline edits after another took over makes a r
   await expect(page.getByTestId('draft-panel')).toContainText('Typed while offline')
 
   await first.close()
+})
+
+// What is in the tab that only shows can be read and copied. Nothing goes in, and a letter
+// is no shortcut there ("g" then "a" goes to the Assistant).
+test('a tab that only shows takes no letter, and its text can be copied', async ({ page }) => {
+  const url = await project(page, 'Shown tab')
+  const shows = await page.context().newPage()
+  await open(page, url)
+  await open(shows, url)
+  await expect(mainForm(shows)).toHaveAttribute('data-closed')
+
+  await title(shows).click()
+  await shows.keyboard.type('gas')
+  await expect(title(shows)).toHaveValue('Shown tab')
+  await shows.keyboard.press('ControlOrMeta+a')
+  expect(await title(shows).evaluate(input => input.value.slice(input.selectionStart, input.selectionEnd))).toBe('Shown tab')
+
+  // Beside a text, in the text and on a control
+  const introduction = mainForm(shows).locator('.ProseMirror').first()
+  await expect(introduction).toHaveAttribute('contenteditable', 'false')
+  await introduction.click()
+  await shows.keyboard.type('gas')
+  await mainForm(shows).getByText('Introduction', { exact: true }).click()
+  await shows.keyboard.type('gas')
+  const fullCase = mainForm(shows).getByLabel('Full case')
+  const checked = await fullCase.isChecked()
+  await mainForm(shows).locator('.field-wrapper', { has: shows.getByLabel('Full case') }).locator('.switch').click()
+  await shows.keyboard.type('gas')
+  await syncLV(shows)
+  expect(new URL(shows.url()).pathname).toBe(url)
+  expect(await fullCase.isChecked()).toBe(checked)
+  await expect(introduction).toHaveText('Opened in two tabs.')
+
+  // Editing there again, it is an ordinary form
+  await editHere(shows)
+  await title(shows).fill('Edited here')
+  await introduction.click()
+  await shows.keyboard.press('End')
+  await shows.keyboard.type(' Or three.')
+  await syncLV(shows)
+  await expect(title(page)).toHaveValue('Edited here')
+  await expect(mainForm(page).locator('.ProseMirror').first()).toHaveText('Opened in two tabs. Or three.')
+  await shows.close()
 })

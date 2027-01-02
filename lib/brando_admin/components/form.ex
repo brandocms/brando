@@ -380,8 +380,8 @@ defmodule BrandoAdmin.Components.Form do
   #
   # Of an editor's tabs on the entry, one edits (`LiveView.Form.Tabs`). The
   # others show the entry as the editing tab has it, through the edit
-  # session, and change nothing: the form and its block fields
-  # are inert, events that would change the entry are ignored
+  # session, and change nothing: nothing goes in the form and its block fields
+  # (`hooks/Form/closed.js`), events that would change the entry are ignored
   # (`@read_only_events`), its block fields send no ops, uploads finishing
   # there are not attached (`LiveView.Form.Hooks`), and what its page typed
   # offline goes to a draft the editing tab offers (`keep_typing_apart/2`).
@@ -4783,7 +4783,8 @@ defmodule BrandoAdmin.Components.Form do
             data-entry={@fields_seed.form.name}
             phx-change="validate"
             phx-auto-recover="recover_form"
-            inert={!@tab_editing?}
+            data-closed={!@tab_editing?}
+            tabindex={!@tab_editing? && "-1"}
           >
             <input type="hidden" name={"#{@fields_seed.form.name}[#{:__force_change}]"} phx-debounce="0" />
             <input :if={@creation_token} type="hidden" name="__entry_creation" value={@creation_token} />

@@ -3570,7 +3570,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp apply_block_op(socket, op, mode \\ :local)
 
   # A tab that does not edit changes nothing (`LiveView.Form.Tabs`): its
-  # inert blocks send no edits, and what comes anyway (a shortcut, a
+  # closed blocks send no edits, and what comes anyway (a shortcut, a
   # recovered form) is not applied.
   defp apply_block_op(%{assigns: %{tab_editing?: false}} = socket, op, _mode) do
     Logger.info(
@@ -4654,7 +4654,8 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       id={"#{@id}-wrapper"}
       phx-hook="Brando.BlockField"
       hidden={@hidden}
-      inert={!@tab_editing?}
+      data-closed={!@tab_editing?}
+      tabindex={!@tab_editing? && "-1"}
       class={["blocks-wrapper", @note_collection? && "footnote-storage", @source_locked && "is-source-locked"]}
       data-site={@site_key}
       data-block-field={"#{@form_name}[#{@block_field}]"}

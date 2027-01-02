@@ -429,7 +429,7 @@ test.describe('Ordered entry fields', () => {
       const visit = async p => {
         await p.goto(url)
         await syncLV(p)
-        await expect(p.locator('form.main-form')).not.toHaveAttribute('inert')
+        await expect(p.locator('form.main-form')).not.toHaveAttribute('data-closed')
         if (entry === 'page') await expect(p.locator('.entry-block')).toHaveCount(1)
       }
       await Promise.all([visit(page), visit(peer)])
