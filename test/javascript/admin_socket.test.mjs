@@ -277,3 +277,31 @@ test('the page is told of what goes out, and not of what waits for a connection'
   socket.push({ topic: 'lv:page', event: 'event', payload: {} })
   assert.equal(out, 1)
 })
+
+test('a connection that does not open in time is given up for a new one', t => {
+  const { socket } = fixture(t)
+  // The next attempt, after the connection that there is has gone
+  const begin = () => {
+    t.mock.timers.tick(3000)
+    Object.assign(socket.conn, { readyState: 3, close() {} })
+    socket.breakOff()
+    t.mock.timers.tick(3000)
+    const attempt = socket.conn
+    attempt.readyState = 0
+    let closed = 0
+    attempt.close = () => { closed++; attempt.readyState = 3 }
+    return { attempt, closed: () => closed }
+  }
+  const hangs = begin()
+  t.mock.timers.tick(10000)
+  assert.deepEqual([hangs.closed(), socket.conn === hangs.attempt], [0, true])
+  t.mock.timers.tick(10000)
+  assert.equal(hangs.closed(), 1)
+  assert.notEqual(socket.conn, hangs.attempt)
+
+  const opens = begin()
+  opens.attempt.readyState = 1
+  opens.attempt.onopen()
+  t.mock.timers.tick(20000)
+  assert.equal(socket.conn, opens.attempt)
+})
