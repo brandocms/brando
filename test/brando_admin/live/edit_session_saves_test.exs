@@ -765,7 +765,7 @@ defmodule BrandoAdmin.EditSessionSavesTest do
 
   # The proposal is undone while the block that was put back stays, and work in the one that
   # is there again is then removed again (#3055)
-  test "a block removed again while the first that was put back is still there is put back beside it", c do
+  test "a block removed again while the first that was put back is still there leaves its text to copy", c do
     [_first, second | _] = c.uids
     b = open(c.other_conn, c.identity)
     type(b, second, "<p>First work</p>")
@@ -778,19 +778,18 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     await(fn -> render(b) =~ ~s(id="entry_block_form-#{second}") end)
     type(b, second, "<p>Second work</p>")
     delete_outside(c.identity, second, c)
-    again = put_back(b, c.identity)
-    await(fn -> shown_text(b, again) == "<p>Second work</p>" end)
+    await(fn -> has_element?(b, "[data-testid=taken-out] button", "Have a look") end)
+    refute has_element?(b, "[data-testid=taken-out] button", "Put it back")
+    b |> element("[data-testid=taken-out] button", "Have a look") |> render_click()
+    assert b |> element("[data-testid=draft-panel]") |> render() =~ "Second work"
     assert shown_text(b, first) == "<p>First work</p>"
 
-    # One of them is the block it was to the entry's translations
+    # It is the block it was to the entry's translations
     stay(b)
     save_read(b)
     save_write(b)
-    await(fn -> length(rows(c.identity)) == 4 end)
-    names = Map.new(rows(c.identity), &{&1.block.uid, &1.block.sync_uid})
-    refute is_map_key(names, second)
-    assert Enum.count([first, again], &(names[&1] == second)) == 1
-    assert names[first] != names[again]
+    await(fn -> length(rows(c.identity)) == 3 end)
+    assert %{^first => ^second} = Map.new(rows(c.identity), &{&1.block.uid, &1.block.sync_uid})
   end
 
   test "a block that is put back has a name of its own when another has its", c do

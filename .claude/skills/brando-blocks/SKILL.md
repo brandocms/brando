@@ -535,7 +535,9 @@ work, and nothing else does: see "Unsaved work" in
 - A block that is taken out goes on holding what others had in it: `Ops.taken_out/1`
   gives those blocks from `bins` with the account that took each out, and their edits
   are `gone?`, which no save counts as stored. When the rows are written without the
-  block, `Flush.rows_written/5` keeps the edits until it is put back (`Ops.name/2`).
+  block, the session keeps what was in it (`BlockField.GoneWork`, `Data.lose/6`) until that is
+  back: until a block of its name has the same operation (`Ops.name/2`). That there is such a
+  block is not enough.
 - The session has no rows. A block field tells it what was saved where a block is first
   changed (`EditSession.saved_parts/3`), before the op that changes it.
 - Block forms carry `phx-auto-recover="ignore"`: a block's form is never posted again
@@ -902,15 +904,19 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   state/rebase, so `Replica.reset/2` drops pending ops it already folded in.
   A block that goes, by a colleague's delete or because the entry was written without it, goes
   for everybody. What its editors had in it is kept in the draft of each, also of one who has
-  left (`Flush.rows_written/5`, and `keep_gone/6` for who joins later): keep that first, never
-  drop work silently. Each page sees for itself what it has lost (`tell_gone/3`, `tell_deleted/3`
-  in `BlockField`) and tells its editor, if they have written in it or were in it. "Put it back"
-  (`deleted_here`) is the delete undone while the block's saved row is there. After that it is an
-  insert made from what the page had, under new uids, as a stored root keeps its row and its uid
-  for revisions (`put_again/3`). The uids are made from the session's revision, so that two
-  who put it back at once make one block. It keeps everybody's authorship, whoever puts it
-  back. In a working copy it is put back at once. Restoring a whole copy from an earlier release is
-  a `{:carry, carried, base}` op (two `Ops` states) over the session state, not a state replacement.
+  left (`BlockField.GoneWork`): never drop work silently. Each page sees for itself what it has
+  lost (`tell_gone/3` and `tell_deleted/3` in `BlockField`) and tells its
+  editor, if they have written in it or were in it. It keeps its editor's work too, and brings it
+  to a session that takes over (`EditSession.gone/3`). "Put it back" (`deleted_here`) is the
+  delete undone while the block's saved row is there. After that it is an insert made from what
+  the page had, under new uids, as a stored root keeps its row and its uid for revisions
+  (`put_again/3`). It keeps everybody's authorship, whoever puts it back, and is theirs when it
+  was nobody's. The session takes it once by its name (`Ops.puts_back/1`), also from two who heard
+  of it apart. The stored block can also be there again without the work, as when a proposal is
+  undone: "Put it back" makes that again in it, as from a draft. Beside one under another uid the
+  text is on offer, to copy. In a working copy the tab that edits puts it back at once.
+  Restoring a whole copy from an earlier release is a `{:carry, carried, base}` op (two `Ops`
+  states) over the session state, not a state replacement.
   Editors without `:update` on the entry (`:create` on the type while it is new,
   `Boundary.may_edit?/2`) join read-only: the session refuses their ops, the blocks go back to what
   it holds, and they are told. Ops must stay pure: the session and every replica must reach the same

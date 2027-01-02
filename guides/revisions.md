@@ -326,9 +326,11 @@ in the form, and **Start over** leaves you an empty one.
 did it. **Put it back** brings the block back where it was, with what you had written, for
 everybody, also when the deletion is saved by then. **Discard** answers for that block
 alone, and it is not asked about again. It is the same when the entry is saved without the
-block in another way: a revision is activated, or a proposal applied. Your text is
+block in another way: a revision is activated, or a proposal applied. When that is undone, the
+block is there as it was saved, and **Put it back** puts what you had written in it. Your text is
 in your copy until you have answered. If you load the page again before that, there is
-nothing left to put the text in, and **Have a look** shows it, for you to copy. In a
+nothing left to put the text in, and **Have a look** shows it, for you to copy. So it is
+when a colleague has put the block back without all that you had written in it. In a
 [working copy](#working-copies) the block stays where it is. The form says so too when a
 colleague saves without a row you had changes in, once you have nothing else unsaved.
 

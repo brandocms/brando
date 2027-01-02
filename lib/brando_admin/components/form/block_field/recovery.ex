@@ -44,6 +44,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   alias Brando.Drafts.Params
   alias Brando.EditSession.Recovery
   alias BrandoAdmin.Components.Form.BlockField.Authors
+  alias BrandoAdmin.Components.Form.BlockField.GoneWork
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.OwnWork
   alias BrandoAdmin.Components.Form.BlockField.Settlement
@@ -127,8 +128,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   `Brando.EditSession.Recovery.plan/4`. `base` is the field as it is saved,
   its structure without its rows, `saved` is what `saved_parts/2` gave
   for its rows. The options are `:streams`, the last input taken from each page in a
-  block, by account and `stream/2`, and `:set_back`, for what somebody has set back to
-  what is saved. That is nothing to store, and is work where something else is there.
+  block, by account and `stream/2`, `:set_back`, for what somebody has set back to
+  what is saved (that is nothing to store, and is work where something else is there), and
+  `:gone`, what there is in blocks that are gone (`GoneWork`), the latest first.
   """
   @spec work(atom() | String.t(), Ops.t(), Ops.t(), saved(), keyword()) :: Recovery.work()
   def work(field, %Ops{authors: authors} = state, %Ops{} = base, saved, opts \\ []) do
@@ -157,10 +159,26 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
       work ->
         edit = edit({state, base}, uid, {marks, mine}, account, saved)
         streams = for {{^author, stream}, sequence} <- streams.(uid), into: %{}, do: {stream, sequence}
-        known = %{streams: streams, name: Ops.name(state, uid), new?: is_map_key(mine, :inserted)}
-        edit = edit |> Map.merge(known) |> as_gone.()
-        address = ["blocks", to_string(field), uid]
-        Map.update(work, account, %{address => edit}, &Map.update(&1, address, edit, fn first -> both(first, edit) end))
+        edit = edit |> Map.put(:streams, streams) |> as_gone.()
+        with_edit(work, account, ["blocks", to_string(field), uid], edit)
+    end
+    |> with_gone(field, state, opts)
+  end
+
+  defp with_edit(work, account, address, edit),
+    do: Map.update(work, account, %{address => edit}, &Map.update(&1, address, edit, fn first -> both(first, edit) end))
+
+  # Beside what its author has done in a block that is there again
+  defp with_gone(work, field, state, opts) do
+    {all, opts} = Keyword.pop(opts, :gone, [])
+
+    for gone <- all,
+        {account, edits} <- GoneWork.work(gone, field, opts),
+        {[_, _, uid] = address, edit} <- edits,
+        reduce: work do
+      work ->
+        gone = %{mark: {edit.mark, :gone}, gone?: not Ops.known?(state, uid), left?: true}
+        with_edit(work, account, address, Map.merge(edit, gone))
     end
   end
 
@@ -184,11 +202,12 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   # the row back also when the list without it is the account's.
   defp both(first, row) do
     read = fn ->
-      {{value, nil, nil}, {%{"fields" => taken}, nil, nil}} = {first.read.(), row.read.()}
+      {{value, nil, nil}, {%{} = beside, nil, nil}} = {first.read.(), row.read.()}
+      taken = List.wrap(beside["fields"])
       fields = List.wrap(value["fields"])
       typed = Enum.map(fields, & &1["at"])
       taken = for field <- taken, out_of_pick(field["at"]) not in typed, do: without_newer(field, value)
-      {Map.put(value, "fields", Enum.reduce(taken, fields, &add_taken/2)), nil, nil}
+      {beside |> Map.merge(value) |> Map.put("fields", Enum.reduce(taken, fields, &add_taken/2)), nil, nil}
     end
 
     [gone?, left?] = for flag <- [:gone?, :left?], do: Map.get(first, flag, false) and row[flag]

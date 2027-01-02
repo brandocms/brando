@@ -291,7 +291,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   defp put_offers(%{assigns: %{draft: draft}} = socket, saved?) do
     {offers, held} = {offers(socket, saved?), held(socket)}
-    kept? = draft.kept? or Enum.any?(offers, &(&1.id == held))
+    kept? = draft.kept? or (away(draft) == [] and Enum.any?(offers, &(&1.id == held)))
     watched = for(%{over?: true} = offer <- offers, into: %{}, do: {offer.id, not_let_go(offer, draft.let_go)})
     watched = watch_blocks(socket, watched)
     over = Map.take(draft.over, Map.keys(watched))
@@ -481,12 +481,12 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   def deleted(%{assigns: %{draft: draft}} = socket, {:saved, uid}) do
     deleted = for block <- draft.deleted, do: if(hd(block.uids) == uid, do: %{block | state: :saved}, else: block)
-    put_draft(socket, %{draft | deleted: deleted})
+    socket |> put_draft(%{draft | deleted: deleted}) |> offer_away()
   end
 
   def deleted(%{assigns: %{draft: draft}} = socket, %{by: by, uids: uids} = block) do
     block = Map.merge(%{name: name(socket, by), state: :here}, block)
-    put_draft(socket, %{draft | deleted: [block | without(draft.deleted, uids)]})
+    socket |> put_draft(%{draft | deleted: [block | without(draft.deleted, uids)]}) |> offer_away()
   end
 
   defp without(deleted, [uid | _]), do: Enum.reject(deleted, &(hd(&1.uids) == uid))
@@ -525,11 +525,19 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   end
 
   # What a colleague took out is on offer once it is saved away, and not while its
-  # author's draft has other work too
-  defp offer_kept(%{assigns: %{draft: %{kept?: kept?}}} = socket, kept?), do: socket
+  # author's draft has other work too, but for blocks that can't be put back
+  defp offer_kept(%{assigns: %{draft: %{kept?: kept?}}} = socket, kept?), do: offer_away(socket)
 
   defp offer_kept(%{assigns: %{draft: draft}} = socket, kept?),
     do: socket |> put_draft(%{draft | kept?: kept?}) |> refresh()
+
+  # Until the session has stored it, there is nothing to offer
+  defp offer_away(%{assigns: %{draft: %{held: held, offers: offers} = draft}} = socket),
+    do: if(away(draft) == [] or Enum.any?(offers, &(&1.id == held)), do: socket, else: refresh(socket))
+
+  defp away(%{deleted: deleted}) do
+    for %{state: :saved, text?: true} = block <- deleted, address <- addresses(block.field, block.uids), do: address
+  end
 
   @doc "A part of what was made again from the draft `source` is this session's (`taken/3`)."
   def restored(%{assigns: %{draft: %{taken: taken} = draft}} = socket, source, moving) do
@@ -754,9 +762,10 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   defp offers(%{assigns: %{draft: draft}} = socket, saved?) do
     mine = SharedText.draft(socket)
-    held = if mine && SharedText.writes?(socket, mine), do: mine.id
+    away = away(draft)
+    held = if (away == [] and mine) && SharedText.writes?(socket, mine), do: mine.id
     %{drafts: drafts, copies: copies} = Drafts.offers(identity(socket), held: held)
-    drafts = Enum.reject(drafts, &(SharedText.writes?(socket, &1) or not belongs?(socket, &1)))
+    drafts = for one <- drafts, belongs?(socket, one), one <- not_in_use(socket, one, mine[:id], away), do: one
     copies = if socket.assigns[:copy], do: [], else: copies
     copies = if copies == [], do: [], else: Drafts.choices(identity(socket), copies, baseline(socket), version(socket))
 
@@ -773,6 +782,15 @@ defmodule BrandoAdmin.Components.Form.Drafts do
     error ->
       Logger.error("Recovery copies unavailable: #{inspect(error.__struct__)}")
       []
+  end
+
+  # What a session goes on with is no offer, but for what this one has of blocks that are gone
+  # for good: `away`
+  defp not_in_use(socket, %{id: id, edits: edits} = draft, mine, away) do
+    edits =
+      if SharedText.writes?(socket, draft), do: Enum.filter(edits, &(id == mine and &1.address in away)), else: edits
+
+    if edits == [], do: [], else: [%{draft | edits: edits}]
   end
 
   # What was typed beside this session's own draft `id` (`store_draft/4`), in the places
@@ -930,8 +948,9 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   defp dismiss_one(socket, offer) do
     Enum.each(offer.letters, &Drafts.dismiss/1)
 
+    # One the session goes on with has more than what is put away
     case offer.original do
-      %RecoveryDraft{} = draft -> Drafts.dismiss(draft)
+      %RecoveryDraft{} = draft -> if not worked_on?(socket, offer), do: Drafts.dismiss(draft)
       copy -> Drafts.dismiss(identity(socket), copy.id)
     end
 
@@ -941,18 +960,28 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   def discard(%{assigns: %{draft: draft}} = socket, id) do
     offer = Enum.find(draft.offers, &(&1.id == id))
 
-    if offer && permitted?(socket, offer) && not worked_on?(socket, offer) do
-      Enum.each(offer.letters, &Drafts.discard/1)
-
-      case offer.original do
-        %RecoveryDraft{} = draft -> Drafts.discard(draft)
-        copy -> Drafts.discard(identity(socket), copy.id)
+    socket =
+      cond do
+        is_nil(offer) or not permitted?(socket, offer) -> socket
+        not worked_on?(socket, offer) -> tap(socket, &discard_one(&1, offer))
+        # What was in blocks that are gone for good, of what the session goes on with
+        id == draft.held -> leave_out(socket, nil)
+        true -> socket
       end
-    end
 
     # What was restored of it stays in the form, which the copy no longer holds up
+    %{assigns: %{draft: draft}} = socket
     restored = if draft.restored && draft.restored.id != id, do: draft.restored
     socket |> put_draft(%{draft | restored: restored, issues: [], unavailable: []}) |> close() |> refresh()
+  end
+
+  defp discard_one(socket, offer) do
+    Enum.each(offer.letters, &Drafts.discard/1)
+
+    case offer.original do
+      %RecoveryDraft{} = draft -> Drafts.discard(draft)
+      copy -> Drafts.discard(identity(socket), copy.id)
+    end
   end
 
   defp permitted?(socket, _offer), do: match?({:ok, _}, RecoveryAccess.new(socket))

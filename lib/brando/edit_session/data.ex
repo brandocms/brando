@@ -56,6 +56,7 @@ defmodule Brando.EditSession.Data do
   """
 
   alias BrandoAdmin.Components.Form.BlockField.Authors
+  alias BrandoAdmin.Components.Form.BlockField.GoneWork
   alias BrandoAdmin.Components.Form.BlockField.Ground
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.Replica
@@ -221,7 +222,7 @@ defmodule Brando.EditSession.Data do
       entry = if entry.begun?, do: entry, else: begin_with(entry, opts)
       touched = touch(entry, state, rev, nil)
       entry = %{entry | state: state, rev: rev, log: log, begun?: begun?, touched: touched}
-      {{:merged, conflicts}, put_field(data, field, entry)}
+      {{:merged, conflicts}, put_field(data, field, settle_gone(entry, nil))}
     end
   end
 
@@ -250,7 +251,8 @@ defmodule Brando.EditSession.Data do
       written: 0,
       version: :unset,
       begun?: false,
-      began: %{seen: [], known: []}
+      began: %{seen: [], known: []},
+      gone: []
     }
 
   @doc "The last of `client`'s ops the session has handled for `field` (0 for none)."
@@ -289,6 +291,62 @@ defmodule Brando.EditSession.Data do
       update_field(data, field, fn entry -> %{entry | state: Ops.forget_rows_out(entry.state, account)} end)
     end)
   end
+
+  ## What is in blocks that are gone (`BlockField.GoneWork`)
+
+  @doc "What there is of it in `field`, the latest first."
+  @spec gone(t(), field()) :: [GoneWork.t()]
+  def gone(%__MODULE__{fields: fields}, field), do: if(entry = fields[field], do: entry.gone, else: [])
+
+  @doc "Adds `gone`, without what `field` has or knows of already: what somebody took out is in `Ops`."
+  @spec put_gone(t(), field(), [GoneWork.t()]) :: t()
+  def put_gone(%__MODULE__{} = data, field, gone) do
+    update_field(data, field, fn entry ->
+      out = for {was, authors, _by} <- Ops.taken_out(entry.state), one <- GoneWork.new(was, authors, %{}, :all), do: one
+      known = Enum.flat_map(out ++ entry.gone, &GoneWork.operations/1)
+      %{entry | gone: Enum.flat_map(gone, &GoneWork.lacking(&1, entry.state, nil, known)) ++ entry.gone}
+    end)
+  end
+
+  @doc "Forgets what `account` had in the blocks `uids` of it."
+  @spec forget_gone(t(), field(), {term(), String.t()}, [String.t()]) :: t()
+  def forget_gone(%__MODULE__{} = data, field, account, uids) do
+    update_field(data, field, fn entry ->
+      %{entry | gone: Enum.flat_map(entry.gone, &GoneWork.forget(&1, account, uids))}
+    end)
+  end
+
+  @doc """
+  Keeps what was unsaved in the blocks that `field` has lost since `before`, and in those
+  somebody had taken out, now that the entry is written without them. In the blocks `lost`
+  nobody's was part of that, and in the others not what anybody but `by`, who wrote it, had:
+  a revision replaces what there was. `saved` is as in `BlockField.Recovery.work/5`.
+  """
+  @spec lose(t(), t(), field(), [String.t()], term(), map()) :: t()
+  def lose(%__MODULE__{} = data, %__MODULE__{} = before, field, lost, by, saved) do
+    case {state(before, field), state(data, field)} do
+      {%Ops{} = was, %Ops{} = now} ->
+        taken_out = for {was, authors, by} <- Ops.taken_out(was), do: {was, authors, {:except, by}}
+        gone = gone_with(was, now, lost, by) ++ taken_out
+        gone = Enum.flat_map(gone, fn {was, authors, whose} -> GoneWork.new(was, authors, saved, whose) end)
+        data |> settle_gone(field, nil) |> put_gone(field, gone)
+
+      _ ->
+        data
+    end
+  end
+
+  defp gone_with(was, now, lost, by) do
+    for uids <- Ops.gone_blocks(was, now) do
+      whose = if Enum.any?(uids, &(&1 in lost)), do: :all, else: {:except, by}
+      {was, Map.new(uids, &{&1, Ops.marks(was, &1)}), whose}
+    end
+  end
+
+  # What is back, now that `by` has made an operation
+  defp settle_gone(data, field, by), do: update_field(data, field, &settle_gone(&1, by))
+  defp settle_gone(%{gone: []} = entry, _by), do: entry
+  defp settle_gone(entry, by), do: %{entry | gone: Enum.flat_map(entry.gone, &GoneWork.lacking(&1, entry.state, by))}
 
   @doc "The rows the state of `field` is built on, or `nil`."
   @spec base(t(), field()) :: Ops.t() | nil
@@ -367,7 +425,7 @@ defmodule Brando.EditSession.Data do
       rev = entry.rev + 1
       touched = touch(entry, state, rev, origin && elem(origin, 0))
       entry = %{entry | state: state, rev: rev, log: log(entry, rev, {op, by}), begun?: true, touched: touched}
-      data = put_field(data, field, entry)
+      data = put_field(data, field, settle_gone(entry, by))
 
       case origin do
         {client, seq} -> {:ok, note_seq(data, field, client, seq)}

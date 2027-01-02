@@ -9,6 +9,7 @@ defmodule Brando.EditSessionTest do
   alias Brando.EditSession.Data
   alias Brando.Tenant
   alias BrandoAdmin.Components.Form.BlockField.Authors
+  alias BrandoAdmin.Components.Form.BlockField.GoneWork
   alias BrandoAdmin.Components.Form.BlockField.Ground
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.Replica
@@ -826,20 +827,33 @@ defmodule Brando.EditSessionTest do
       assert Data.state(data, @field).order == ["a"]
     end
 
-    # It is kept, if this session hasn't had it
-    test "a late rejoiner hears what it has in a block that is gone, once" do
+    # Each page that comes back tells of its own, and one can come back twice
+    test "what somebody had in a block that is gone is theirs in the next session, once, until it is there again" do
       without_b = Ops.from_entry_blocks([entry_block("a", 1, 10, [child("a1", 11)])])
-      {:ok, held} = Ops.apply_op(rows(), anchor("b", "Ann's"), Authors.operation(:ann, :default, "ann:1"))
-      late = %{base: rows(), saved?: true}
-      opts = [user_id: :ann, rebase: true, held_base: rows(), confirmed: ["ann:1"], seen: [{1, 5}], late: late]
+      ann = Authors.operation(:ann, :default, "ann:1")
+      {:ok, had} = Ops.apply_op(rows(), anchor("b", "Ann's"), ann)
+      {:ok, had} = Ops.apply_op(had, {:set_field, "b", ["block", "description"], "Bob's", nil}, %{ann | author_id: :bob})
+      gone = GoneWork.new(had, had.authors, %{}, :all)
 
-      for {seen, gone} <- [{nil, ["b"]}, {[{1, 5}], []}] do
-        ref = new_ref()
-        {:ok, info} = EditSession.join(ref, @field, {without_b, without_b}, seen: seen, confirmed: [])
-        EditSession.submit(info.session, @field, anchor("a", "begun"), 1)
-        ann = Task.async(fn -> EditSession.join(ref, @field, {without_b, held}, opts) end)
-        assert {:ok, %{gone: ^gone}} = Task.await(ann)
-      end
+      ref = new_ref()
+      {:ok, %{session: session}} = EditSession.join(ref, @field, {without_b, without_b}, user_id: :ann)
+      for _time <- 1..2, do: EditSession.gone(session, @field, gone)
+      assert [one] = Data.gone(:sys.get_state(session).data, @field)
+      assert one |> GoneWork.work(@field, []) |> Map.keys() == [{:ann, "default"}]
+
+      EditSession.forget_gone(session, @field, ["a"])
+      assert [_] = Data.gone(:sys.get_state(session).data, @field)
+
+      block = %{"block" => %{"uid" => "again", "sync_uid" => "b", "anchor" => "Ann's"}}
+      again = {:insert, "again", :end, block, %{"again" => %{["block", "anchor"] => [ann], inserted: [ann]}}}
+      EditSession.submit(session, @field, again, 1)
+      assert Data.gone(:sys.get_state(session).data, @field) == []
+
+      # One who may only look has nothing to tell
+      EditSession.set_read_only(session, true)
+      EditSession.submit(session, @field, {:delete, "again"}, 2)
+      EditSession.gone(session, @field, gone)
+      assert Data.gone(:sys.get_state(session).data, @field) == []
     end
 
     # Follow-up: a save slower than the mark's 30 seconds rebased as a carry,
@@ -1328,7 +1342,6 @@ defmodule Brando.EditSessionTest do
 
       for _editor <- [:a, :b] do
         assert {:ok, info} = rejoin_with_stale_rows(ref, base, held)
-        assert info.gone == []
         assert info.state.order == ["a", "n", "b"]
       end
     end
@@ -1345,7 +1358,6 @@ defmodule Brando.EditSessionTest do
       {:ok, held} = Ops.apply_op(base, insert.("as it was"))
       {:ok, held} = Ops.apply_op(held, anchor("a", "A's own work"))
       assert {:ok, info} = rejoin_with_stale_rows(ref, base, held)
-      assert info.gone == []
       assert info.state.diffs["n"]["block"]["description"] == "B's change"
     end
 
@@ -1357,7 +1369,6 @@ defmodule Brando.EditSessionTest do
       {:ok, held} = Ops.apply_op(held, anchor("a", "B's other work"))
 
       assert {:ok, info} = rejoin_with_stale_rows(ref, base, held)
-      assert info.gone == []
       assert info.state.diffs["a"]["block"]["anchor"] == "B's other work"
     end
 

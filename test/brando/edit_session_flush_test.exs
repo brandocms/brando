@@ -691,20 +691,25 @@ defmodule Brando.EditSession.FlushTest do
       run(ann, fn -> describe_block(session, rows, "x", "Alice's") end)
       before = stored(ref, alice)
       assert fields(before) == typed
+      {:ok, %{state: %{authors: %{"x" => marks}}}} = EditSession.fetch(session, :blocks)
+      [%{id: id}] = marks[["block", "description"]]
       left = tl(rows)
       {:ok, _} = EditSession.rebase(session, :blocks, Ops.from_entry_blocks(left), :carry, rows: left)
       assert stored(ref, alice) == before
 
-      # Put back, it is a new one that is known to be it
-      block = %{"uid" => "again", "sync_uid" => "x", "type" => "module", "description" => "Alice's"}
-      authors = %{"again" => %{inserted: [%{author_id: alice.id, form: :default, id: "copy"}]}}
+      # Put back, it is a new one that is known to be it. By somebody whose page hadn't heard
+      # the last of it, it is there without that.
+      put_back = fn uid, id, number ->
+        block = %{"uid" => uid, "sync_uid" => "x", "type" => "module", "description" => "Alice's"}
+        alices = [%{author_id: alice.id, form: :default, id: id}]
+        authors = %{uid => %{:inserted => alices, ["block", "description"] => alices}}
+        run(ann, fn -> EditSession.submit(session, :blocks, {:insert, uid, 0, %{"block" => block}, authors}, number) end)
+        ref |> stored(alice) |> Map.keys() |> Enum.map(&List.last/1)
+      end
 
-      run(ann, fn ->
-        EditSession.submit(session, :blocks, {:insert, "again", 0, %{"block" => block}, authors}, 90_000_000)
-      end)
-
-      assert [{["blocks", "blocks", "again"], %{"inserted" => %{"description" => "Alice's"}}}] =
-               Enum.to_list(stored(ref, alice))
+      assert put_back.("older", "before", 90_000_000) == ["older", "x"]
+      run(ann, fn -> EditSession.submit(session, :blocks, {:delete, "older"}, 90_000_001) end)
+      assert put_back.("again", id, 90_000_002) == ["again"]
     end
 
     # A container that is saved, with two blocks of its own and one that isn't saved

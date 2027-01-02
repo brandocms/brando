@@ -33,8 +33,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
   Who comes, and with what: `:account`, `:held`, the state their field has, on the
   entry blocks `:loaded`, the state of it that a session had `:confirmed`, the ops
   none has (`:pending`), and the revisions it has `:seen` (`Replica.seen/1`).
-  `:apart`, the blocks that come back in copies of their own. `:aside?`, nothing is to
-  go in: the session never stood still for as long as it takes to compare.
+  `:apart`, the blocks whose work is asked about by itself (`apart/3`). `:aside?`, nothing is to go in: the session never stood still for as long as it takes to compare.
   """
   @type joiner :: %{
           account: Stored.account(),
@@ -88,6 +87,19 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWork do
     sorted = Map.new(sorted, fn {uid, parts} -> {uid, Map.new(parts, &late.(uid, &1))} end)
     late = ctx |> work(sorted, :late) |> together(out_before(joiner, ctx))
     {ops ++ made, late |> Recovery.left_of(rows, now, account) |> together(left)}
+  end
+
+  @doc """
+  The blocks of `held` that are gone as `author` comes, with `now` there. What was in them is kept,
+  and they are asked about it by itself (`BlockField.GoneWork`). One that is new and theirs isn't
+  gone: it comes with them.
+  """
+  @spec apart(Ops.t(), Ops.t(), author_id :: term()) :: [Ops.uid()]
+  def apart(%Ops{} = held, %Ops{} = now, author) do
+    for [uid | _] = uids <- Ops.gone_blocks(held, now),
+        not Enum.any?(Ops.marks(held, uid)[:inserted] || [], &(&1.author_id == author)),
+        uid <- uids,
+        do: uid
   end
 
   defp context(%{account: {author, form}} = joiner, %{state: now, rows: rows} = session) do

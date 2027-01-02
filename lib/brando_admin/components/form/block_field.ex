@@ -80,7 +80,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   A block that somebody else takes out, or that the entry is written without, goes
   for everybody. An editor who was in it, or has unsaved work in it, is told, and can
   put it back (`@deleted_here`, `"put_back"`): in the same way while its saved row is
-  there, and after that as a new block, made of what this page had.
+  there, and after that as a new block, made of what this page had. They are asked until
+  the field has what they had in it (`BlockField.GoneWork`). When the block is there again
+  without that, it is put in it.
 
   ## Undoing structure with ⌘Z, redoing it with ⌘⇧Z
 
@@ -129,6 +131,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   alias BrandoAdmin.Components.Form.Block
   alias BrandoAdmin.Components.Form.BlockField.AssistantHint
   alias BrandoAdmin.Components.Form.BlockField.Authors
+  alias BrandoAdmin.Components.Form.BlockField.GoneWork
   alias BrandoAdmin.Components.Form.BlockField.Ground
   alias BrandoAdmin.Components.Form.BlockField.LateWork
   alias BrandoAdmin.Components.Form.BlockField.ModulePicker
@@ -812,12 +815,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     end
   end
 
-  # What `tell_out/4` told of: by its own rows, and once those are saved away as a new block
+  # What `tell_out/4` told of
   def update(%{event: "put_back", uid: uid}, socket) do
-    with %{snapshot: snapshot, again: again} <- Enum.find(socket.assigns.deleted_here, &(hd(&1.uids) == uid)),
-         op = if(saved_block(socket, uid), do: {:restore, snapshot}, else: again),
-         {:ok, socket, uid} <- put_back(socket, op) do
-      {:ok, push_event(socket, "b:visit_block", %{uid: uid})}
+    with %{} = block <- Enum.find(socket.assigns.deleted_here, &(hd(&1.uids) == uid)),
+         {:ok, socket, there} <- there_again(socket, block) do
+      {:ok, socket |> put_in_it(block) |> push_event("b:visit_block", %{uid: there})}
     else
       # What it was in is gone too, and can come back
       {:error, {:unknown_parent, _} = reason} ->
@@ -827,15 +829,14 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       # Saved away, that comes back under another name: what was written in this can be copied
       {:error, {:unknown_uid, parent}} ->
         send(self(), {:toast, restore_failed({:unknown_parent, parent})})
-        say_deleted(socket, {:saved, uid})
-        {:ok, socket}
+        {:ok, to_copy(socket, uid)}
 
       {:error, reason} ->
         send(self(), {:toast, restore_failed(reason)})
-        {:ok, over(socket, &(hd(&1.uids) == uid))}
+        {:ok, socket}
 
-      # It is there
-      _ ->
+      # It is on its way, or there
+      nil ->
         {:ok, socket}
     end
   end
@@ -851,7 +852,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     socket = socket |> assign(restored_blocks: %{}, restore_later: nil) |> initialize_blocks(socket.assigns)
     release_leaving(shown, socket.assigns.block_ops)
     socket = socket |> reseed(Map.values(socket.assigns.seed_forms), remount_js: true) |> maybe_join_session(true)
-    {:ok, socket |> tell_gone(before, nil) |> hold_back(shown)}
+    {:ok, socket |> tell_gone(before) |> hold_back(shown)}
   end
 
   # What `hold_back/2` left out
@@ -1110,11 +1111,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         socket,
         ref,
         {base, held, loaded},
-        [
-          seen: seen,
-          confirmed: Ops.operation_ids(opts[:confirmed]),
-          saved: Recovery.saved_parts(loaded, held.authors)
-        ] ++ join_opts
+        [seen: seen] ++ join_opts
       )
     else
       ask_to_join(socket, ref, {base, held, loaded}, [rebase: opts[:rebase] == true] ++ join_opts)
@@ -1171,8 +1168,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp held_on(ground, base, held, opts) do
     {again, gone} = Settlement.again(held, base, ground)
-    late = %{gone: Map.take(held.authors, gone), held: held}
-    opts = if opts[:late], do: update_in(opts[:late], &Map.merge(&1, late)), else: opts
+    opts = if opts[:late], do: put_in(opts[:late][:gone?], gone != []), else: opts
     {again, [held_base: ground.ops, over: Ground.over(ground)] ++ opts}
   end
 
@@ -1212,27 +1208,34 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   # `loaded`: the rows this editor had before the join read them again
   defp in_session(socket, ref, info, loaded, opts) do
-    before = assign(socket, :entry_blocks, loaded)
+    # What it came with, which can be in blocks that the entry has been written without
+    had = opts[:held] && assign(socket, entry_blocks: loaded, block_ops: opts[:held])
 
     socket
     |> assign(:session_base, Ops.from_entry_blocks(socket.assigns.entry_blocks || []))
     |> adopt_session(ref, info, Keyword.put(opts, :also, reread_roots(socket, loaded)))
-    |> then(&if opts[:seen], do: tell_gone(&1, before, nil), else: &1)
     |> bring_own(info, loaded, opts)
+    |> then(&if had, do: tell_gone(&1, had), else: &1)
+    |> settle_gone(nil, true)
+    |> tap(&if had, do: bring_gone(&1, info.session))
     |> announce_join()
   end
 
   # This editor's work, for a session that went on without them. What somebody has
   # done over since stays, and the form keeps the editor's, for them to look at.
-  defp bring_own(%{assigns: assigns} = socket, %{late: %{seen: seen, began: began}, gone: gone}, loaded, opts) do
+  defp bring_own(%{assigns: assigns} = socket, %{late: %{seen: seen, began: began}}, loaded, opts) do
+    %{held: held} = opts = Map.new(opts)
+    # Their editor is asked about what was in these (`tell_gone/3`)
+    asked = for %{uids: [uid | _], work: [_ | _]} <- assigns.deleted_here, do: uid
+
     joiner = %{
       account: account(assigns),
-      held: opts[:held],
+      held: %{held | bins: Map.drop(held.bins, asked)},
       loaded: loaded,
-      confirmed: opts[:confirmed],
-      pending: opts[:pending],
-      seen: opts[:seen],
-      apart: gone
+      confirmed: opts.confirmed,
+      pending: opts.pending,
+      seen: opts.seen,
+      apart: LateWork.apart(held, assigns.block_ops, assigns.current_user.id)
     }
 
     {socket, left} =
@@ -1247,6 +1250,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   defp bring_own(socket, _info, _loaded, _opts), do: socket
+
+  # What this editor had in blocks that are gone is kept by the session that heard of it, and
+  # the next one doesn't know of it
+  defp bring_gone(%{assigns: %{deleted_here: deleted, block_field: field}}, session),
+    do: EditSession.gone(session, field, for(%{work: work} <- deleted, one <- work, do: one))
 
   # What this editor typed in a row, or for a picture, that a colleague had taken out: as far
   # as the form knew when the page sent it, or before the session had it
@@ -1523,7 +1531,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     case Replica.receive_op(replica, message) do
       {:own, confirmed} ->
         typed = Ops.set_in_gone_rows(replica.confirmed, message.op)
-        socket |> assign(:edit_session, confirmed) |> keep_typed_in_gone(List.first(Ops.op_uids(message.op)), typed)
+
+        socket
+        |> assign(:edit_session, confirmed)
+        |> keep_typed_in_gone(List.first(Ops.op_uids(message.op)), typed)
+        |> settle_gone(message.by)
 
       {:remote, replica, displayed} ->
         typed_here? = own_text?(socket, message)
@@ -1535,6 +1547,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
           |> assign(:edit_session, replica)
           |> show_state(displayed, hint_uids(message.op, socket.assigns.block_ops), op: message.op)
           |> forget_undo(message.op, :remote)
+          |> settle_gone(message.by)
           |> tell_deleted(message, before)
 
         if typed_here?, do: typed_over_again(socket), else: socket
@@ -1591,84 +1604,204 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   defp tell_deleted(socket, _message, _before), do: socket
 
   # The entry was written without blocks that it had `before`, `by` somebody who was here
-  # where that is known. One that is there again already is no news.
-  defp tell_gone(%{assigns: %{edit_session: %Replica{}, block_ops: now, current_user: %{id: me}}} = socket, before, by) do
-    was = before.assigns.block_ops
-    gone = for {uid, _status} <- was.statuses, not Ops.known?(now, uid), do: uid
+  # where that is known
+  defp tell_gone(socket, before, by \\ nil)
 
-    for uid <- gone,
-        was.parents[uid] not in gone,
-        name = Ops.name(was, uid),
-        Ops.called(now, name) -- Ops.called(was, name) == [],
-        reduce: socket,
-        do: (socket -> tell_out(socket, uid, before, if(by != me, do: by)))
+  defp tell_gone(%{assigns: %{edit_session: %Replica{}, block_ops: now, current_user: %{id: me}}} = socket, before, by) do
+    for [uid | _in_it] <- Ops.gone_blocks(before.assigns.block_ops, now), reduce: socket do
+      socket -> tell_out(socket, uid, before, if(by != me, do: by))
+    end
   end
 
   defp tell_gone(socket, _before, _by), do: socket
 
   # An editor who was in the block `uid` that is gone, or has written in it since it was saved,
   # is told (`DraftRecovery`), and can put it back as they had it (`"put_back"`). Not in a
-  # translation, which has the blocks its source has. In a working copy they are alone, and
-  # what is done to the entry takes nothing of theirs: it is put back there and then.
-  defp tell_out(%{assigns: %{block_ops: now} = assigns} = socket, uid, %{assigns: %{block_ops: was}} = before, by) do
-    # Some of it can be somewhere else now
-    uids = Enum.reject([uid | Ops.descendants(was, uid)], &Ops.known?(now, &1))
-    mine? = Enum.any?(uids, &wrote?(Ops.marks(was, &1), assigns.current_user.id))
-    in? = left_with?(socket, uids) or assigns.focus[:target] in uids
-    deleted = %{field: assigns.block_field, uids: uids, by: by, text?: mine?}
-    name = Ops.name(was, uid)
-    gone = %{uids: uids, name: name, others: Ops.called(now, name)}
+  # translation, which has the blocks its source has, nor beside one that is there by its name:
+  # what they wrote is there to copy. In a working copy they are alone, and what is done to the
+  # entry takes nothing of theirs: it is put back there and then.
+  defp tell_out(%{assigns: assigns} = socket, uid, before, by) do
+    block = gone_block(socket, uid, before)
+    in? = left_with?(socket, block.uids) or assigns.focus[:target] in block.uids
+
+    if block.more? or (in? and not in_its_place?(assigns.block_ops, block)),
+      do: tell_of(socket, block, before, by),
+      else: socket
+  end
+
+  defp tell_of(%{assigns: assigns} = socket, %{uids: [uid | _] = uids, work: work} = block, before, by) do
+    told = Map.merge(%{field: assigns.block_field, uids: uids, by: by, text?: work != []}, to_copy_from(socket, block))
 
     cond do
       copy?(socket) ->
-        with true <- mine?,
-             {:ok, socket, _uid} <- put_back(socket, put_again(socket, before, uid)),
-             do: socket,
-             else: (_ -> socket)
+        if block.more?, do: put_back_now(socket, uid, before), else: socket
 
-      not mine? and not in? ->
-        socket
-
-      assigns.source_locked ->
-        say_deleted(socket, Map.merge(deleted, %{by: nil, state: :saved, source?: true}))
-        put_gone(socket, gone)
+      told[:state] == :saved ->
+        say_deleted(socket, told)
+        put_gone(socket, Map.drop(block, [:snapshot, :again]))
 
       true ->
-        if mine? and is_nil(SharedText.header(socket)), do: show_gone(before, uids)
-        say_deleted(socket, deleted)
-        again = put_again(socket, before, uid)
-        put_gone(socket, Map.merge(gone, %{snapshot: Ops.bin_snapshot(was, uid), again: again}))
+        # Where nothing is stored the form shows what they have written, for them to copy
+        if is_nil(SharedText.header(socket)), do: offer(before, elem(values_of(before, work), 0), false)
+        say_deleted(socket, told)
+        as_it_was = %{snapshot: Ops.bin_snapshot(before.assigns.block_ops, uid), again: put_again(socket, before, uid)}
+        put_gone(socket, Map.merge(as_it_was, block))
     end
   end
 
-  # Where nothing is stored the form shows what they have written, for them to copy
-  defp show_gone(%{assigns: %{block_field: field, block_ops: was, entry_blocks: rows} = assigns} = before, uids) do
-    saved = Recovery.saved_parts(rows || [], was.authors)
-    own = Recovery.work(field, was, Ops.from_entry_blocks(rows || []), saved)[account(assigns)]
-    left = for {[_, _, uid], edit} <- own || %{}, uid in uids, into: %{}, do: {uid, elem(edit.read.(), 0)}
-    offer(before, left, false)
+  # Where it can't be put back
+  defp to_copy_from(%{assigns: %{source_locked: true}}, _block), do: %{by: nil, state: :saved, source?: true}
+
+  defp to_copy_from(%{assigns: %{block_ops: now}}, block),
+    do: if(in_its_place?(now, block), do: %{state: :saved}, else: %{})
+
+  defp put_back_now(socket, uid, before) do
+    case put_back(socket, put_again(socket, before, uid)) do
+      {:ok, socket, _uid} -> socket
+      _ -> socket
+    end
   end
 
-  defp put_gone(socket, %{uids: [uid | _]} = gone),
-    do: update(socket, :deleted_here, fn earlier -> [gone | Enum.reject(earlier, &(hd(&1.uids) == uid))] end)
+  # What went with the block `uid`, and what of this editor's. When it went before, and was there
+  # again without what they had in it, they have that still, and what it is put back with when
+  # there is no `more?` of theirs.
+  defp gone_block(%{assigns: %{block_ops: now} = assigns}, uid, %{assigns: %{block_ops: was}} = before) do
+    # Some of it can be somewhere else now
+    uids = Enum.reject([uid | Ops.descendants(was, uid)], &Ops.known?(now, &1))
+    work = own_work(before, uids, now)
+    earlier = Enum.find(assigns.deleted_here, %{work: []}, &(hd(&1.uids) == uid))
+    name = Ops.name(was, uid)
+    # Others can have its name (`restored_blocks/3`)
+    beside = for other <- Ops.called(was, name), other != name, was.statuses[other] == :persisted, do: other
 
-  # Whoever brought it back, and however (`assign_ops/2`): there is nothing more to ask
-  defp tell_back(%{assigns: %{deleted_here: [_ | _], block_ops: ops}} = socket),
-    do: over(socket, &(Ops.called(ops, &1.name) -- &1.others != []))
+    earlier
+    |> Map.take(if(work == [], do: [:snapshot, :again], else: []))
+    |> Map.merge(%{uids: uids, name: name, beside: beside, work: work ++ earlier.work, more?: work != []})
+  end
 
-  defp tell_back(socket), do: socket
+  # Whether it is there itself, or has been put back
+  defp in_its_place?(now, %{name: name, beside: beside}), do: Ops.called(now, name) -- beside != []
 
-  defp over(%{assigns: %{deleted_here: deleted, block_field: field}} = socket, over?) do
-    {over, deleted} = Enum.split_with(deleted, over?)
+  defp put_gone(socket, %{uids: [uid | _]} = block),
+    do: update(socket, :deleted_here, fn earlier -> [block | Enum.reject(earlier, &(hd(&1.uids) == uid))] end)
+
+  # What this editor had in the blocks `uids`, unsaved, and `now` lacks
+  defp own_work(%{assigns: %{block_ops: was, entry_blocks: rows, current_user: %{id: me}}} = before, uids, now) do
+    authors = Map.new(uids, &{&1, Ops.marks(was, &1)})
+    work = GoneWork.new(was, authors, Recovery.saved_parts(rows || [], authors), {:only, me})
+    lacking(before, work, now, nil)
+  end
+
+  # Nothing, when all that is left is as it was saved
+  defp lacking(socket, work, now, by) do
+    work = Enum.flat_map(work, &GoneWork.lacking(&1, now, by))
+    if edits_of(socket, work) == %{}, do: [], else: work
+  end
+
+  defp edits_of(%{assigns: %{block_field: field, current_user: %{id: me}}}, work) do
+    for {{^me, _form}, edits} <- Recovery.work(field, %Ops{}, %Ops{}, %{}, gone: work),
+        {[_, _, uid], edit} <- edits,
+        into: %{},
+        do: {uid, edit}
+  end
+
+  # As a draft has it, and whether that is all: the rest comes when some of it can't be read
+  defp values_of(socket, work) do
+    read = &Settlement.attempt("work in a block that is gone", nil, fn -> elem(&1.read.(), 0) end)
+    edits = edits_of(socket, work)
+    Settlement.complete(fn -> for {uid, edit} <- edits, value = read.(edit), into: %{}, do: {uid, value} end)
+  end
+
+  # There is nothing more to ask of a block when the session has in it what this editor had
+  # (`GoneWork`), whoever brought that back, and however, now that `by` has done something. For
+  # one they were only in, it is enough that it is there. On other `rows?` than before it can be
+  # saved there, which no operation tells.
+  defp settle_gone(socket, by, rows? \\ false)
+
+  defp settle_gone(%{assigns: %{deleted_here: [_ | _], edit_session: %Replica{confirmed: now}}} = socket, by, rows?) do
+    for %{work: had} = block <- socket.assigns.deleted_here, reduce: socket do
+      socket ->
+        work = lacking(socket, had, now, by)
+        work = if rows? and saved?(socket, work, now), do: [], else: work
+        settle_block(socket, block, work, now)
+    end
+  end
+
+  defp settle_gone(socket, _by, _rows?), do: socket
+
+  defp settle_block(socket, %{uids: [uid | _], work: had} = block, work, now) do
+    there? = in_its_place?(now, block)
+
+    cond do
+      work == [] and (there? or had != []) -> over(socket, uid)
+      there? and not Ops.known?(now, uid) -> socket |> put_work(uid, work) |> to_copy(uid)
+      true -> put_work(socket, uid, work)
+    end
+  end
+
+  defp saved?(%{assigns: %{entry_blocks: rows} = assigns} = socket, work, now) do
+    there? = Enum.any?(work, fn %{state: %{authors: authors}} -> Enum.any?(Map.keys(authors), &Ops.known?(now, &1)) end)
+    {values, whole?} = if there?, do: values_of(socket, work), else: {%{}, false}
+    whole? and Recovery.left_of(values, rows || [], now, account(assigns)) == %{}
+  end
+
+  defp put_work(socket, uid, work), do: change_gone(socket, uid, &%{&1 | work: work})
+
+  defp change_gone(socket, uid, change) do
+    update(
+      socket,
+      :deleted_here,
+      &Enum.map(&1, fn block -> if hd(block.uids) == uid, do: change.(block), else: block end)
+    )
+  end
+
+  defp over(%{assigns: %{deleted_here: deleted, block_field: field}} = socket, uid) do
+    {over, deleted} = Enum.split_with(deleted, &(hd(&1.uids) == uid))
     for %{uids: uids} <- over, do: say_deleted(socket, {:over, field, uids})
     assign(socket, :deleted_here, deleted)
   end
 
+  # It can't be put back: what was written in it is there to copy
+  defp to_copy(socket, uid) do
+    change_gone(socket, uid, fn block ->
+      if is_map_key(block, :again), do: say_deleted(socket, {:saved, uid})
+      Map.drop(block, [:snapshot, :again])
+    end)
+  end
+
+  # The block that went: by its own rows, once those are saved away as a new one, or as it is
+  # when it is there again without what this editor had in it
+  defp there_again(%{assigns: %{block_ops: now}} = socket, %{uids: [uid | _], work: work} = block) do
+    cond do
+      if(work == [], do: in_its_place?(now, block), else: lacking(socket, work, now, nil) == []) -> nil
+      Ops.known?(now, uid) -> if(read_only?(socket), do: {:error, :read_only}, else: {:ok, socket, uid})
+      not is_map_key(block, :again) -> nil
+      saved_block(socket, uid) -> put_back(socket, {:restore, block.snapshot})
+      true -> put_back(socket, block.again)
+    end
+  end
+
+  # What this editor had in the block goes in it as from a draft
+  defp put_in_it(%{assigns: %{block_ops: now}} = socket, %{uids: [uid | _], work: work}) do
+    work = if Ops.known?(now, uid), do: lacking(socket, work, now, nil), else: []
+    if work == [], do: socket, else: write_in_it(socket, uid, values_of(socket, work))
+  end
+
+  defp write_in_it(socket, uid, {values, whole?}) do
+    {socket, left} =
+      write_late(socket, &make_again/2, fn
+        _socket, :aside -> {[], values}
+        %{assigns: %{block_ops: now}} = socket, _ -> parts_again(socket, values, now, [])
+      end)
+
+    if session = session(socket),
+      do: EditSession.forget_gone(session, socket.assigns.block_field, Map.keys(values) -- Map.keys(left))
+
+    if whole? and left == %{}, do: over(socket, uid), else: to_copy(socket, uid)
+  end
+
   defp say_deleted(%{assigns: %{form_id: id}}, deleted),
     do: send_update(BrandoAdmin.Components.Form, id: id, event: "block_deleted", deleted: deleted)
-
-  # To move a block is not to write in it
-  defp wrote?(marks, user_id), do: marks |> Map.drop([:place, :removed]) |> Authors.accounts() |> MapSet.member?(user_id)
 
   # Whether this editor was in one of them. The element that had the focus is gone with it,
   # and says nothing: it is told here that they aren't any more.
@@ -1719,6 +1852,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> assign(:session_base, message.base)
     |> clear_undo()
     |> show_state(displayed, :all, also: rewritten, base: message.base)
+    |> settle_gone(nil, true)
     |> tell_gone(before, message[:by])
   end
 
@@ -1726,9 +1860,9 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   # The op that puts the block `uid` back once its rows are saved away, as it was `before`. It
   # is a new block then: a revision can link the stored one again, which goes on holding its
-  # name (`Brando.Content.Blocks.list_orphaned_blocks/0`), and its refs theirs. The new names
-  # are the same on every page that hears of it here, so that it is put back once. It holds
-  # the work of those whose work it is, not of the editor who puts it back.
+  # name (`Brando.Content.Blocks.list_orphaned_blocks/0`), and its refs theirs. The session takes
+  # one of those that are put back (`Ops.puts_back/1`). It holds the work of those whose work it
+  # is, not of the editor who puts it back.
   defp put_again(%{assigns: %{edit_session: %Replica{epoch: epoch, rev: rev}, block_ops: now}} = socket, before, uid) do
     %{block_ops: %{parents: parents, keys: keys, statuses: statuses} = was} = before.assigns
     at = {:key, keys[uid]}
@@ -1861,6 +1995,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
         socket
         |> assign(:edit_session, replica)
         |> show_state(displayed, :all)
+        |> settle_gone(nil, true)
 
       {:error, _} ->
         rejoin_session(socket)
@@ -3511,7 +3646,6 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> assign(:block_ops, ops_state)
     |> assign(:root_order, ops_state.order)
     |> assign(:typed_in_gone, for(uid <- socket.assigns[:typed_in_gone] || [], not Ops.known?(ops_state, uid), do: uid))
-    |> tell_back()
     |> maybe_assign_starting_modules()
     |> notify_note_observers()
     |> tell_typed_over()
@@ -3715,7 +3849,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
       end
 
     # Each that is drawn has a seed now
-    socket |> assign(:drawn_forms, %{}) |> hold_back(shown)
+    socket |> assign(:drawn_forms, %{}) |> settle_gone(nil, true) |> hold_back(shown)
   end
 
   # An update moves the session onto the saved rows. A first save moves the

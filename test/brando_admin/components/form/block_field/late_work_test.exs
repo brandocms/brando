@@ -50,7 +50,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
       confirmed: held,
       pending: pending,
       seen: @seen,
-      apart: [],
+      apart: opts[:apart] || [],
       aside?: opts[:aside?] == true
     }
 
@@ -305,6 +305,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.LateWorkTest do
       {after_it, left} = late(held, now, rows, pending: [text, described("b", "Ann")])
       assert [%{"uid" => "new", "data" => %{"data" => %{"text" => "New"}}}] = shown(after_it, "a")["refs"]
       assert values(left) == %{"a" => "Ann", "b" => "Ann"}
+      # Gone already as she came, it is asked about by itself
+      assert LateWork.apart(held, now, :ann) == ["b"]
+      {_after_it, left} = late(held, now, rows, pending: [text, described("b", "Ann")], apart: ["b"])
+      assert values(left) == %{"a" => "Ann"}
     end
 
     test "puts back a block its editor had taken out, unless a save has gone through without it" do

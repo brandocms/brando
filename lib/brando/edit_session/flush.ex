@@ -255,63 +255,16 @@ defmodule Brando.EditSession.Flush do
   end
 
   @doc """
-  `field` has other rows than it had in the session `before`, and nothing of
-  what was unsaved in the blocks `lost`. What was in them, and in the ones and
-  the rows somebody took out before, is no part of a save: it is kept for its
-  authors. So is what others than `by`, who wrote the rows, had in any block that is
-  gone, as with a revision that replaces what there was.
+  `field` has other rows than it had in the session `before`, written `by` somebody, and
+  nothing of what was unsaved in the blocks `lost`. That, and what was in the ones and the
+  rows somebody took out before, is no part of a save: it is kept for its authors
+  (`Brando.EditSession.Data.lose/6`).
   """
   def rows_written(session, before, field, lost, by) do
-    [old, new] = for session <- [before, session], do: Data.state(session.data, field)
-
-    gone =
-      if old, do: for({uid, _marks} <- old.authors, Ops.known?(old, uid), not Ops.known?(new, uid), do: uid), else: []
-
-    kept? = lost ++ gone != [] or (old != nil and Ops.taken_out(old) ++ Ops.rows_out(old) != [])
-    lost = fn {owner, _form} -> if owner == by, do: lost, else: lost ++ gone end
-    keep = &if(kept?, do: keep_lost(&1, field, old, lost, fn _work -> work(before) end), else: &1)
-    if enabled?(session), do: session |> keep.() |> forget_saved(field) |> now(), else: session
+    saved = Map.get(session.recovery.saved, field, %{})
+    session = %{session | data: Data.lose(session.data, before.data, field, lost, by, saved)}
+    if enabled?(session), do: session |> forget_saved(field) |> now(), else: session
   end
-
-  @doc """
-  The same for who joins with `held`, on rows that are older than the ones there are: what
-  they had in the blocks of it that are `gone`. `saved` is what those rows have there.
-  """
-  def keep_gone(session, pid, field, held, gone, saved) do
-    if gone != [] and enabled?(session) do
-      account = account(session.clients[pid])
-      base = Data.base(session.data, field)
-      theirs = BlockField.Recovery.work(field, %{held | bins: %{}, row_bins: %{}}, base, saved)[account] || %{}
-      was = &Map.update(&1, account, theirs, fn here -> Map.merge(theirs, here) end)
-      session |> keep_lost(field, held, &if(&1 == account, do: gone, else: []), was) |> now()
-    else
-      session
-    end
-  end
-
-  # `lost` gives the blocks whose work is kept for an account, and `was` the work there was,
-  # from what there is
-  defp keep_lost(session, field, old, lost, was) do
-    is = work(session)
-    was = was.(is)
-    state = Recovery.number(session.recovery.state, was)
-
-    state =
-      for {account, edits} <- was,
-          lost = lost.(account),
-          lost = MapSet.new(lost ++ Enum.flat_map(lost, &Ops.descendants(old, &1))),
-          gone = Map.filter(edits, &lost?(&1, is[account] || %{}, to_string(field), lost)),
-          gone != %{},
-          reduce: state,
-          do: (state -> Recovery.keep(state, account, gone))
-
-    put(session, %{session.recovery | state: state})
-  end
-
-  defp lost?({["blocks", field, uid] = address, edit}, now, field, lost),
-    do: not is_map_key(now, address) and (Map.get(edit, :gone?, false) or uid in lost)
-
-  defp lost?(_edit, _now, _field, _lost), do: false
 
   # What is said of the rows before these holds no more, but for the blocks
   # that were taken out
@@ -545,7 +498,7 @@ defmodule Brando.EditSession.Flush do
     # What was kept in a draft that somebody has closed goes with it
     data =
       for {account, _, {:error, reason}} <- outcomes, reason in [:closed, :taken], reduce: session.data do
-        data -> Data.forget_rows_out(data, account)
+        data -> data |> Data.forget_rows_out(account) |> forget_gone(account, Recovery.closed(state, account))
       end
 
     session = %{session | data: data}
@@ -565,6 +518,12 @@ defmodule Brando.EditSession.Flush do
     if Enum.any?(outcomes, &match?({_, :retry, {:error, reason}} when reason != :failed, &1)),
       do: start(session),
       else: settled(session, work)
+  end
+
+  defp forget_gone(data, account, addresses) do
+    for ["blocks", name, uid] <- addresses, field <- Map.keys(data.fields), to_string(field) == name, reduce: data do
+      data -> Data.forget_gone(data, field, account, [uid])
+    end
   end
 
   defp result(session, flush, results) when is_map(results) do
@@ -599,7 +558,6 @@ defmodule Brando.EditSession.Flush do
 
   # What came while it was written is written next. Nothing is on its way now.
   defp settled(session, work) do
-    session = put(session, %{session.recovery | state: Recovery.let_go(session.recovery.state)})
     later = delayed(session)
     {flushes, _state} = plan(session, work, later)
     session = if flushes == [], do: tell_kept(session, later), else: session
@@ -767,7 +725,7 @@ defmodule Brando.EditSession.Flush do
 
         saved = Map.get(session.recovery.saved, field, %{})
         # What the entry has is something else than what the revision of a working copy had
-        opts = [streams: streams, set_back: session.recovery.copy != nil]
+        opts = [streams: streams, set_back: session.recovery.copy != nil, gone: Data.gone(session.data, field)]
         blocks = BlockField.Recovery.work(field, state, base, saved, opts)
         Map.merge(work, blocks, fn _account, a, b -> Map.merge(a, b) end)
     end

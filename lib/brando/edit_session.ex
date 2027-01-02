@@ -108,9 +108,9 @@ defmodule Brando.EditSession do
   alias Brando.Tenant
   alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.BlockField.Authors
+  alias BrandoAdmin.Components.Form.BlockField.GoneWork
   alias BrandoAdmin.Components.Form.BlockField.Ground
   alias BrandoAdmin.Components.Form.BlockField.Ops
-  alias BrandoAdmin.Components.Form.BlockField.Replica
   alias BrandoAdmin.Components.Form.BlockField.Settlement
   alias Phoenix.PubSub
 
@@ -279,11 +279,9 @@ defmodule Brando.EditSession do
       with other editors' work too, built on `base`. A session in which somebody
       has begun on the field can have newer from all of them, and takes nothing of
       `state`. Nor does any when the entry has been saved since (`:saved?`), or when the
-      pending version hasn't the blocks some of the work was in (`:gone`, whose it was, and
-      `:held`, the state with them). The reply has `late: %{seen: _, began: _}` then, by
-      which the caller brings what is their own (`BlockField.LateWork`). What of that is in
-      blocks that are gone (`gone: uids`) is kept here (`Flush.keep_gone/6`), with `:saved`,
-      what the rows have there (`BlockField.Recovery.saved_parts/2`).
+      pending version hasn't the blocks some of the work was in (`:gone?`). The reply has
+      `late: %{seen: _, began: _}` then, by which the caller brings what is their own
+      (`BlockField.LateWork`).
     * `:over` — the pending version of a synchronized translation, with the rows
       it has changed (`BlockField.Ground.over/1`). A field begins with them, also
       for a caller who may only look. A session with another version, or none, answers
@@ -418,6 +416,18 @@ defmodule Brando.EditSession do
   @spec saved_parts(pid(), term(), map()) :: :ok
   def saved_parts(_session, _field, parts) when parts == %{}, do: :ok
   def saved_parts(session, field, parts), do: GenServer.cast(session, {:saved_parts, field, parts})
+
+  @doc """
+  What the caller has unsaved in blocks of `field` that are gone (`BlockField.GoneWork`), for a
+  session that took over from the one that kept it. It is stored as what is lost here is.
+  """
+  @spec gone(pid(), term(), [GoneWork.t()]) :: :ok
+  def gone(_session, _field, []), do: :ok
+  def gone(session, field, gone), do: GenServer.cast(session, {:gone, self(), field, gone})
+
+  @doc "The caller has what they had in the blocks `uids` that were gone, or lets go of it."
+  @spec forget_gone(pid(), term(), [String.t()]) :: :ok
+  def forget_gone(session, field, uids), do: GenServer.cast(session, {:forget_gone, self(), field, uids})
 
   @doc """
   The caller has taken push `number` of its page, and sent here what it changed.
@@ -1084,6 +1094,28 @@ defmodule Brando.EditSession do
   @impl true
   def handle_cast({:saved_parts, field, parts}, session), do: {:noreply, Flush.saved_parts(session, field, parts)}
 
+  def handle_cast({:gone, pid, field, gone}, session) do
+    case session.clients[pid] do
+      %{read_only: false, user_id: id} when id != nil ->
+        gone = for one <- gone, do: %{one | whose: {:only, id}}
+        {:noreply, Flush.changed(%{session | data: Data.put_gone(session.data, field, gone)})}
+
+      _ ->
+        {:noreply, session}
+    end
+  end
+
+  def handle_cast({:forget_gone, pid, field, uids}, session) do
+    case session.clients[pid] do
+      %{user_id: id, form: form} ->
+        account = {id, to_string(form || :default)}
+        {:noreply, Flush.changed(%{session | data: Data.forget_gone(session.data, field, account, uids)})}
+
+      _ ->
+        {:noreply, session}
+    end
+  end
+
   def handle_cast({:seeded, part}, session) do
     with {_pid, waiting} <- session.seeds[part], do: Enum.each(waiting, &GenServer.reply(&1, :seeded))
     {:noreply, put_in(session.seeds[part], :done)}
@@ -1290,13 +1322,12 @@ defmodule Brando.EditSession do
   defp merge_held(session, field, held, held_base, pid, opts) do
     case Data.merge_held(session.data, field, held, held_base, opts) do
       {:joined, _data} ->
-        {session, []}
+        session
 
-      {{:merged, conflicts}, data} ->
+      {{:merged, _conflicts}, data} ->
         session = %{session | data: data}
         broadcast_state(session, field, pid, :joined)
-        session = reconcile_text(session, field)
-        {session, conflicts}
+        reconcile_text(session, field)
     end
   end
 
@@ -1934,67 +1965,35 @@ defmodule Brando.EditSession do
           # the joiner read the rows again and they are not the ones the
           # session was built on: every editor reads them (`:rows_read`)
           session = do_rebase(%{session | data: data}, field, base, :carry, {pid, :rows_read})
-          {session, conflicts} = merge_held(session, field, brought, held_base, pid, data_opts)
-          joined(session, field, pid, held, conflicts, late?, opts)
+          session |> merge_held(field, brought, held_base, pid, data_opts) |> joined(field, pid, late?)
         else
           {{:error, :base_mismatch}, %{session | data: data}}
         end
 
-      {{:merged, conflicts}, data} ->
+      {{:merged, _conflicts}, data} ->
         session = tell_version(%{session | data: data}, session)
         broadcast_state(session, field, pid, :joined)
-        joined(session, field, pid, held, conflicts, late?, opts)
+        joined(session, field, pid, late?)
 
       {_seeded_or_joined, data} ->
-        %{session | data: data} |> tell_version(session) |> joined(field, pid, held, [], late?, opts)
+        %{session | data: data} |> tell_version(session) |> joined(field, pid, late?)
     end
   end
 
-  # What the joiner had in blocks that somebody has written the entry without meanwhile is
-  # kept for them, as what anybody here has in one is (`Flush.rows_written/5`).
-  defp joined(session, field, pid, held, conflicts, late?, opts) do
-    seen = seen(session.data, field)
-
-    gone =
-      if late?,
-        do:
-          gone(
-            session,
-            field,
-            session.clients[pid].user_id,
-            Map.merge(opts[:late][:gone] || %{}, saved_authors(held)),
-            if(Replica.covers?(seen, opts[:seen]), do: opts[:confirmed], else: [])
-          ),
-        else: []
-
-    had = Map.get(opts[:late] || %{}, :held, held)
-    session = Flush.keep_gone(session, pid, field, had, conflicts ++ gone, opts[:saved] || %{})
-    info = Map.put(info(session, field, pid), :gone, conflicts ++ gone)
-    late = %{seen: seen, began: Data.began(session.data, field)}
+  defp joined(session, field, pid, late?) do
+    info = info(session, field, pid)
+    late = %{seen: seen(session.data, field), began: Data.began(session.data, field)}
     {{:ok, if(late?, do: Map.put(info, :late, late), else: info)}, session}
   end
 
-  defp saved_authors(state), do: Map.filter(state.authors, fn {uid, _marks} -> state.statuses[uid] == :persisted end)
-
   defp seen(data, field), do: [{data.epoch, Data.rev(data, field)} | Data.began(data, field).seen]
-
-  # The blocks another write has removed with work of the joiner's in them, beside the
-  # operations this session `had`: it has dealt with those.
-  defp gone(session, field, user_id, authors, had) do
-    [now, base] = [Data.state(session.data, field), Data.base(session.data, field)]
-
-    for {uid, marks} <- authors,
-        not Ops.known?(now, uid) and not Ops.known?(base, uid),
-        Enum.any?(marks, fn {_part, by} -> Enum.any?(by, &(&1.author_id == user_id and &1.id not in had)) end),
-        do: uid
-  end
 
   # Everybody's work is for a field nobody has begun on, on the rows it was made
   # on: a session that went on without the joiner can have newer from the others. A
   # working copy goes on over what they have saved.
   defp late?(data, field, opts) do
     opts[:late] != nil and opts[:read_only] != true and
-      (Data.begun?(data, field) or Map.get(opts[:late], :gone, %{}) != %{} or
+      (Data.begun?(data, field) or opts[:late][:gone?] == true or
          (opts[:late].saved? and opts[:private] != true))
   end
 

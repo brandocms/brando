@@ -1533,7 +1533,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     ]
 
     {:ok, info} = EditSession.join(ref, :blocks, {Ops.from_entry_blocks(c.rows), mine.ops}, opts)
-    gone = info.gone
+    gone = LateWork.apart(mine.ops, info.state, :ann)
 
     case info do
       %{late: %{seen: has, began: began}} ->

@@ -345,89 +345,35 @@ defmodule Brando.EditSession.RecoveryTest do
   # A block's work, which can go with the block
   describe "work that is kept" do
     @block ["blocks", "blocks", "x"]
-    @again ["blocks", "blocks", "again"]
 
-    defp block_edit(mark), do: %{mark: mark, streams: %{}, name: "x", read: fn -> {%{"fields" => ["Hers"]}, nil, nil} end}
-    # In the new one it was put back as
-    defp again(mark), do: mark |> block_edit() |> Map.put(:new?, true)
-
+    defp block_edit(mark), do: %{mark: mark, streams: %{}, read: fn -> {%{"fields" => ["Hers"]}, nil, nil} end}
     defp of_a(edits), do: %{@a => edits}
-    defp plan_work(recovery, work), do: Recovery.plan(recovery, work, @header)
 
-    test "is stored if it wasn't yet, and stays until it is there again and then gone" do
-      edit = block_edit(1)
-      recovery = Recovery.new() |> Recovery.number(of_a(%{@block => edit})) |> Recovery.keep(@a, %{@block => edit})
-      {[flush], recovery} = plan_work(recovery, %{})
-      assert stored([flush]) == [{@a, @block, %{"fields" => ["Hers"]}}]
-      assert {[], recovery} = recovery |> store([flush]) |> plan_work(%{})
-      refute Recovery.held?(recovery, @a)
+    # No save has it
+    test "is beside what a save collects, and nothing of hers that is unsaved" do
+      plan = &Recovery.plan(&1, of_a(&2), @header)
 
-      # Its removal was undone, and it was saved
-      assert {[], recovery} = plan_work(recovery, of_a(%{@block => edit}))
-      assert Recovery.held?(recovery, @a)
-      {[flush], _} = plan_work(recovery, %{})
-      assert stored([flush]) == [{@a, @block, nil}]
-    end
+      collected = fn recovery, work ->
+        {[%{edits: edits}], _} = Recovery.collected(recovery, of_a(work), @header, @a, fn _ -> true end)
+        edits
+      end
 
-    # The database has it, so that it can only be emptied by a session that knows
-    test "is still known when the rest of its draft has been saved" do
-      edits = %{
-        @block => block_edit(1),
-        ["title"] => %{mark: 1, streams: %{}, read: fn -> {%{"title" => "A"}, nil, nil} end}
-      }
-
-      payload = fn @a, edits -> %{"has" => Map.keys(edits)} end
-      plan = &Recovery.plan(&1, of_a(&2), @header, payload)
-      {[flush], recovery} = plan.(Recovery.new(), edits)
-      recovery = recovery |> store([flush]) |> Recovery.keep(@a, Map.take(edits, [@block]))
-
-      {[flush], recovery} = plan.(recovery, %{})
-      assert stored([flush]) == [{@a, ["title"], nil}]
-      {:stored, recovery} = Recovery.done(recovery, flush, {:ok, :open})
-
-      # What the draft says of its blocks, such as their modules, goes on being said
-      {[flush], recovery} = plan.(recovery, %{["title"] => %{edits[["title"]] | mark: 2}})
-      assert flush.payload == %{"has" => [@block, ["title"]]}
-
-      # Its removal was undone, and it was saved
+      {[flush], recovery} = plan.(Recovery.new(), %{@block => block_edit(1)})
       recovery = store(recovery, [flush])
-      {[], recovery} = plan.(recovery, edits |> put_in([["title"], :mark], 2))
-      assert {[flush], _} = plan.(recovery, %{["title"] => %{edits[["title"]] | mark: 2}})
-      assert stored([flush]) == [{@a, @block, nil}]
-    end
+      assert {Recovery.held?(recovery, @a), Recovery.kept?(recovery, @a)} == {true, false}
+      assert [%{address: @block}] = collected.(recovery, %{@block => block_edit(1)})
 
-    test "holds on to no block once it is stored, and isn't emptied for it" do
-      edit = block_edit(1)
-      {[flush], recovery} = plan_work(Recovery.new(), of_a(%{@block => edit}))
-      # The colleague's save came while it was being written, and that failed first
-      recovery = recovery |> Recovery.keep(@a, %{@block => edit}) |> store([flush], %{@a => {:error, :failed}})
-      {[flush], recovery} = recovery |> Recovery.let_go() |> plan_work(%{})
-      assert stored([flush]) == [{@a, @block, %{"fields" => ["Hers"]}}]
+      left = Map.put(block_edit(2), :left?, true)
+      {[flush], recovery} = plan.(recovery, %{@block => left})
+      assert {Recovery.held?(recovery, @a), Recovery.kept?(recovery, @a)} == {false, true}
+      assert collected.(recovery, %{@block => left}) == []
 
-      recovery = recovery |> store([flush]) |> Recovery.let_go()
-      refute inspect(recovery, limit: :infinity) =~ "#Function"
-      assert {[], _} = plan_work(recovery, %{})
-      {[flush], _} = plan_work(recovery, of_a(%{@again => again(2)}))
-      assert {@a, @block, nil} in stored([flush])
-    end
-
-    test "is let go once its block is put back with it" do
-      edit = block_edit(1)
-      {[flush], recovery} = plan_work(Recovery.new(), of_a(%{@block => edit}))
-      recovery = recovery |> store([flush]) |> Recovery.keep(@a, %{@block => edit})
-      {[flush], _} = plan_work(recovery, of_a(%{@again => again(2)}))
-      assert Enum.sort(stored([flush])) == [{@a, @again, %{"fields" => ["Hers"]}}, {@a, @block, nil}]
-    end
-
-    test "is not taken for what one that was put back before it has" do
-      edits = %{@block => block_edit(1), @again => again(2)}
-      {[flush], recovery} = plan_work(Recovery.new(), of_a(edits))
-      recovery = recovery |> store([flush]) |> Recovery.keep(@a, Map.take(edits, [@block]))
-      assert {[], recovery} = plan_work(recovery, of_a(Map.take(edits, [@again])))
-
-      # Nor for what its editor does in one that is saved
-      assert {[flush], _} = plan_work(recovery, of_a(%{["blocks", "blocks", "saved"] => block_edit(3)}))
-      refute {@a, @block, nil} in stored([flush])
+      # Somebody closes the draft it is in
+      recovery = store(recovery, [flush])
+      assert Recovery.closed(recovery, @a) == []
+      title = %{mark: 1, streams: %{}, read: fn -> {%{"title" => "A"}, nil, nil} end}
+      {[flush], recovery} = plan.(recovery, %{@block => left, ["title"] => title})
+      assert Recovery.closed(store(recovery, [flush], %{@a => {:error, :closed}}), @a) == [@block]
     end
 
     test "is told to be gone by itself, once, and no longer when it is there again" do
@@ -447,9 +393,10 @@ defmodule Brando.EditSession.RecoveryTest do
     end
 
     test "is no part of what a save collects" do
-      work = of_a(%{@block => Map.put(block_edit(1), :gone?, true), @again => again(2)})
+      again = ["blocks", "blocks", "again"]
+      work = of_a(%{@block => Map.put(block_edit(1), :gone?, true), again => block_edit(2)})
       {[%{edits: edits}], _} = Recovery.collected(Recovery.new(), work, @header, @a, fn _ -> true end)
-      assert Enum.map(edits, & &1.address) == [@again]
+      assert Enum.map(edits, & &1.address) == [again]
     end
   end
 
