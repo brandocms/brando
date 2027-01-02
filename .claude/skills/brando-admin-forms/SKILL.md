@@ -362,9 +362,10 @@ its changes reach the session as registers or block ops.
    long ones by size and checksum (`says` in `unstored.js`): what is typed over a
    colleague's change that its editor hasn't seen isn't made. For the entry's fields and
    rows the form tells (`take_typed/3`), and for a block's op the session, which answers
-   `:unseen` (`Flush.unseen?/5`). A save is no end to that: the session remembers who
+   `:unseen` (`Flush.unseen/5`). A save is no end to that: the session remembers who
    made what it stored (`settled` in `EditSession.Data`). The text goes the way of what
-   comes late, in one draft however much is typed on, and the input goes on showing it
+   comes late, in one draft however much is typed on. Each push makes that again, so the
+   input sends what is typed on after a second's pause. It goes on showing it
    until its editor leaves it, also with the window or when the connection is lost. One they
    haven't typed in since they came to it shows the colleague's at once; on a page that is
    back once the server has answered, as what was saved is drawn first. So a hook that

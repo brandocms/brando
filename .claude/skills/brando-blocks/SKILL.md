@@ -1018,7 +1018,7 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   `{:update, ...}` remains only for forms that cannot be compared. Last arrival wins per field,
   but for a text typed over a colleague's that its editor hasn't seen: its op says what the
   input showed (`:typed` in its stamp), and the session refuses it with `:unseen`
-  (`Flush.unseen?/5`). The block field takes it back like any refused op, and it is kept
+  (`Flush.unseen/5`). The block field takes it back like any refused op, and it is kept
   apart as what comes late is. The
   replica's pending ops keep this editor's value until the session confirms it. Other
   editors' changes refresh a root even while it is in use (`remount_js: :skip_focused`);
