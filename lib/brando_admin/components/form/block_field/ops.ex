@@ -3521,7 +3521,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   @doc """
   The one of `rows` that a page has `names` for; nil when it is gone. Another can have its
   key, or its sync uid in old data: what has another ID isn't it, nor what has another
-  lasting name, where one side has no ID yet (`sameItem` in `unstored.js`).
+  lasting name, where one side has no ID yet.
   """
   @spec named_by_page([params()], term()) :: map() | nil
   def named_by_page(rows, names) do

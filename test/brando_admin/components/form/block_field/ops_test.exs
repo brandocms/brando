@@ -1349,7 +1349,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
     assert {:ok, [{"vars", "intro"}, "value"], :plain, "The intro", _path} = Ops.text_field(block, ~w(vars 0 value))
   end
 
-  # As `sameItem` has it in `assets/src/Presence/unstored.js`
   test "named_by_page/2: a row that an ID or a lasting name tells from it is another" do
     find = fn rows, names -> if row = Ops.named_by_page(rows, names), do: row["value"] end
     one = %{"id" => 5, "sync_uid" => "same", "value" => "one"}
