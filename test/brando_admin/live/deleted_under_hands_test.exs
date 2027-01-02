@@ -149,6 +149,44 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
     assert state(c.article).order == ~w(one two three)
   end
 
+  # The block was saved before, and its deletion is too: nothing is left to put the text in
+  test "what was written in a block that is gone is there to copy, and stays until its editor lets go", c do
+    both_see(c, "one")
+    type(c.b, "two", "<p>Bob in two</p>")
+    saved_away(c, "one")
+    c.b |> element("#{@notice} button", "Have a look") |> render_click()
+    panel = "[data-testid=draft-panel]"
+    assert has_element?(c.b, "#{panel} [data-testid=draft-stays]", "It can’t go back by itself. Copy what you need.")
+    assert has_element?(c.b, panel, "Bob in one")
+    refute has_element?(c.b, "#{panel} button[phx-click=draft_restore]")
+  end
+
+  test "what has a place goes back, and the rest stays on offer", c do
+    type(c.b, "one", "<p>Bob in one</p>")
+    type(c.b, "two", "<p>Bob in two</p>")
+    flush_all()
+    for view <- [c.b, c.a], do: kill_live(view)
+    await(fn -> is_nil(EditSession.whereis(EditSession.ref_for(c.article))) end)
+    a = open(c.conn, c.article)
+    blocks(a, event: "delete_block", uid: "one")
+    save(a)
+
+    b = open(c.bob_conn, c.article)
+    b |> element("[data-testid=draft-notice] button", "Have a look") |> render_click()
+    assert has_element?(b, "[data-testid=draft-stays]", "What some of this was in is gone")
+    b |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+    await(fn -> shown_text(b, "two") == "<p>Bob in two</p>" end)
+    flush_all()
+    settle(b)
+
+    await(fn -> has_element?(b, "#{@notice} button, [data-testid=draft-notice] button", "Have a look") end)
+    b |> element("#{@notice} button, [data-testid=draft-notice] button", "Have a look") |> render_click()
+    panel = b |> element("[data-testid=draft-panel]") |> render()
+    assert panel =~ "Bob in one"
+    refute panel =~ "Bob in two"
+    assert panel =~ "What this was in is gone"
+  end
+
   test "one that is put away in the panel is asked about no more", c do
     both_see(c, "one")
     saved_away(c, "one")

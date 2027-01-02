@@ -879,8 +879,9 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   # The notice above the form answers for what it stands for. What a colleague has done to
   # this editor's work is asked about by itself, unless they have all of it open.
-  defp dismiss_all(%{assigns: %{draft: %{open?: open?} = draft}} = socket) do
-    offered = for offer <- offered(draft), open? or not (offer.over? or offer.id == draft.held), do: offer
+  defp dismiss_all(%{assigns: %{draft: %{open?: open?} = draft}} = socket, but \\ nil) do
+    offered =
+      for offer <- offered(draft), offer.id != but, open? or not (offer.over? or offer.id == draft.held), do: offer
 
     offers =
       for offer <- draft.offers do
@@ -889,7 +890,9 @@ defmodule BrandoAdmin.Components.Form.Drafts do
           else: offer
       end
 
-    own = for %{id: id, edits: edits} <- draft.offers, open?, id == draft.held, edit <- edits, do: put_away(edit)
+    own =
+      for %{id: id, edits: edits} <- draft.offers, open?, id != but, id == draft.held, edit <- edits, do: put_away(edit)
+
     put_draft(socket, %{draft | offers: offers, put_away: own ++ draft.put_away})
   end
 
@@ -977,7 +980,8 @@ defmodule BrandoAdmin.Components.Form.Drafts do
 
   # What was typed where a colleague's change stays says nothing of the others
   defp settle_others(socket, %{over?: true}), do: socket
-  defp settle_others(socket, _offer), do: dismiss_all(socket)
+  # Of the one itself what has no place any more stays on offer (`moved/2`)
+  defp settle_others(socket, %{id: id}), do: dismiss_all(socket, id)
 
   # Of what was kept apart an editor takes what the review shows, and of what they typed
   # over a colleague's what they were asked about, as that was `watched`

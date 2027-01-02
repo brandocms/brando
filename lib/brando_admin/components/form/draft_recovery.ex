@@ -181,6 +181,14 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
                 />
               </div>
             </div>
+            <div :if={@state.selected.stays} class="draft-error" role="status" data-testid="draft-stays">
+              <Brando.HTML.Icon.icon name="triangle-alert" class="draft-icon" />
+              <div>
+                <h3 :if={@state.selected.stays == :all}>{gettext("What this was in is gone")}</h3>
+                <h3 :if={@state.selected.stays == :some}>{gettext("What some of this was in is gone")}</h3>
+                <p>{gettext("It can’t go back by itself. Copy what you need.")}</p>
+              </div>
+            </div>
             <div :if={@state.selected.review_only?} class="draft-error" role="status" data-testid="draft-review-only">
               <Brando.HTML.Icon.icon name="triangle-alert" class="draft-icon" />
               <div :if={@state.selected.made_in}>
@@ -299,7 +307,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
               {gettext("Restore compatible content")}
             </button>
             <button
-              :if={@state.selected && !@state.selected.review_only?}
+              :if={@state.selected && !@state.selected.review_only? && @state.selected.stays != :all}
               type="button"
               class="btn btn--primary"
               phx-click="draft_restore"
