@@ -304,8 +304,8 @@ its changes reach the session as registers or block ops.
    did, through `Brando.Drafts.Store`, in a transaction per account. It runs at
    once when an editor leaves, a tab hands over or a save has settled, and
    `terminate` waits for it. An address missing from the work empties its row, so
-   what is gone without a save has to stay in the work, or be kept
-   (`Recovery.keep/3`): a block a colleague took out, say. What a closed or taken
+   what is gone without a save has to stay in the work (`left?`): a block a
+   colleague took out, say (`BlockField.GoneWork`). What a closed or taken
    draft refuses goes to another draft. A value the database can't hold is
    `unread`, and an account whose write failed waits by itself.
 2. The page holds an input from its first keystroke (`assets/src/Presence/unstored.js`),

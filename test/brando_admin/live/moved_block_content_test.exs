@@ -43,6 +43,7 @@ defmodule BrandoAdmin.MovedBlockContentTest do
 
   @text ~w(child_block refs 0 data data text)
   @value ~w(child_block vars 0 value)
+  @note ~r/data-footnote-uid=\\"([^"\\]+)/
 
   @kinds ~w(refs vars media gallery conditional_ref table entries region footnote multi container)a
 
@@ -99,6 +100,54 @@ defmodule BrandoAdmin.MovedBlockContentTest do
       assert c |> open() |> content(c.uid) == changed
     end
   end
+
+  # The entry is written without the block, with work of its editor's in it, and they put it
+  # back: as a new one, which has new names for all there is in it
+  for kind <- @kinds do
+    @tag kind: kind
+    test "#{kind}: is what it was when it is put back", c do
+      view = open(c)
+      c.content.before.(view, c.uid)
+      c.content.describe.(view, c.uid)
+      shown = content(view, c.uid)
+      Block |> Repo.get_by!(uid: c.uid) |> Repo.delete!()
+      EditSession.sync_saved(c.page)
+      await(fn -> shown_children(view, c.from) == [] end)
+      view |> element("[data-testid=taken-out] button", "Put it back") |> render_click()
+      await(fn -> match?([_uid], shown_children(view, c.from)) end)
+      settle(view)
+      [uid] = shown_children(view, c.from)
+      assert unnamed(content(view, uid)) == unnamed(shown)
+
+      save(view)
+      view = open(%{c | uid: uid})
+      assert unnamed(content(view, uid)) == unnamed(shown)
+      notes = notes(content(view, uid))
+      assert length(notes) == if(c.kind == :footnote, do: 1, else: 0)
+      assert notes -- shown_children(view, uid) == []
+    end
+  end
+
+  @tag kind: :footnote
+  test "a footnote is its block's own in a working copy that brings the block back", c do
+    entry = Page |> Repo.get!(c.page.id) |> Repo.preload(Brando.Blueprint.preloads_for(Page))
+    {:ok, %{revision: revision}} = Brando.Revisions.create_revision(entry, c.current_user)
+    view = open(c)
+    Repo.delete_all(from j in Page.Blocks, join: b in assoc(j, :block), where: b.uid == ^c.from)
+    EditSession.sync_saved(c.page)
+    await(fn -> shown_children(view, c.from) == [] end)
+
+    view = open_revision(view, revision)
+    [row] = view |> attributes("[id^=child-]", "data-parent_uid") |> Enum.uniq() |> Kernel.--([c.to]) |> Enum.take(1)
+    [uid] = shown_children(view, row)
+    assert [note] = notes(content(view, uid))
+    assert note in shown_children(view, uid)
+  end
+
+  # Without the names of the footnotes in its texts
+  defp unnamed(content), do: content |> in_full() |> String.replace(@note, "")
+  defp notes(content), do: for([_, note] <- Regex.scan(@note, in_full(content)), do: note)
+  defp in_full(content), do: inspect(content, limit: :infinity, printable_limit: :infinity)
 
   # The images are named by a letter, in the gallery's order. `twice` has the
   # first one two times, each with a text of its own. The one in front

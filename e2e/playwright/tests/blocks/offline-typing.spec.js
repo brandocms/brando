@@ -331,7 +331,7 @@ test("typing in the options of a form's field while offline is in the option it 
 })
 
 // The page on a slow connection hasn't drawn that the block is gone
-test('what is typed on a slow connection in a block that a colleague has deleted is offered', async ({ page, secondUserPage: peer }) => {
+test('what is typed on a slow connection in a block that a colleague has deleted comes back with it', async ({ page, secondUserPage: peer }) => {
   test.setTimeout(90000)
   const response = await page.request.post('/e2e/drafts/long-page', { data: { count: 3 } })
   expect(response.ok(), await response.text()).toBeTruthy()
@@ -362,8 +362,12 @@ test('what is typed on a slow connection in a block that a colleague has deleted
   server.release()
   await expect(headings(page)).toHaveCount(2)
   await expect(page.locator('.draft-pending')).toHaveCount(0)
-  await page.getByTestId('draft-notice').getByRole('button', { name: 'Have a look' }).click()
-  await expect(page.getByTestId('draft-panel')).toContainText('Waterfront')
+  const notice = page.getByTestId('taken-out')
+  await expect(notice).toContainText('Your text is kept.')
+  await expect(page.getByTestId('draft-notice')).toHaveCount(0)
+  await notice.getByRole('button', { name: 'Put it back', exact: true }).click()
+  for (const on of [page, peer]) await expect(headings(on).first()).toHaveValue('Waterfront')
+  await expect(page.locator('.draft-recovery-notice')).toHaveCount(0)
 })
 
 // The content language is the account's, and each has settings of its own

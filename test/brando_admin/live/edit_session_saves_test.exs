@@ -8,7 +8,6 @@ defmodule BrandoAdmin.EditSessionSavesTest do
 
   import Brando.EditSessionEditors
   import Brando.EditSessionRejoin
-  import Brando.Test.EditSessionFlushes, only: [stored: 2]
   import Ecto.Query, only: [from: 2, where: 3]
 
   alias Brando.Content.Proposals
@@ -501,60 +500,38 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     assert state.diffs[second] != nil and state.diffs[first] != nil
   end
 
-  # Unsaved work on a block another writer deleted comes back as a new block,
-  # rather than being announced as "kept in your recovery copy", which it
-  # would not be.
-  test "a block someone else deletes comes back, as new, for the editor with unsaved work in it", c do
+  # Of a block that another writer deleted, its editor is told
+  test "a block a proposal deletes is put back, as new, by the editor with unsaved work in it", c do
     [_first, second | _] = c.uids
     b = open(c.other_conn, c.identity)
     type(b, second, "<p>B's unsaved work</p>")
-
-    {:ok, proposal} = Proposals.propose([%DeleteBlock{target: {Page, c.identity.id}, block_uid: second}], c.user)
-    {:ok, _} = Proposals.approve(proposal.id, proposal.version, c.user)
-    {:ok, _} = Proposals.apply(proposal.id, proposal.version, c.user)
-
-    kept = second <> "-kept"
-    await(fn -> session_state(c.identity).statuses[kept] == :inserted end)
-    await(fn -> shown_text(b, kept) == "<p>B's unsaved work</p>" end)
+    delete_outside(c.identity, second, c)
+    back = put_back(b, c.identity)
+    await(fn -> shown_text(b, back) == "<p>B's unsaved work</p>" end)
 
     stay(b)
     save_read(b)
     save_write(b)
-    await(fn -> Map.new(texts(c.identity))[kept] == "<p>B's unsaved work</p>" end)
+    await(fn -> Map.new(texts(c.identity))[back] == "<p>B's unsaved work</p>" end)
     refute Map.has_key?(Map.new(texts(c.identity)), second)
     assert length(rows(c.identity)) == 3
   end
 
-  # An editor coming back to a session that moved onto other rows reads its
-  # rows again before it builds the copy of a removed block it worked in.
-  # Built over the new rows, which lack the block, the copy would lose what
-  # the editor had not changed in it (its ref's name).
-  test "a block removed while the session was away comes back whole for the editor with unsaved work in it", c do
-    [_first, second | _] = c.uids
-    [ref] = c.identity |> rows() |> Enum.find(&(&1.block.uid == second)) |> then(& &1.block.refs)
-    b = open(c.other_conn, c.identity)
-    type(b, second, "<p>B's unsaved work</p>")
-    await(fn -> session_state(c.identity).diffs[second] not in [nil, %{}] end)
-
-    # B handles the session's exit late: the block goes, and a fresh editor
-    # seeds the new session from the rows without it, first.
-    :sys.suspend(b.pid)
-    old = session_pid(c.identity)
-    Process.exit(old, :kill)
-    await(fn -> session_pid(c.identity) != old end)
-
-    {:ok, proposal} = Proposals.propose([%DeleteBlock{target: {Page, c.identity.id}, block_uid: second}], c.user)
+  defp delete_outside(page, uid, c) do
+    {:ok, proposal} = Proposals.propose([%DeleteBlock{target: {Page, page.id}, block_uid: uid}], c.user)
     {:ok, _} = Proposals.approve(proposal.id, proposal.version, c.user)
     {:ok, _} = Proposals.apply(proposal.id, proposal.version, c.user)
+    proposal
+  end
 
-    _a = open(c.conn, c.identity)
-    :sys.resume(b.pid)
-
-    kept = second <> "-kept"
-    await(fn -> session_state(c.identity).statuses[kept] == :inserted end)
-    await(fn -> shown_text(b, kept) == "<p>B's unsaved work</p>" end)
-    assert [%{"name" => name}] = session_state(c.identity).diffs[kept]["block"]["refs"]
-    assert name == ref.name
+  # The block that is there then
+  defp put_back(view, page) do
+    button = "[data-testid=taken-out] button[phx-click=put_back]"
+    await(fn -> has_element?(view, button) end)
+    before = session_state(page).order
+    view |> element(button) |> render_click()
+    await(fn -> length(session_state(page).order) > length(before) end)
+    hd(session_state(page).order -- before)
   end
 
   # A ref added to a block in the database, as a save the session never
@@ -732,7 +709,7 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     :sys.resume(a.pid)
 
     await(fn -> shown_text(a, uid) == "<p>B's version</p>" end)
-    refute Map.has_key?(session_state(c.identity).statuses, uid <> "-kept")
+    assert session_state(c.identity).order -- c.uids == [uid]
   end
 
   # The same, when the editor finds itself behind and the session gone at
@@ -756,7 +733,7 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     :sys.resume(a.pid)
 
     await(fn -> shown_text(a, uid) == "<p>B's version</p>" end)
-    refute Map.has_key?(session_state(c.identity).statuses, uid <> "-kept")
+    assert session_state(c.identity).order -- c.uids == [uid]
   end
 
   test "a new block both editors held in the same version is there once when one rejoins", c do
@@ -782,80 +759,58 @@ defmodule BrandoAdmin.EditSessionSavesTest do
       ) == 2
     end)
 
-    refute Map.has_key?(session_state(c.identity).statuses, uid <> "-kept")
+    assert session_state(c.identity).order -- c.uids == [uid]
     assert shown_text(b, uid) == "<p>Seen by both</p>"
   end
 
-  # The block comes back after its rescue (the proposal is undone) while the
-  # first copy stays, and work in it is then removed again (#3055). The first
-  # copy must not settle the second rescue, or nothing is inserted and the new
-  # work is lost.
-  test "a block removed again while its first copy is still there comes back as a second copy", c do
-    # A map of more than 32 has an order of its own. In this one the second copy comes first.
-    second =
-      Enum.find(Stream.repeatedly(&Brando.Utils.generate_uid/0), fn uid ->
-        copies = [uid <> "-kept", uid <> "-kept-2"]
-        many = Map.new(copies ++ Enum.to_list(1..32), &{&1, true})
-        for({copy, true} <- many, copy in copies, do: copy) == Enum.reverse(copies)
-      end)
-
-    was = Enum.at(c.uids, 1)
-    Repo.update_all(from(b in Brando.Content.Block, where: b.uid == ^was), set: [uid: second, sync_uid: second])
-    page = Map.put(c, :work, c.identity)
-    for n <- 1..32, do: Brando.ProposalFixtures.root_block!(page, :module, c.text_module, n + 10)
+  # The proposal is undone while the block that was put back stays, and work in the one that
+  # is there again is then removed again (#3055)
+  test "a block removed again while the first that was put back is still there leaves its text to copy", c do
+    [_first, second | _] = c.uids
     b = open(c.other_conn, c.identity)
     type(b, second, "<p>First work</p>")
-
-    {:ok, proposal} = Proposals.propose([%DeleteBlock{target: {Page, c.identity.id}, block_uid: second}], c.user)
-    {:ok, _} = Proposals.approve(proposal.id, proposal.version, c.user)
-    {:ok, _} = Proposals.apply(proposal.id, proposal.version, c.user)
-    await(fn -> shown_text(b, second <> "-kept") == "<p>First work</p>" end)
+    proposal = delete_outside(c.identity, second, c)
+    first = put_back(b, c.identity)
 
     {:ok, _} = Proposals.undo(proposal.id, c.user)
     await(fn -> Ops.known?(session_state(c.identity), second) end)
     # The session has the block back before B's replica renders it.
     await(fn -> render(b) =~ ~s(id="entry_block_form-#{second}") end)
     type(b, second, "<p>Second work</p>")
+    delete_outside(c.identity, second, c)
+    await(fn -> has_element?(b, "[data-testid=taken-out] button", "Have a look") end)
+    refute has_element?(b, "[data-testid=taken-out] button", "Put it back")
+    b |> element("[data-testid=taken-out] button", "Have a look") |> render_click()
+    assert b |> element("[data-testid=draft-panel]") |> render() =~ "Second work"
+    assert shown_text(b, first) == "<p>First work</p>"
 
-    {:ok, again} = Proposals.propose([%DeleteBlock{target: {Page, c.identity.id}, block_uid: second}], c.user)
-    {:ok, _} = Proposals.approve(again.id, again.version, c.user)
-    {:ok, _} = Proposals.apply(again.id, again.version, c.user)
-
-    await(fn -> shown_text(b, second <> "-kept-2") == "<p>Second work</p>" end)
-    assert shown_text(b, second <> "-kept") == "<p>First work</p>"
-
-    # The first is the block it was to the entry's translations
+    # It is the block it was to the entry's translations
     stay(b)
     save_read(b)
     save_write(b)
-    await(fn -> length(rows(c.identity)) == 36 end)
-    names = Map.new(rows(c.identity), &{&1.block.uid, &1.block.sync_uid})
-    refute is_map_key(names, second)
-    assert {names[second <> "-kept"], names[second <> "-kept-2"]} == {second, second <> "-kept-2"}
+    await(fn -> length(rows(c.identity)) == 3 end)
+    assert %{^first => ^second} = Map.new(rows(c.identity), &{&1.block.uid, &1.block.sync_uid})
   end
 
-  test "a block that is brought back has a name of its own when others have its", c do
-    [_first, second, third | _] = c.uids
+  test "a block that is put back has a name of its own when another has its", c do
+    [_first, second, third] = c.uids
+    # As a working copy that brought it back is saved
+    Repo.update_all(from(b in Brando.Content.Block, where: b.uid == ^third), set: [sync_uid: second])
     b = open(c.other_conn, c.identity)
     type(b, second, "<p>Work</p>")
-
-    # As a working copy that brought it back is saved, and one that brought back its copy
-    put = fn uid, fields -> Repo.update_all(from(b in Brando.Content.Block, where: b.uid == ^uid), set: fields) end
-    put.(second, uid: "again")
-    put.(third, sync_uid: second <> "-kept")
-    EditSession.sync_saved(c.identity)
-    await(fn -> shown_text(b, second <> "-kept") == "<p>Work</p>" end)
+    delete_outside(c.identity, second, c)
+    put_back(b, c.identity)
     stay(b)
     save_read(b)
     save_write(b)
 
-    await(fn -> length(rows(c.identity)) == 4 end)
-    assert c.identity |> rows() |> Enum.map(& &1.block.sync_uid) |> Enum.uniq() |> length() == 4
+    await(fn -> length(rows(c.identity)) == 3 end)
+    assert c.identity |> rows() |> Enum.map(& &1.block.sync_uid) |> Enum.uniq() |> length() == 3
   end
 
-  # A change to a block another editor has just deleted is rejected by the
-  # session, and the editor who made it is told.
-  test "a change to a block another editor just deleted is reported to its author", c do
+  # A change to a block another editor has just deleted is rejected by the session. Who made it is
+  # told once, by the notice that the block is gone, and has it when the block is put back.
+  test "a change to a block another editor just deleted is its author's still", c do
     [_first, second | _] = c.uids
     a = open(c.conn, c.identity)
     b = open(c.other_conn, c.identity)
@@ -870,16 +825,16 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     type(b, second, "<p>Too late</p>")
     :sys.resume(session)
 
-    assert_receive %Phoenix.Socket.Broadcast{event: "toast"}
-    await(fn -> not (render(b) =~ ~s(data-block-uid="#{second}")) end)
+    await(fn -> has_element?(b, "[data-testid=taken-out]", "Your text is kept.") end)
+    refute render(b) =~ ~s(data-block-uid="#{second}")
+    b |> element("[data-testid=taken-out] button", "Put it back") |> render_click()
+    for view <- [a, b], do: await(fn -> shown_text(view, second) == "<p>Too late</p>" end)
+    refute_received %Phoenix.Socket.Broadcast{event: "toast"}
   end
 
-  # A container with a child added in it, removed by an outside write. The
-  # child must not be brought back on its own first, then registered as the
-  # existing child of the container brought back after it, which would
-  # overwrite its content and leave the container without it. Renaming the
-  # `"uid"`s in the params leaves those inside ref data alone.
-  test "a removed container with a new child comes back whole, its refs' data untouched", c do
+  # A container with a child added in it, removed by an outside write. The names in the params
+  # are others, those inside ref data are left alone.
+  test "a removed container with a new child is put back whole, its refs' data untouched", c do
     c = Brando.ProposalFixtures.multi_context(c)
     b = open(c.other_conn, c.work)
 
@@ -894,193 +849,26 @@ defmodule BrandoAdmin.EditSessionSavesTest do
 
     await(fn -> length(session_state(c.work).child_order[c.multi_uid] || []) == 4 end)
     [child] = session_state(c.work).child_order[c.multi_uid] -- c.child_uids
-    refs = session_state(c.work).diffs[child]["refs"]
-
-    {:ok, proposal} = Proposals.propose([%DeleteBlock{target: {Page, c.work.id}, block_uid: c.multi_uid}], c.user)
-    {:ok, _} = Proposals.approve(proposal.id, proposal.version, c.user)
-    {:ok, _} = Proposals.apply(proposal.id, proposal.version, c.user)
-
-    kept = c.multi_uid <> "-kept"
-    await(fn -> session_state(c.work).statuses[kept] == :inserted end)
+    new = session_state(c.work).diffs[child]
+    delete_outside(c.work, c.multi_uid, c)
+    back = put_back(b, c.work)
     state = session_state(c.work)
 
-    # one block back, the container, holding its children and the new one
-    assert state.order -- [c.intro_uid] == [kept]
-    assert state.child_order[kept] == Enum.map(c.child_uids ++ [child], &(&1 <> "-kept"))
-    kept_child = state.diffs[child <> "-kept"]
-    assert kept_child["module_id"] == c.project_module.id
-    # the refs are new rows (their uids are unique), with the same data
-    texts = &Enum.map(&1, fn ref -> {ref["name"], get_in(ref, ["data", "data", "text"])} end)
-    assert texts.(kept_child["refs"]) == texts.(refs)
-    assert Enum.all?(kept_child["refs"], &(&1["uid"] not in Enum.map(refs, fn ref -> ref["uid"] end)))
-  end
+    # one block back, the container, holding its children and the new one, which was never
+    # stored: its names are its own still
+    assert state.order -- [c.intro_uid] == [back]
+    assert [_, _, _, ^child] = state.child_order[back]
+    assert Enum.all?(state.child_order[back] -- [child], &(&1 not in c.child_uids))
+    content = &{&1["module_id"], for(ref <- &1["refs"], do: {ref["uid"], ref["name"], ref["data"]["data"]["text"]})}
+    assert content.(state.diffs[child]) == content.(new)
 
-  # Activating a revision from one's own drawer, with unsaved work in a block
-  # the revision lacks. The write comes from the editor's own process, which
-  # must still be asked to bring the work back, or it is lost without a word.
-  test "work in a block an activated revision lacks comes back for the editor who activated it", c do
-    entry = Page |> Repo.get!(c.identity.id) |> Repo.preload(Brando.Blueprint.preloads_for(Page))
-    {:ok, _} = Brando.Revisions.create_revision(entry, c.user)
-    revision = revisions(c.identity)
-
-    # a block the revision does not have, saved, then changed and not saved
-    a = open(c.conn, c.identity)
-    stay(a)
-    insert_block(a, c, 0)
-    await(fn -> new_uid(a, c.uids) != nil end)
-    new = new_uid(a, c.uids)
-    save_read(a)
-    save_write(a)
-    await(fn -> block_count(new) == 1 and session_state(c.identity).statuses[new] == :persisted end)
-    type(a, new, "<p>Unsaved, in a block the revision lacks</p>")
-    await(fn -> session_state(c.identity).diffs[new] not in [nil, %{}] end)
-
-    Brando.endpoint().subscribe("user:#{c.me.id}")
-    drawer = cid_of(a, "#page_form-revisions-drawer-tab-activity")
-    a |> with_target(drawer) |> render_hook("activate_revision", %{"value" => revision})
-
-    kept = new <> "-kept"
-    await(fn -> session_state(c.identity).statuses[kept] == :inserted end, 300)
-    assert_receive %Phoenix.Socket.Broadcast{event: "toast"}
-  end
-
-  # Two editors' work in two children of one removed container. Were each to
-  # bring back its own copy of the container under one uid, the session would
-  # turn the second away and one editor's work would be lost.
-  test "work two editors had in two children of a removed container comes back in one copy", c do
-    c = Brando.ProposalFixtures.multi_context(c)
-    [x, y | _] = c.child_uids
-    a = open(c.conn, c.work)
-    b = open(c.other_conn, c.work)
-    Brando.endpoint().subscribe("user:#{c.me.id}")
-    Brando.endpoint().subscribe("user:#{c.other.id}")
-
-    set_child(a, x, ["child_block", "refs", "0", "data", "data", "text"], "<p>A's child work</p>")
-    set_child(b, y, ["child_block", "refs", "0", "data", "data", "text"], "<p>B's child work</p>")
-    await(fn -> session_state(c.work).diffs[x] != nil and session_state(c.work).diffs[y] != nil end)
-    delete_outside(c, c.multi_uid)
-
-    shell = c.multi_uid <> "-kept"
-    await(fn -> session_state(c.work).statuses[shell] == :inserted end)
-    state = session_state(c.work)
-    assert state.order == [c.intro_uid, shell]
-    assert state.child_order[shell] == [x <> "-kept", y <> "-kept"]
-    assert kept_text(state, x <> "-kept") == "<p>A's child work</p>"
-    assert kept_text(state, y <> "-kept") == "<p>B's child work</p>"
-
-    # each of them is told their work is back
-    assert_receive %Phoenix.Socket.Broadcast{topic: "user:" <> a_id, event: "toast"}
-    assert_receive %Phoenix.Socket.Broadcast{topic: "user:" <> b_id, event: "toast"}
-    assert Enum.sort([a_id, b_id]) == Enum.sort([to_string(c.me.id), to_string(c.other.id)])
-  end
-
-  # The editor whose unsaved work a removed block held has left. An editor
-  # still here brings it back, and every editor still here is told.
-  test "work an editor who has left had in a removed block comes back, and the others hear of it", c do
-    [_first, second | _] = c.uids
-    a = open(c.conn, c.identity)
-    b = open(c.other_conn, c.identity)
-    type(b, second, "<p>B's work, B gone</p>")
-    await(fn -> shown_text(a, second) == "<p>B's work, B gone</p>" end)
-    kill_live(b)
-
-    Brando.endpoint().subscribe("user:#{c.me.id}")
-    {:ok, proposal} = Proposals.propose([%DeleteBlock{target: {Page, c.identity.id}, block_uid: second}], c.user)
-    {:ok, _} = Proposals.approve(proposal.id, proposal.version, c.user)
-    {:ok, _} = Proposals.apply(proposal.id, proposal.version, c.user)
-
-    kept = second <> "-kept"
-    await(fn -> session_state(c.identity).statuses[kept] == :inserted end)
-    await(fn -> shown_text(a, kept) == "<p>B's work, B gone</p>" end)
-    assert_receive %Phoenix.Socket.Broadcast{event: "toast"}
-
-    # A's page put it back, and it is still B's work alone, offered to B
-    assert authors(c.identity, kept) == [c.other.id]
-    ref = EditSession.ref_for(c.identity)
-    assert %{["blocks", "blocks", ^kept] => %{"inserted" => _}} = stored(ref, c.other)
-    assert stored(ref, c.me) == %{}
-  end
-
-  # Two editors in one block that another write removes: one of them brings
-  # it back, not both.
-  test "a removed block two editors worked in comes back once", c do
-    [_first, second | _] = c.uids
-    a = open(c.conn, c.identity)
-    b = open(c.other_conn, c.identity)
-    type(a, second, "<p>A</p>")
-    await(fn -> shown_text(b, second) == "<p>A</p>" end)
-    type(b, second, "<p>A and B</p>")
-    await(fn -> shown_text(a, second) == "<p>A and B</p>" end)
-
-    {:ok, proposal} = Proposals.propose([%DeleteBlock{target: {Page, c.identity.id}, block_uid: second}], c.user)
-    {:ok, _} = Proposals.approve(proposal.id, proposal.version, c.user)
-    {:ok, _} = Proposals.apply(proposal.id, proposal.version, c.user)
-
-    await(fn -> session_state(c.identity).statuses[second <> "-kept"] == :inserted end)
-    # both editors have handled the removal, and the session their inserts
-    idle(a)
-    idle(b)
-    :sys.get_state(session_pid(c.identity))
-    assert length(session_state(c.identity).order) == 3
-  end
-
-  # A child with unsaved work, removed by another write, goes back where it
-  # was, not as a root block of its own: that would be a multi module's entry
-  # outside its module.
-  describe "a removed child with unsaved work" do
-    setup c do
-      c = Brando.ProposalFixtures.multi_context(c)
-      [alpha | _] = c.child_uids
-      b = open(c.other_conn, c.work)
-      set_child(b, alpha, ["child_block", "refs", "0", "data", "data", "text"], "<p>Alpha, by B</p>")
-      await(fn -> inspect(session_state(c.work).diffs[alpha]) =~ "Alpha, by B" end)
-      Map.merge(c, %{alpha: alpha, b: b})
-    end
-
-    defp delete_outside(c, uid) do
-      {:ok, proposal} = Proposals.propose([%DeleteBlock{target: {Page, c.work.id}, block_uid: uid}], c.user)
-      {:ok, _} = Proposals.approve(proposal.id, proposal.version, c.user)
-      {:ok, _} = Proposals.apply(proposal.id, proposal.version, c.user)
-    end
-
-    defp kept_text(state, uid),
-      do: get_in(state.diffs, [uid, "refs"]) |> Enum.find(&(&1["name"] == "info")) |> get_in(["data", "data", "text"])
-
-    test "comes back under its parent, when the parent is still there", c do
-      delete_outside(c, c.alpha)
-      kept = c.alpha <> "-kept"
-      await(fn -> session_state(c.work).statuses[kept] == :inserted end)
-
-      state = session_state(c.work)
-      assert state.parents[kept] == c.multi_uid
-      assert state.child_order[c.multi_uid] == tl(c.child_uids) ++ [kept]
-      refute kept in state.order
-      assert kept_text(state, kept) == "<p>Alpha, by B</p>"
-
-      stay(c.b)
-      save_read(c.b)
-      save_write(c.b)
-
-      # a container with its children: give a loaded test run time
-      await(
-        fn ->
-          c.work |> rows() |> Enum.find(&(&1.block.uid == c.multi_uid)) |> then(&(length(&1.block.children) == 3))
-        end,
-        500
-      )
-    end
-
-    test "comes back inside its removed parent, kept around it alone, when the parent went too", c do
-      delete_outside(c, c.multi_uid)
-      kept = c.alpha <> "-kept"
-      shell = c.multi_uid <> "-kept"
-      await(fn -> session_state(c.work).statuses[kept] == :inserted end)
-
-      state = session_state(c.work)
-      assert state.order == [c.intro_uid, shell]
-      assert state.child_order[shell] == [kept]
-      assert kept_text(state, kept) == "<p>Alpha, by B</p>"
-    end
+    # the others' refs are new rows (their uids are unique), with the same data
+    uids = for uid <- state.child_order[back] -- [child], ref <- state.diffs[uid]["refs"], do: ref["uid"]
+    assert Repo.all(from r in Brando.Content.Ref, where: r.uid in ^uids) == []
+    stay(b)
+    save_read(b)
+    save_write(b)
+    await(fn -> c.work |> rows() |> Enum.any?(&(&1.block.uid == back and length(&1.block.children) == 4)) end, 500)
   end
 
   # An Assistant proposal applied between a save collecting its blocks and

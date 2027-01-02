@@ -243,8 +243,8 @@ defmodule BrandoAdmin.EntryPlacesTest do
       end
     end
 
-    # What is typed in a block that is gone its page is asked for, which has no script here
-    # (`gone_block_typing_test.exs`).
+    # A page that hasn't heard that a block is gone is asked for what is typed in it, and has no
+    # script here (`gone_block_typing_test.exs`).
     for behind <- [:page, :form] do
       @tag behind: behind
       test "has what they type in a thing that is gone (behind: the #{behind})", c do
@@ -253,7 +253,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
         for place <- places, do: type_in_gone(c, {a, b}, place, [by("Bob", place)])
         agree([a, b], Map.take(everywhere(["one", "three"]), places))
         ended(c, [a, b])
-        assert not_kept(c, :bob, by("Bob")) == [:block]
+        assert not_kept(c, :bob, by("Bob")) == lists() -- places
       end
     end
 
@@ -755,8 +755,10 @@ defmodule BrandoAdmin.EntryPlacesTest do
       for place <- lists(), do: add(c, a, place, "new")
       take_out_elsewhere(c.article)
       expected = everywhere(~w(one three new))
-      # A block with work in it comes back as a copy
       agree([a], Map.delete(expected, :block))
+      # Who wrote in a block is told, and can put it back
+      a |> element("[data-testid=taken-out] button", "Put it back") |> render_click()
+      await(fn -> length(shown(a, [:block]).block) == 4 end)
       assert Enum.sort(shown(a, [:block]).block) == Enum.sort(["one", "three", "new", "block by Ann"])
       assert not_kept(c, :ann, by("Ann")) == []
       save(a)

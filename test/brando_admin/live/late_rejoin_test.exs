@@ -304,7 +304,7 @@ defmodule BrandoAdmin.LateRejoinTest do
       assert offered?(c.a)
     end
 
-    test "to a block an editor has written in stays: it is gone, and their text is kept for them", c do
+    test "to a block an editor has written in stays: it is gone, and they can put it back", c do
       unsaved_by_both(c)
       late(c, fn -> blocks(c.b, event: "delete_block", uid: "one") && settle(c.b) end)
 
@@ -313,8 +313,14 @@ defmodule BrandoAdmin.LateRejoinTest do
       save(c.b)
       flush_all()
       await(fn -> has_element?(c.a, "[data-testid=taken-out]") end)
-      c.a |> element("[data-testid=taken-out] button[phx-click=draft_open]") |> render_click()
-      assert c.a |> element("[data-testid=draft-panel]") |> render() =~ "Ann&#39;s"
+      c.a |> element("[data-testid=taken-out] button", "Put it back") |> render_click()
+      await(fn -> length(state(c.article).order) == 3 end)
+      [back, "two", "three"] = state(c.article).order
+      shown(c, &shown_text(&1, back), "<p>Ann's</p>")
+      await(fn -> not has_element?(c.a, "[data-testid=taken-out]") end)
+      flush_all()
+      settle(c.a)
+      refute offered?(c.a)
     end
 
     test "stays where an editor had typed the last before the session heard of it", c do

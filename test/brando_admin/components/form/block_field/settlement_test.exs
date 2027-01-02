@@ -864,6 +864,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
       assert {rows(made), rows_out(made)} == {[{1, nil}, {"new", "New"}], [{:ann, "By Ann", ["a"]}]}
     end
 
+    test "has what was in a block that somebody has taken out, while another is gone from the rows" do
+      base = Ops.from_entry_blocks([entry_block("a", 1), entry_block("b", 2)])
+
+      state =
+        apply_all(base, [{{:set_field, "a", ["block", "anchor"], "By Ann", nil}, by(:ann)}, {{:delete, "a"}, by(:bob)}])
+
+      {made, []} = Settlement.again(state, base, Ground.stored([entry_block("a", 1)]))
+      assert [{_state, %{"a" => %{["block", "anchor"] => [%{author_id: :ann}]}}, :bob}] = Ops.taken_out(made)
+    end
+
     # The row of the table stays, and the other variable in it
     test "keeps what was in a row that is in another one" do
       cells = fn names -> [%TableRow{id: 2, sync_uid: "r2", vars: for(name <- names, do: cell_var(name))}] end

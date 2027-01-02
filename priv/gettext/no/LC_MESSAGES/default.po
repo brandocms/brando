@@ -1897,16 +1897,6 @@ msgstr "En blokkmal feilet, så siden har ikke noe innhold ennå. Endringene din
 msgid "A block template failed, so the published page still shows what it showed before this save. Your changes are saved. Once the template is fixed, the page is rendered again."
 msgstr "En blokkmal feilet, så den publiserte siden viser fortsatt det den viste før denne lagringen. Endringene dine er lagret. Når malen er rettet, blir siden gjengitt på nytt."
 
-#: lib/brando_admin/components/form/block_field.ex
-#, elixir-autogen, elixir-format
-msgid "A block you had unsaved changes in was removed by another save, and could not be brought back."
-msgstr "En blokk du hadde ulagrede endringer i, ble fjernet av en annen lagring, og kunne ikke hentes tilbake."
-
-#: lib/brando_admin/components/form/block_field.ex
-#, elixir-autogen, elixir-format
-msgid "A block you had unsaved changes in was removed by another save. It is back at the end, as a new block, with your changes."
-msgstr "En blokk du hadde ulagrede endringer i, ble fjernet av en annen lagring. Den er lagt tilbake nederst, som en ny blokk, med endringene dine."
-
 #: lib/brando_admin/components/form/input/form_fields.ex
 #, elixir-autogen, elixir-format
 msgid "A box visitors must tick, such as accepting a privacy policy"
@@ -25798,16 +25788,6 @@ msgstr "Fotnote uten referanse"
 #, elixir-autogen, elixir-format
 msgid "Unsaved changes"
 msgstr "Ulagrede endringer"
-
-#: lib/brando_admin/components/form/block_field.ex
-#, elixir-autogen, elixir-format
-msgid "Unsaved changes an editor who has left made in a block another save removed are back at the end, as a new block."
-msgstr "Ulagrede endringer som en redaktør som har gått, gjorde i en blokk en annen lagring fjernet, er lagt tilbake nederst, som en ny blokk."
-
-#: lib/brando_admin/components/form/block_field.ex
-#, elixir-autogen, elixir-format
-msgid "Unsaved changes an editor who has left made in a block another save removed could not be brought back."
-msgstr "Ulagrede endringer som en redaktør som har gått, gjorde i en blokk en annen lagring fjernet, kunne ikke hentes tilbake."
 
 #: lib/brando_admin/hooks.ex
 #, elixir-autogen, elixir-format

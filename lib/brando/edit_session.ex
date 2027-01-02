@@ -108,9 +108,9 @@ defmodule Brando.EditSession do
   alias Brando.Tenant
   alias BrandoAdmin.Components.Form.BlockField
   alias BrandoAdmin.Components.Form.BlockField.Authors
+  alias BrandoAdmin.Components.Form.BlockField.GoneWork
   alias BrandoAdmin.Components.Form.BlockField.Ground
   alias BrandoAdmin.Components.Form.BlockField.Ops
-  alias BrandoAdmin.Components.Form.BlockField.Replica
   alias BrandoAdmin.Components.Form.BlockField.Settlement
   alias Phoenix.PubSub
 
@@ -126,7 +126,6 @@ defmodule Brando.EditSession do
   @settings [
     grace_period: 30_000,
     flush_interval: 1_000,
-    rescue_timeout: 5_000,
     turn_timeout: 10_000,
     call_timeout: 5_000
   ]
@@ -280,9 +279,9 @@ defmodule Brando.EditSession do
       with other editors' work too, built on `base`. A session in which somebody
       has begun on the field can have newer from all of them, and takes nothing of
       `state`. Nor does any when the entry has been saved since (`:saved?`), or when the
-      pending version hasn't the blocks some of the work was in (`:gone`, whose it was). The
-      reply has `late: %{seen: _, began: _}` then, by which the caller brings what
-      is their own (`BlockField.LateWork`).
+      pending version hasn't the blocks some of the work was in (`:gone?`). The reply has
+      `late: %{seen: _, began: _}` then, by which the caller brings what is their own
+      (`BlockField.LateWork`).
     * `:over` — the pending version of a synchronized translation, with the rows
       it has changed (`BlockField.Ground.over/1`). A field begins with them, also
       for a caller who may only look. A session with another version, or none, answers
@@ -376,7 +375,7 @@ defmodule Brando.EditSession do
   defp ensure_started(%{key: key, topic: topic}) do
     case whereis(key) do
       nil ->
-        settings = for name <- [:grace_period, :flush_interval, :rescue_timeout], into: %{}, do: {name, setting(name)}
+        settings = for name <- [:grace_period, :flush_interval], into: %{}, do: {name, setting(name)}
         spec = {__MODULE__, %{key: key, topic: topic, settings: settings}}
 
         case DynamicSupervisor.start_child(@supervisor, spec) do
@@ -421,6 +420,18 @@ defmodule Brando.EditSession do
   @spec saved_parts(pid(), term(), map()) :: :ok
   def saved_parts(_session, _field, parts) when parts == %{}, do: :ok
   def saved_parts(session, field, parts), do: GenServer.cast(session, {:saved_parts, field, parts})
+
+  @doc """
+  What the caller has unsaved in blocks of `field` that are gone (`BlockField.GoneWork`), for a
+  session that took over from the one that kept it. It is stored as what is lost here is.
+  """
+  @spec gone(pid(), term(), [GoneWork.t()]) :: :ok
+  def gone(_session, _field, []), do: :ok
+  def gone(session, field, gone), do: GenServer.cast(session, {:gone, self(), field, gone})
+
+  @doc "The caller has what they had in the blocks `uids` that were gone, or lets go of it."
+  @spec forget_gone(pid(), term(), [String.t()]) :: :ok
+  def forget_gone(session, field, uids), do: GenServer.cast(session, {:forget_gone, self(), field, uids})
 
   @doc """
   The caller has taken push `number` of its page, and sent here what it changed.
@@ -587,12 +598,8 @@ defmodule Brando.EditSession do
   then, which goes on.
 
   `left` is what an own save read and did not store
-  (`BlockField.Settlement.after_save/3`): it stays pending.
-
-  `replica: true` when the caller is the field's replica, which moves on
-  with the reply and never sees the broadcast: it is not asked to bring
-  back removed work then (any other caller, `sync_saved/2` from the
-  editor's own process, is).
+  (`BlockField.Settlement.after_save/3`): it stays pending. The answer says which blocks the
+  rows are without that were there (`:left_out`).
   """
   @spec rebase(
           pid(),
@@ -783,14 +790,6 @@ defmodule Brando.EditSession do
   def version(ref), do: if(pid = whereis(ref), do: version(pid), else: :unset)
 
   @doc """
-  This process is done bringing back the blocks of `group`, as the session
-  asked: after the insert it cast, or without one. The session checks its
-  state for the copy and tells every editor, or asks the next one.
-  """
-  @spec rescued(pid(), term(), String.t()) :: :ok
-  def rescued(session, field, group), do: GenServer.cast(session, {:rescued, self(), field, group})
-
-  @doc """
   `entry` is written. The working copies that are open of it go on over the rows there
   are now, or their saves would write to rows that are gone. Whoever writes it tells
   them, as `sync_saved/2` does: a copy whose page is away for a moment has nobody else.
@@ -955,9 +954,6 @@ defmodule Brando.EditSession do
        turn: nil,
        turns: [],
        cursors: %{},
-       # blocks with unsaved work a write removed, waiting for the editor
-       # asked to bring them back (`assign_rescues/6`)
-       rescues: %{},
        grace_ms: settings.grace_period,
        stop_timer: nil,
        # nobody is here any more, and the last work is being stored
@@ -1045,13 +1041,15 @@ defmodule Brando.EditSession do
     end
   end
 
-  def handle_call({:rebase, pid, field, base, mode, opts}, _from, session) do
+  def handle_call({:rebase, pid, field, base, mode, opts}, _from, %{data: data} = session) do
     mode = Map.get(%{own_save: {:client, pid}, settle: {:client, {:settle, pid}}}, mode, mode)
-    exclude = if opts[:replica], do: pid
 
-    case do_rebase(session, field, base, mode, {pid, written(mode, opts), exclude}, opts[:left] || [], opts[:over]) do
-      {:error, _reason} = error -> {:reply, error, session}
-      session -> {:reply, {:ok, info(session, field, pid)}, session}
+    case do_rebase(session, field, base, mode, {pid, written(mode, opts)}, opts[:left] || [], opts[:over]) do
+      {:error, _reason} = error ->
+        {:reply, error, session}
+
+      session ->
+        {:reply, {:ok, session |> info(field, pid) |> Map.put(:left_out, left_out(data, session.data, field))}, session}
     end
   end
 
@@ -1104,6 +1102,28 @@ defmodule Brando.EditSession do
   @impl true
   def handle_cast({:saved_parts, field, parts}, session), do: {:noreply, Flush.saved_parts(session, field, parts)}
 
+  def handle_cast({:gone, pid, field, gone}, session) do
+    case session.clients[pid] do
+      %{read_only: false, user_id: id} when id != nil ->
+        gone = for one <- gone, do: %{one | whose: {:only, id}}
+        {:noreply, Flush.changed(%{session | data: Data.put_gone(session.data, field, gone)})}
+
+      _ ->
+        {:noreply, session}
+    end
+  end
+
+  def handle_cast({:forget_gone, pid, field, uids}, session) do
+    case session.clients[pid] do
+      %{user_id: id, form: form} ->
+        account = {id, to_string(form || :default)}
+        {:noreply, Flush.changed(%{session | data: Data.forget_gone(session.data, field, account, uids)})}
+
+      _ ->
+        {:noreply, session}
+    end
+  end
+
   def handle_cast({:seeded, part}, session) do
     with {_pid, waiting} <- session.seeds[part], do: Enum.each(waiting, &GenServer.reply(&1, :seeded))
     {:noreply, put_in(session.seeds[part], :done)}
@@ -1134,6 +1154,7 @@ defmodule Brando.EditSession do
       cond do
         read_only?(session, pid) -> {:error, :read_only}
         Flush.taken?(session, field, op, client, stamp) -> {:error, :taken}
+        put_back?(session, field, op) -> {:error, {:duplicate_uid, hd(Ops.op_uids(op))}}
         true -> Data.apply_op(session.data, field, op, {pid, seq}, by)
       end
 
@@ -1151,10 +1172,7 @@ defmodule Brando.EditSession do
           origin: {pid, seq}
         })
 
-        session = reconcile_text(session, field)
-
-        # an insert that brings back removed work settles its rescue
-        {:noreply, if(session.rescues == %{}, do: session, else: settle_rescues(session, field))}
+        {:noreply, reconcile_text(session, field)}
 
       {:error, reason} ->
         if reason != :taken,
@@ -1199,17 +1217,6 @@ defmodule Brando.EditSession do
     do: {:noreply, %{cancel_stop(session) | grace_ms: 0} |> maybe_schedule_stop()}
 
   def handle_cast({:save_failed, pid}, session), do: {:noreply, %{session | data: Data.release(session.data, pid)}}
-
-  # The editor asked says it is done. The insert it cast came first, so the
-  # state says whether it worked: if not, the next editor is asked.
-  def handle_cast({:rescued, pid, field, group}, session) do
-    session = settle_rescues(session, field)
-
-    case session.rescues do
-      %{{^field, ^group} => %{rescuer: ^pid}} -> {:noreply, reassign_rescue(session, field, group)}
-      _ -> {:noreply, session}
-    end
-  end
 
   def handle_cast({:leave, pid, field}, session) do
     session = if field == :shared_text, do: clear_cursor(session, pid), else: session
@@ -1271,13 +1278,6 @@ defmodule Brando.EditSession do
     {:noreply, update_in(session.interrupted_writes, &Map.delete(&1, token))}
   end
 
-  def handle_info({:rescue_timeout, field, group, token}, session) do
-    case session.rescues do
-      %{{^field, ^group} => %{token: ^token}} -> {:noreply, reassign_rescue(session, field, group)}
-      _ -> {:noreply, session}
-    end
-  end
-
   def handle_info({:stop_if_idle, token}, %{stop_timer: {token, _}, clients: clients} = session)
       when map_size(clients) == 0,
       do:
@@ -1331,63 +1331,28 @@ defmodule Brando.EditSession do
   defp merge_held(session, field, held, held_base, pid, opts) do
     case Data.merge_held(session.data, field, held, held_base, opts) do
       {:joined, _data} ->
-        {session, []}
+        session
 
-      {{:merged, conflicts}, data} ->
-        # Work only the joiner held: only it can bring it back, from the
-        # join's reply (`joiner_info/5`).
+      {{:merged, _conflicts}, data} ->
         session = %{session | data: data}
         broadcast_state(session, field, pid, :joined)
-        session = reconcile_text(session, field)
-        {session, conflicts}
+        reconcile_text(session, field)
     end
-  end
-
-  # The join's reply, with the joiner's own work the session could not take
-  # (`rescues`, for it alone): its blocks another write removed meanwhile.
-  defp joiner_info(session, field, pid, held, conflicts) do
-    new = Data.state(session.data, field)
-
-    rescues =
-      conflicts
-      |> Enum.group_by(&removed_top(held, new, &1))
-      |> Enum.map(fn {group, uids} ->
-        %{
-          group: group,
-          kept: kept_uid(session, field, held, new, group),
-          uids: uids,
-          rescuer: pid,
-          owners: [pid],
-          orphan?: false
-        }
-      end)
-
-    Map.put(info(session, field, pid), :rescues, rescues)
   end
 
   defp written(:carry, _opts), do: :external
   defp written(_mode, opts), do: if(opts[:outside], do: :external, else: :saved)
 
-  # `exclude`: an editor whose replica moves on with the reply of the call
-  # that caused this rebase (a join, the replica's own rebase), and never
-  # sees the broadcast.
   defp do_rebase(session, field, base, mode, by, left \\ [], over \\ nil) do
     with {:ok, data, conflicts} <- Data.rebase(session.data, field, base, mode, now(), left, over) do
       %{session | data: data} |> rebased(session, field, by, conflicts) |> tell_version(session)
     end
   end
 
-  defp rebased(session, %{data: before} = was, field, {origin, reason, exclude}, conflicts) do
-    [old, data] = [Data.state(before, field), session.data]
-    session = Flush.rows_written(session, was, field, conflicts)
-
-    if conflicts != [] do
-      Logger.warning("[EditSession] unsaved work on #{inspect(conflicts)} could not be carried onto the new rows")
-    end
-
-    {session, rescues} = assign_rescues(session, field, old, Data.state(data, field), conflicts, exclude)
-    worked = if rescues != [], do: Ops.worked(old)
-    broadcast_state(session, field, origin, reason, rescues, worked)
+  defp rebased(%{data: data} = session, was, field, {origin, reason}, conflicts) do
+    by = if reason in [:saved, :external], do: get_in(session.clients, [origin, :user_id])
+    session = Flush.rows_written(session, was, field, conflicts, by)
+    broadcast(session, field, %{state_message(session, field, origin, reason) | by: by})
 
     # A pending version can have put another text beneath what somebody is in
     session = if data.version == :unset, do: session, else: reconcile_text(session, field)
@@ -1402,12 +1367,9 @@ defmodule Brando.EditSession do
 
   # The field's whole state, for every replica: after a rebase, or when a
   # joiner carried work onto it. `seqs` tells each replica which of its
-  # pending ops the state already holds. `worked` are the blocks somebody had
-  # unsaved work in, for the ones asked to bring theirs back.
-  defp broadcast_state(session, field, origin, reason, rescues \\ [], worked \\ MapSet.new()) do
-    message = state_message(session, field, origin, reason)
-    broadcast(session, field, %{message | rescues: rescues, worked: worked || MapSet.new()})
-  end
+  # pending ops the state already holds, and `by` who wrote the rows, where somebody here did.
+  defp broadcast_state(session, field, origin, reason),
+    do: broadcast(session, field, state_message(session, field, origin, reason))
 
   defp state_message(%{data: data}, field, origin, reason) do
     entry = Map.fetch!(data.fields, field)
@@ -1424,178 +1386,14 @@ defmodule Brando.EditSession do
       seqs: entry.seqs,
       origin: origin,
       reason: reason,
-      rescues: [],
-      worked: MapSet.new()
+      by: nil
     }
   end
 
-  ## Rescues
-  #
-  # Unsaved work in blocks a write removed is brought back by one editor
-  # still here: the blocks under one removed block (`group`, the top-most
-  # one the write removed) all at once, as one copy (`kept_uid/5`), so two
-  # editors' work in two children of one container comes back in one copy
-  # of the container. One who changed them is asked first, else any editor
-  # still here (the ones who did have left: `orphan?`). Never one whose
-  # replica moved on with the reply of the call that caused the rebase (a
-  # join, or the replica's own rebase: `exclude`), nor one that is going
-  # away.
-  #
-  # Every editor computes what it would bring back; the one asked inserts
-  # it and says so (`rescued/3`). The group is brought back when the
-  # session has the copy's uid, whoever's insert put it there. If the one
-  # asked has not brought it back within `rescue_timeout`, or leaves, the
-  # next is asked (`:rescue`); with nobody left, the session waits once
-  # more for a late insert before it reports the work lost. Every editor
-  # that was here when the work was removed hears how it went.
-
-  defp assign_rescues(session, _field, _old, _new, [], _exclude), do: {session, []}
-
-  defp assign_rescues(session, field, old, new, conflicts, exclude) do
-    here = session.clients |> Map.keys() |> Enum.filter(&Process.alive?/1) |> Enum.sort()
-    # A translation has the blocks its source has, so nobody brings one back there
-    able? = session.data.version == :unset
-    able = if able?, do: Enum.reject(here, &(&1 == exclude or session.clients[&1].read_only)), else: []
-    authors = Map.new(conflicts, &{&1, old |> Ops.marks(&1) |> Authors.accounts()})
-    theirs? = fn pid, uid -> session.clients[pid].user_id in authors[uid] end
-
-    conflicts
-    |> Enum.group_by(&removed_top(old, new, &1))
-    |> Enum.reduce({session, []}, fn {group, uids}, {session, rescues} ->
-      owners = Enum.filter(here, fn pid -> Enum.any?(uids, &theirs?.(pid, &1)) end)
-      orphan? = Enum.any?(uids, fn uid -> not Enum.any?(owners, &theirs?.(&1, uid)) end)
-      own_able = Enum.filter(owners, &(&1 in able))
-
-      pending = %{
-        group: group,
-        kept: kept_uid(session, field, old, new, group),
-        uids: uids,
-        owners: owners,
-        orphan?: orphan?,
-        present: here
-      }
-
-      case own_able ++ (able -- own_able) do
-        [] ->
-          # nobody can bring it back: those it concerns are told at once
-          rescued_broadcast(session, field, pending, false)
-          {session, rescues}
-
-        [rescuer | waiting] ->
-          pending = Map.put(pending, :rescuer, rescuer)
-          {put_rescue(session, field, pending, waiting), [pending | rescues]}
-      end
-    end)
-    |> then(fn {session, rescues} -> {session, Enum.reverse(rescues)} end)
-  end
-
-  # The uid the group's copy takes, chosen here so every editor asked
-  # inserts the same one, and only it settles the rescue: `<group>-kept`,
-  # or `<group>-kept-2` and on when that is taken (an earlier copy of the
-  # group, still there after the group came back, or one a rescue still
-  # waits for). The blocks under the group take the same suffix, so none of
-  # theirs is taken either. In a working copy the suffix is made of its name, with the
-  # editor in it as well as the ID: two copies can each bring the same block back, also
-  # at one address, and one is saved before the other.
-  defp kept_uid(session, field, old, new, group) do
-    claimed = for {{^field, _group}, %{kept: kept}} <- session.rescues, into: MapSet.new(), do: kept
-    uids = [group | if(match?(%Ops{}, old), do: Ops.descendants(old, group), else: [])]
-    taken? = fn uid -> uid in claimed or (match?(%Ops{}, new) and Ops.known?(new, uid)) end
-
-    kept = "-kept" <> copy_suffix(session.key)
-
-    1
-    |> Stream.iterate(&(&1 + 1))
-    |> Stream.map(fn
-      1 -> kept
-      n -> "#{kept}-#{n}"
-    end)
-    |> Enum.find(fn suffix -> not Enum.any?(uids, &taken?.(&1 <> suffix)) end)
-    |> then(&(group <> &1))
-  end
-
-  defp copy_suffix({_prefix, _schema, id}) do
-    name = with {name, _content} <- id, do: name
-
-    if copy?(name),
-      do: "-" <> (:sha256 |> :crypto.hash(name) |> Base.encode16(case: :lower) |> binary_part(0, 8)),
-      else: ""
-  end
-
-  # The top-most block above `uid` (or `uid`) that the write removed.
-  defp removed_top(%Ops{} = old, %Ops{} = new, uid) do
-    case Map.get(old.parents, uid) do
-      nil -> uid
-      parent -> if Ops.known?(new, parent), do: uid, else: removed_top(old, new, parent)
-    end
-  end
-
-  defp removed_top(_old, _new, uid), do: uid
-
-  defp put_rescue(session, field, pending, waiting) do
-    token = make_ref()
-    Process.send_after(self(), {:rescue_timeout, field, pending.group, token}, session.settings.rescue_timeout)
-    pending = Map.merge(pending, %{waiting: waiting, token: token, lost?: false})
-    %{session | rescues: Map.put(session.rescues, {field, pending.group}, pending)}
-  end
-
-  # The copy is in the state: the group is back, whoever put it there.
-  defp settle_rescues(session, field) do
-    state = Data.state(session.data, field)
-
-    session.rescues
-    |> Enum.filter(fn {{f, _group}, pending} -> (f == field and state) && Ops.known?(state, pending.kept) end)
-    |> Enum.reduce(session, fn {key, pending}, session ->
-      rescued_broadcast(session, field, pending, true)
-      %{session | rescues: Map.delete(session.rescues, key)}
-    end)
-  end
-
-  # The one asked did not bring the group back: ask the next one still
-  # here. With nobody left, wait once more for an insert still on its way,
-  # then report the work lost.
-  defp reassign_rescue(session, field, group) do
-    case Map.fetch(session.rescues, {field, group}) do
-      :error ->
-        session
-
-      {:ok, %{lost?: true} = pending} ->
-        rescued_broadcast(session, field, pending, false)
-        %{session | rescues: Map.delete(session.rescues, {field, group})}
-
-      {:ok, pending} ->
-        waiting = Enum.filter(pending.waiting, &(Map.has_key?(session.clients, &1) and Process.alive?(&1)))
-
-        case waiting do
-          [rescuer | rest] ->
-            broadcast(session, field, %{kind: :rescue, epoch: session.data.epoch, group: group, rescuer: rescuer})
-            put_rescue(session, field, %{Map.drop(pending, [:waiting, :token]) | rescuer: rescuer}, rest)
-
-          [] ->
-            session
-            |> put_rescue(field, Map.drop(pending, [:waiting, :token]), [])
-            |> update_in([Access.key(:rescues), {field, group}], &%{&1 | lost?: true})
-        end
-    end
-  end
-
-  defp rescued_broadcast(session, field, pending, ok?) do
-    broadcast(session, field, %{
-      kind: :rescued,
-      epoch: session.data.epoch,
-      group: pending.group,
-      uids: pending.uids,
-      owners: pending.owners,
-      present: pending.present,
-      orphan?: pending.orphan?,
-      ok?: ok?
-    })
-  end
-
-  defp reassign_rescues_of(session, pid) do
-    session.rescues
-    |> Enum.filter(fn {_key, pending} -> pending.rescuer == pid end)
-    |> Enum.reduce(session, fn {{field, group}, _}, session -> reassign_rescue(session, field, group) end)
+  # The blocks there were `before`, and aren't any more
+  defp left_out(before, data, field) do
+    [was, now] = for data <- [before, data], do: Data.state(data, field)
+    if was, do: for({uid, _status} <- was.statuses, not Ops.known?(now, uid), do: uid), else: []
   end
 
   # A save, or a settling, that reads the state: what comes after that is kept for it
@@ -2181,55 +1979,39 @@ defmodule Brando.EditSession do
         if opts[:rebase] == true and is_nil(opts[:over]) and data.version == :unset do
           # the joiner read the rows again and they are not the ones the
           # session was built on: every editor reads them (`:rows_read`)
-          session = do_rebase(%{session | data: data}, field, base, :carry, {pid, :rows_read, pid})
-          {session, conflicts} = merge_held(session, field, brought, held_base, pid, data_opts)
-          {{:ok, joined(session, field, pid, held, conflicts, late?, opts)}, session}
+          session = do_rebase(%{session | data: data}, field, base, :carry, {pid, :rows_read})
+          session |> merge_held(field, brought, held_base, pid, data_opts) |> joined(field, pid, late?)
         else
           {{:error, :base_mismatch}, %{session | data: data}}
         end
 
-      {{:merged, conflicts}, data} ->
+      {{:merged, _conflicts}, data} ->
         session = tell_version(%{session | data: data}, session)
         broadcast_state(session, field, pid, :joined)
-        {{:ok, joined(session, field, pid, held, conflicts, late?, opts)}, session}
+        joined(session, field, pid, late?)
 
       {_seeded_or_joined, data} ->
-        session = tell_version(%{session | data: data}, session)
-        {{:ok, joined(session, field, pid, held, [], late?, opts)}, session}
+        %{session | data: data} |> tell_version(session) |> joined(field, pid, late?)
     end
   end
 
-  defp joined(session, field, pid, held, conflicts, false, _opts), do: joiner_info(session, field, pid, held, conflicts)
-
-  defp joined(session, field, pid, held, conflicts, true, opts) do
-    seen = seen(session.data, field)
-
-    gone =
-      gone(
-        session,
-        field,
-        session.clients[pid].user_id,
-        Map.merge(opts[:late][:gone] || %{}, saved_authors(held)),
-        if(Replica.covers?(seen, opts[:seen]), do: opts[:confirmed], else: [])
-      )
-
-    info = joiner_info(session, field, pid, held, conflicts ++ gone)
-    Map.put(info, :late, %{seen: seen, began: Data.began(session.data, field)})
+  defp joined(session, field, pid, late?) do
+    info = info(session, field, pid)
+    late = %{seen: seen(session.data, field), began: Data.began(session.data, field)}
+    {{:ok, if(late?, do: Map.put(info, :late, late), else: info)}, session}
   end
-
-  defp saved_authors(state), do: Map.filter(state.authors, fn {uid, _marks} -> state.statuses[uid] == :persisted end)
 
   defp seen(data, field), do: [{data.epoch, Data.rev(data, field)} | Data.began(data, field).seen]
 
-  # The blocks another write has removed with work of the joiner's in them, beside the
-  # operations this session `had`: it has dealt with those.
-  defp gone(session, field, user_id, authors, had) do
-    [now, base] = [Data.state(session.data, field), Data.base(session.data, field)]
+  # One that somebody puts back is there once, whatever its new uid: two who were told of it
+  # apart have each their own. It can be there itself by then, or have been put back. Another
+  # that is stored by its name was beside it. A working copy has its own beside the entry's.
+  defp put_back?(session, field, op) do
+    state = Data.state(session.data, field)
+    name = Ops.puts_back(op)
 
-    for {uid, marks} <- authors,
-        not Ops.known?(now, uid) and not Ops.known?(base, uid),
-        Enum.any?(marks, fn {_part, by} -> Enum.any?(by, &(&1.author_id == user_id and &1.id not in had)) end),
-        do: uid
+    name != nil and state != nil and not state.synced? and not copy?(elem(session.key, 2)) and
+      Enum.any?(Ops.called(state, name), &(&1 == name or state.statuses[&1] == :inserted))
   end
 
   # Everybody's work is for a field nobody has begun on, on the rows it was made
@@ -2237,7 +2019,7 @@ defmodule Brando.EditSession do
   # working copy goes on over what they have saved.
   defp late?(data, field, opts) do
     opts[:late] != nil and opts[:read_only] != true and
-      (Data.begun?(data, field) or Map.get(opts[:late], :gone, %{}) != %{} or
+      (Data.begun?(data, field) or opts[:late][:gone?] == true or
          (opts[:late].saved? and opts[:private] != true))
   end
 
@@ -2269,7 +2051,7 @@ defmodule Brando.EditSession do
       {client, clients} ->
         Process.demonitor(client.ref, [:flush])
         session = %{session | clients: clients, data: Data.drop_client(session.data, pid)}
-        session |> reassign_rescues_of(pid) |> reassign_seeds_of(pid) |> Flush.left(pid)
+        session |> reassign_seeds_of(pid) |> Flush.left(pid)
     end
   end
 

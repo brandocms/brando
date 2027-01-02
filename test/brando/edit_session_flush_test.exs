@@ -686,25 +686,99 @@ defmodule Brando.EditSession.FlushTest do
       assert stored(ref, bob) == %{}
     end
 
-    test "is theirs when it is written without the block elsewhere, until a copy of it is there", ctx do
+    test "is theirs when it is written without the block elsewhere, until that is put back", ctx do
       %{ref: ref, alice: alice, ann: ann, session: session, rows: rows, typed: typed} = ctx
       run(ann, fn -> describe_block(session, rows, "x", "Alice's") end)
       before = stored(ref, alice)
       assert fields(before) == typed
+      {:ok, %{state: %{authors: %{"x" => marks}}}} = EditSession.fetch(session, :blocks)
+      [%{id: id}] = marks[["block", "description"]]
       left = tl(rows)
       {:ok, _} = EditSession.rebase(session, :blocks, Ops.from_entry_blocks(left), :carry, rows: left)
       assert stored(ref, alice) == before
 
-      # As the editor who is asked to brings it back
-      block = %{"uid" => "x-kept", "type" => "module", "description" => "Alice's"}
-      authors = %{"x-kept" => %{inserted: [%{author_id: alice.id, form: :default, id: "copy"}]}}
+      # Put back, it is a new one that is known to be it. By somebody whose page hadn't heard
+      # the last of it, it is there without that.
+      put_back = fn uid, id, number ->
+        block = %{"uid" => uid, "sync_uid" => "x", "type" => "module", "description" => "Alice's"}
+        alices = [%{author_id: alice.id, form: :default, id: id}]
+        authors = %{uid => %{:inserted => alices, ["block", "description"] => alices}}
+        run(ann, fn -> EditSession.submit(session, :blocks, {:insert, uid, 0, %{"block" => block}, authors}, number) end)
+        ref |> stored(alice) |> Map.keys() |> Enum.map(&List.last/1)
+      end
 
-      run(ann, fn ->
-        EditSession.submit(session, :blocks, {:insert, "x-kept", 0, %{"block" => block}, authors}, 90_000_000)
-      end)
+      assert put_back.("older", "before", 90_000_000) == ["older", "x"]
+      run(ann, fn -> EditSession.submit(session, :blocks, {:delete, "older"}, 90_000_001) end)
+      assert put_back.("again", id, 90_000_002) == ["again"]
+    end
 
-      assert [{["blocks", "blocks", "x-kept"], %{"inserted" => %{"description" => "Alice's"}}}] =
-               Enum.to_list(stored(ref, alice))
+    # A container that is saved, with two blocks of its own and one that isn't saved
+    defp in_container(%{session: session, rows: [x, y], alice: alice, bob: bob} = ctx) do
+      box = %{x | id: 3, block: %{x.block | uid: "box", id: 3, children: [x.block, y.block]}}
+      base = Ops.from_entry_blocks([box])
+      {:ok, _} = EditSession.rebase(session, :blocks, base, :carry, rows: [box])
+
+      describe = fn uid, text ->
+        EditSession.submit(
+          session,
+          :blocks,
+          {:set_field, uid, ["description"], text, nil},
+          System.unique_integer([:positive])
+        )
+      end
+
+      run(ctx.ann, fn -> describe.("x", "Alice's") end)
+      run(ctx.ben, fn -> describe.("y", "Bob's") end)
+      new = %{"uid" => "new", "type" => "module", "description" => "Bob's own"}
+      run(ctx.ben, fn -> EditSession.submit(session, :blocks, {:insert_child, "box", "new", 2, new}, 90_000_000) end)
+      {alice, bob}
+    end
+
+    defp written_without(%{session: session}, rows) do
+      {:ok, %{state: state}} =
+        EditSession.rebase(session, :blocks, Ops.from_entry_blocks(rows), :carry, rows: rows)
+
+      refute Ops.known?(state, "box")
+    end
+
+    defp at(edits), do: edits |> Map.keys() |> Enum.map(&List.last/1) |> Enum.sort()
+
+    test "is each one's own when its container goes, also of one who has left, and in a new one in it", ctx do
+      %{ref: ref, ben: ben} = ctx
+      {alice, bob} = in_container(ctx)
+      send(ben, :leave)
+      written_without(ctx, [])
+
+      assert at(stored(ref, alice)) == ["x"]
+      assert at(stored(ref, bob)) == ["new", "y"]
+      assert %{["blocks", "blocks", "new"] => %{"inserted" => %{"description" => "Bob's own"}}} = stored(ref, bob)
+      assert [%{payload: %{"gone" => gone}}] = drafts(bob)
+      assert gone == [["blocks", "new"], ["blocks", "y"]]
+    end
+
+    test "is stored later when the database refuses it as the block goes", ctx do
+      %{ref: ref, ann: ann, session: session} = ctx
+      # PostgreSQL can't keep a null character in a jsonb value
+      run(ann, fn -> type(session, :title, "Bad" <> <<0>>) end)
+      assert_receive {:told, ^ann, %{status: :failed}}
+      {alice, bob} = in_container(ctx)
+      written_without(ctx, [])
+      run(ann, fn -> type(session, :title, "Good") end)
+
+      assert at(stored(ref, alice)) == ["title", "x"]
+      assert at(stored(ref, bob)) == ["new", "y"]
+    end
+
+    test "is each one's part of it when two have worked in the one that goes", ctx do
+      %{ref: ref, alice: alice, bob: bob, ann: ann, ben: ben, session: session, rows: rows} = ctx
+      run(ann, fn -> describe_block(session, rows, "x", "Alice's") end)
+      active = {:set_field, "x", ["block", "active"], false, nil}
+      run(ben, fn -> EditSession.submit(session, :blocks, active, 90_000_000) end)
+      left = tl(rows)
+      {:ok, _} = EditSession.rebase(session, :blocks, Ops.from_entry_blocks(left), :carry, rows: left)
+
+      assert %{["blocks", "blocks", "x"] => %{"fields" => [%{"at" => ["description"]}]}} = stored(ref, alice)
+      assert %{["blocks", "blocks", "x"] => %{"fields" => [%{"at" => ["active"]}]}} = stored(ref, bob)
     end
 
     test "is saved when a save has it, whoever's", ctx do

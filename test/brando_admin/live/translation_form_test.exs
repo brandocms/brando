@@ -1269,7 +1269,7 @@ defmodule BrandoAdmin.TranslationFormTest do
     end
 
     # Its translations know a block by its name
-    test "a block of the source that is brought back is the one it is translated from", %{conn: conn} = c do
+    test "a block of the source that is put back is the one it is translated from", %{conn: conn} = c do
       c = pair(c, &TranslationFixtures.add_block(&1, c.module, c.current_user, "Andre avsnitt", 1))
       translate(c.target, ["First paragraph", "Second paragraph"])
       view = open(conn, c.source.id)
@@ -1280,8 +1280,9 @@ defmodule BrandoAdmin.TranslationFormTest do
       drop_block(second)
       c.source.id |> load() |> Brando.EditSession.sync_saved()
       settle(view)
-      kept = second.block.uid <> "-kept"
-      assert [_, ^kept] = shown_uids(view)
+      assert [first] = shown_uids(view)
+      view |> element("[data-testid=taken-out] button", "Put it back") |> render_click()
+      assert [^first, _again] = shown_uids(view)
       save_and_stay(view)
 
       assert texts(load(c.source.id)) == ["Første avsnitt", "Andre avsnitt, rettet"]

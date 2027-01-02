@@ -70,9 +70,10 @@ definition. Entry-level slots cannot be remapped.
 - Whole-block copies go through `Blocks.duplicate_block/2` (duplicate, paste,
   proposals, which pass their own `:uid_mapping`). It builds a full UID map with
   `BlockSlots.uid_mapping/1` and rewrites markers in text refs and vars with
-  `remap_markers/2`. The edit session's rescue copy (`<uid>-kept`) renames by
-  suffix and remaps the same way in `BlockField`'s `rename_copy/3`. Any new copy
-  path must do the same, or copied markers point at the original's notes.
+  `remap_markers/2`. A block that is put back after it was saved away, or that a
+  working copy brings back, gets its names in `BlockField`'s `as_new_block/2`, which
+  rewrites them too. Any new copy path must do the same, or copied markers point at
+  the original's notes.
 - Content transfer rewrites `data-footnote-uid` in `Transfer.Portable` and
   `Transfer.Recovery`; retained slot UIDs pass to validation through the
   server-only `:retained_slot_uids` option.

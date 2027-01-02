@@ -255,42 +255,16 @@ defmodule Brando.EditSession.Flush do
   end
 
   @doc """
-  `field` has other rows than it had in the session `before`, and nothing of
-  what was unsaved in the blocks `lost`. What was in them, and in the ones and
-  the rows somebody took out before, is no part of a save: it is kept for its
-  authors.
+  `field` has other rows than it had in the session `before`, written `by` somebody, and
+  nothing of what was unsaved in the blocks `lost`. That, and what was in the ones and the
+  rows somebody took out before, is no part of a save: it is kept for its authors
+  (`Brando.EditSession.Data.lose/6`).
   """
-  def rows_written(session, before, field, lost) do
-    if enabled?(session),
-      do: session |> keep_lost(before, field, lost) |> forget_saved(field) |> now(),
-      else: session
+  def rows_written(session, before, field, lost, by) do
+    saved = Map.get(session.recovery.saved, field, %{})
+    session = %{session | data: Data.lose(session.data, before.data, field, lost, by, saved)}
+    if enabled?(session), do: session |> forget_saved(field) |> now(), else: session
   end
-
-  defp keep_lost(session, before, field, lost) do
-    old = Data.state(before.data, field)
-
-    if old == nil or (lost == [] and Ops.taken_out(old) == [] and Ops.rows_out(old) == []) do
-      session
-    else
-      {was, is} = {work(before), work(session)}
-      state = Recovery.number(session.recovery.state, was)
-      lost = MapSet.new(lost ++ Enum.flat_map(lost, &Ops.descendants(old, &1)))
-
-      state =
-        for {account, edits} <- was,
-            gone = Map.filter(edits, &lost?(&1, is[account] || %{}, to_string(field), lost)),
-            gone != %{},
-            reduce: state,
-            do: (state -> Recovery.keep(state, account, gone))
-
-      put(session, %{session.recovery | state: state})
-    end
-  end
-
-  defp lost?({["blocks", field, uid] = address, edit}, now, field, lost),
-    do: not is_map_key(now, address) and (Map.get(edit, :gone?, false) or uid in lost)
-
-  defp lost?(_edit, _now, _field, _lost), do: false
 
   # What is said of the rows before these holds no more, but for the blocks
   # that were taken out
@@ -524,7 +498,7 @@ defmodule Brando.EditSession.Flush do
     # What was kept in a draft that somebody has closed goes with it
     data =
       for {account, _, {:error, reason}} <- outcomes, reason in [:closed, :taken], reduce: session.data do
-        data -> Data.forget_rows_out(data, account)
+        data -> data |> Data.forget_rows_out(account) |> forget_gone(account, Recovery.closed(state, account))
       end
 
     session = %{session | data: data}
@@ -544,6 +518,12 @@ defmodule Brando.EditSession.Flush do
     if Enum.any?(outcomes, &match?({_, :retry, {:error, reason}} when reason != :failed, &1)),
       do: start(session),
       else: settled(session, work)
+  end
+
+  defp forget_gone(data, account, addresses) do
+    for ["blocks", name, uid] <- addresses, field <- Map.keys(data.fields), to_string(field) == name, reduce: data do
+      data -> Data.forget_gone(data, field, account, [uid])
+    end
   end
 
   defp result(session, flush, results) when is_map(results) do
@@ -578,7 +558,6 @@ defmodule Brando.EditSession.Flush do
 
   # What came while it was written is written next. Nothing is on its way now.
   defp settled(session, work) do
-    session = put(session, %{session.recovery | state: Recovery.let_go(session.recovery.state)})
     later = delayed(session)
     {flushes, _state} = plan(session, work, later)
     session = if flushes == [], do: tell_kept(session, later), else: session
@@ -746,7 +725,7 @@ defmodule Brando.EditSession.Flush do
 
         saved = Map.get(session.recovery.saved, field, %{})
         # What the entry has is something else than what the revision of a working copy had
-        opts = [streams: streams, set_back: session.recovery.copy != nil]
+        opts = [streams: streams, set_back: session.recovery.copy != nil, gone: Data.gone(session.data, field)]
         blocks = BlockField.Recovery.work(field, state, base, saved, opts)
         Map.merge(work, blocks, fn _account, a, b -> Map.merge(a, b) end)
     end

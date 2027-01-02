@@ -470,7 +470,9 @@ defmodule BrandoAdmin.BlockSettlementTest do
     uid = insert_own(c)
     remove(c.b, uid)
     save(c.b)
-    await(fn -> has_element?(c.a, "[data-testid=taken-out] button", "Have a look") end)
+    # Another page of hers has nothing else to put it back from
+    kill_live(c.a)
+    c = %{c | a: open(c.conn, c.article)}
     c.a |> element("[data-testid=taken-out] button", "Have a look") |> render_click()
     c.a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
     for view <- [c.a, c.b], do: await(fn -> has_element?(view, "#entry_block_form-#{uid}") end)
@@ -717,44 +719,33 @@ defmodule BrandoAdmin.BlockSettlementTest do
       assert offered(a) =~ "Carol by Ann"
     end
 
-    for what <- [:row, :block] do
-      test "is offered in the form its author still has open, once what it was in is saved away (#{what})", c do
-        name_row(c.a, 1, "Carol by Ann")
-        flush_all()
-        if unquote(what) == :row, do: remove_row(c.b, "table", 1), else: remove(c.b, "table")
-        flush_all()
-        settle(c.a)
-        # A block is told of at once, and can be put back until it is saved away
-        put_back = "[data-testid=taken-out] button[phx-click=put_back]"
-        assert has_element?(c.a, put_back) == (unquote(what) == :block)
-        assert has_element?(c.a, "[data-testid=taken-out]") == (unquote(what) == :block)
+    test "is offered in the form its author still has open, once it is saved away", c do
+      name_row(c.a, 1, "Carol by Ann")
+      flush_all()
+      remove_row(c.b, "table", 1)
+      flush_all()
+      settle(c.a)
+      refute has_element?(c.a, "[data-testid=taken-out]")
 
-        save(c.b)
-        await(fn -> has_element?(c.a, "[data-testid=taken-out] button", "Have a look") end)
-        refute has_element?(c.a, put_back)
+      save(c.b)
+      await(fn -> has_element?(c.a, "[data-testid=taken-out] button", "Have a look") end)
+      refute has_element?(c.a, "[data-testid=taken-out] button[phx-click=put_back]")
+      assert has_element?(c.a, "[data-testid=taken-out]", "Somebody else took out what you were writing in")
+      assert c.a |> element("[data-testid=draft-status]") |> render() =~ "No unsaved changes"
+      assert offered(c.a) =~ "Carol by Ann"
 
-        told =
-          if unquote(what) == :block,
-            do: "The block you were writing in was deleted",
-            else: "Somebody else took out what you were writing in"
-
-        assert has_element?(c.a, "[data-testid=taken-out]", told)
-        assert c.a |> element("[data-testid=draft-status]") |> render() =~ "No unsaved changes"
-        assert offered(c.a) =~ "Carol by Ann"
-
-        # Not while there is work in the same draft, and no more once she has put it away
-        type(c.a, "one", "<p>One by Ann</p>")
-        await(fn -> not has_element?(c.a, "[data-testid=taken-out], [data-testid=draft-panel]") end)
-        save(c.a)
-        await(fn -> has_element?(c.a, "[data-testid=taken-out]") end)
-        c.a |> element("[data-testid=taken-out] button", "Discard") |> render_click()
-        type(c.a, "one", "<p>One, on</p>")
-        save(c.a)
-        flush_all()
-        settle(c.a)
-        assert c.a |> element("[data-testid=draft-status]") |> render() =~ "No unsaved changes"
-        refute has_element?(c.a, "[data-testid=taken-out]")
-      end
+      # Not while there is work in the same draft, and no more once she has put it away
+      type(c.a, "one", "<p>One by Ann</p>")
+      await(fn -> not has_element?(c.a, "[data-testid=taken-out], [data-testid=draft-panel]") end)
+      save(c.a)
+      await(fn -> has_element?(c.a, "[data-testid=taken-out]") end)
+      c.a |> element("[data-testid=taken-out] button", "Discard") |> render_click()
+      type(c.a, "one", "<p>One, on</p>")
+      save(c.a)
+      flush_all()
+      settle(c.a)
+      assert c.a |> element("[data-testid=draft-status]") |> render() =~ "No unsaved changes"
+      refute has_element?(c.a, "[data-testid=taken-out]")
     end
 
     # Ann has answered for the block as it was then

@@ -148,7 +148,7 @@ defmodule BrandoAdmin.UnsavedBlockMovesTest do
       await(fn -> who(c.article, "x", :place) == [c.bob.id] end)
     end
 
-    test "a block added since to a row the revision replaced comes back in a copy of the row", c do
+    test "a block added since to a row the revision replaced is put back with the row", c do
       row = add_row(c.b, c)
 
       c =
@@ -157,14 +157,24 @@ defmodule BrandoAdmin.UnsavedBlockMovesTest do
           type_item(c.b, uid, "<p>New by Bob</p>")
         end)
 
-      kept = row <> "-kept"
-      await(fn -> Ops.known?(state(c.article), kept) end)
-      for view <- [c.a, c.b], do: await(fn -> match?([{_, "<p>New by Bob</p>"}], shown_row(view, kept)) end)
+      refute Ops.known?(state(c.article), row)
+      back = put_back(c)
+      for view <- [c.a, c.b], do: await(fn -> match?([{_, "<p>New by Bob</p>"}], shown_row(view, back)) end)
       save(c.b)
-      assert {^kept, [{_, "<p>New by Bob</p>"}]} = List.last(stored_rows(c.article))
+      assert {^back, [{_, "<p>New by Bob</p>"}]} = List.last(stored_rows(c.article))
     end
 
-    test "work in a block the revision does not have comes back in a copy of it", c do
+    # Who wrote in it puts it back, with what they wrote
+    defp put_back(c) do
+      before = state(c.article).order
+      button = "[data-testid=taken-out] button[phx-click=put_back]"
+      await(fn -> has_element?(c.b, button) end)
+      c.b |> element(button) |> render_click()
+      await(fn -> length(state(c.article).order) == length(before) + 1 end)
+      hd(state(c.article).order -- before)
+    end
+
+    test "a block the revision does not have is put back with the work in it", c do
       blocks(c.a, event: "insert_block", sequence: 0, module_id: c.text_module.id)
       await(fn -> length(state(c.article).order) == 6 end)
       save(c.a)
@@ -175,10 +185,9 @@ defmodule BrandoAdmin.UnsavedBlockMovesTest do
       save(c.a)
       refute uid in Enum.map(stored(c.article), &elem(&1, 0))
 
-      kept = uid <> "-kept"
-      await(fn -> Ops.known?(state(c.article), kept) end)
-      for view <- [c.a, c.b], do: await(fn -> description(view, kept) == "By Bob, after" end)
-      assert unsaved(c.article, kept) == [c.bob.id]
+      back = put_back(c)
+      for view <- [c.a, c.b], do: await(fn -> description(view, back) == "By Bob, after" end)
+      assert unsaved(c.article, back) == [c.bob.id]
     end
 
     test "a block removed and put back since is as it was", c do

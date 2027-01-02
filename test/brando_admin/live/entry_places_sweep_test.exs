@@ -3,8 +3,9 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   # drag things in its title, its rows, its pictures and its blocks, and in the rows, the
   # pictures, the texts and the variables in its blocks (`Brando.Test.EntryPlaces`). One of
   # them does so on a page that hasn't drawn what the other has just done, loses the
-  # connection and types on, loads the page again, or saves, and their session dies. After
-  # each step:
+  # connection and types on, loads the page again, or saves, and their session dies. One
+  # activates the revision of the entry as it was at first, and a proposal takes a block out
+  # and is undone. Who is asked about a block that is gone puts it back. After each step:
   #
   #   * both pages show the same, and that is what the steps make of it;
   #   * what was typed offline where a colleague has typed meanwhile, or in a thing they
@@ -32,8 +33,11 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   use Brando.LiveCase, async: true, group: :shared_locks
 
   import Brando.Test.EntryPlaces, only: [article_with_places: 1, card: 0, lists: 0]
-  import Brando.TwoArticleEditors, only: [save: 1]
+  import Brando.TwoArticleEditors, only: [revision!: 2, save: 1]
+  import Ecto.Query, only: [from: 2]
 
+  alias Brando.EditSession
+  alias Brando.SyncTest.Article
   alias Brando.Test.EditorSequences, as: Sequences
   alias Brando.Test.EditorTab
   alias Brando.Test.EditSessionFlushes
@@ -49,6 +53,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   @picked %{wide: ~w(true false), size: ~w(100 50)}
 
   @typed_over "[data-testid=typed-over]"
+  @put_back "[data-testid=taken-out] button[phx-click=put_back]"
   @panel "[data-testid=draft-panel]"
 
   # The page's own script runs in it (`EditorTab`)
@@ -214,6 +219,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   end
 
   # Editors begin with what they see: most of what they do is in blocks that are drawn
+  defp near?(_w, step) when elem(step, 0) == :site, do: true
   defp near?(w, {who, _, _, _, _} = step), do: near?(w, who, step)
   defp near?(w, {who, _, _, _} = step), do: near?(w, who, step)
   defp near?(w, {who, _, _} = step), do: near?(w, who, step)
@@ -288,6 +294,10 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
       {2, {who, :save}},
       {2, {who, :use}},
       {1, {who, :keep}},
+      {3, {who, :put_back}},
+      {1, {who, :activate}},
+      {1, {:site, :without, place()}},
+      {1, {:site, :undoes}},
       {1, :crash}
     ]
   end
@@ -312,8 +322,11 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   # typed and isn't shown, with whose it is, where that was and whether it is asked about.
   # `typed` has who typed each text, and `focus` where each of them is typing, with what
   # their page shows there: a colleague's text is drawn in an input when they leave it.
+  # `first` is the entry as the `revision` has it, `link` what a proposal took out of it last,
+  # and `away` what each can be asked about: a block that is gone, and what was in it.
   defp world(c) do
     w = %{c: c, n: 0, tabs: %{}, offline: %{}, doc: nil, saved: nil, kept: %{}, typed: %{}, focus: %{}}
+    w = Map.merge(w, %{first: nil, revision: revision!(c.article, c.ann), link: nil, away: %{}})
     w = Enum.reduce([:ann, :bob], w, &open(&2, &1))
 
     doc =
@@ -322,7 +335,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
          for({text, n} <- Enum.with_index(texts), do: {n, text, if(place in [:picture, :block_picture, :picked], do: n)})}
       end
 
-    %{w | doc: doc, saved: texts(doc)}
+    %{w | doc: doc, first: doc, saved: texts(doc)}
   end
 
   defp places, do: EntryPlaces.places() ++ card()
@@ -385,6 +398,34 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
     end
   end
 
+  # The site's own code, or a proposal, writes the entry without a block
+  defp step(w, {:site, :without, n}) do
+    known = Map.new(uids(w), fn {id, uid} -> {uid, id} end)
+
+    case for(link <- links(w), is_map_key(known, link.block.uid), do: link) do
+      [] ->
+        nil
+
+      links ->
+        %{block: %{uid: uid, description: text}} = link = Enum.at(links, rem(n, length(links)))
+        Repo.delete_all(from(j in Article.Blocks, where: j.id == ^link.id))
+        written_outside(%{goes(w, nil, known[uid], uid) | link: {link, known[uid], text}})
+    end
+  end
+
+  # It is there again as it was stored, unless somebody has put theirs back. Where among the
+  # others, which can have been moved, is the page's to say.
+  defp step(%{link: {%{block: %{uid: uid}} = link, id, text}} = w, {:site, :undoes}) do
+    if not there?(w.doc, {:block, id}) and uid not in Enum.map(links(w), & &1.block.uid) do
+      Repo.insert!(struct!(Article.Blocks, Map.take(link, [:id, :entry_id, :block_id, :sequence])))
+      w = comes(%{w | link: nil}, &written_outside/1, id)
+      # What came too late for one that went goes in by itself when that is as it was
+      shows_one_of(w, id, [text | for({late, %{at: {:block, ^id}}} <- w.kept, do: late)])
+    end
+  end
+
+  defp step(_w, {:site, :undoes}), do: nil
+
   defp step(w, step) do
     w |> there(step) |> acts(elem(step, 0), Tuple.delete_at(step, 0))
   end
@@ -424,14 +465,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
     if server == :unnoticed and Process.alive?(pid), do: kill_live(tab.view)
     w = %{w | offline: Map.delete(w.offline, who)}
 
-    for {at, {text, _, _}} <- typed, reduce: w do
-      w ->
-        cond do
-          not there?(w.doc, at) -> keep(w, who, at, text, false)
-          text(w.doc, at) != text(was, at) -> keep(w, who, at, text, true)
-          true -> typed(w, who, at, text)
-        end
-    end
+    for {at, {text, _, _}} <- typed, reduce: w, do: (w -> brought(w, who, at, text, was))
   end
 
   defp act(_w, _who, %{online?: false}, _action), do: nil
@@ -470,6 +504,15 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
     put_text(w, {place, id}, value)
   end
 
+  # Others can be after it, which the article had between its blocks
+  defp act(w, who, tab, {:add, :block}) do
+    id = "new #{w.n}"
+    w = comes(w, fn w -> tap(w, fn _w -> EntryPlaces.add_only(w.c, tab.view, :block, nil) end) end, id)
+    count = length(w.doc[:block])
+    wait(fn -> length(EntryPlaces.shown(tab.view, [:block]).block) == count end, "no block was added")
+    type(w, who, draw(tab), w.doc, :block, index(w.doc, :block, id))
+  end
+
   defp act(w, who, tab, {:add, place}) do
     with {:ok, image} <- image(w, place) do
       EntryPlaces.add_only(w.c, tab.view, place, image)
@@ -480,10 +523,11 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
     end
   end
 
-  defp act(w, _who, tab, {:take_out, place, n}) do
+  defp act(w, who, tab, {:take_out, place, n}) do
     with {id, _, _} <- thing(w.doc, place, n) do
+      uid = uid(render(tab.view), place, index(w.doc, place, id))
       EntryPlaces.take_out(tab.view, place, index(w.doc, place, id))
-      gone(w, place, id)
+      if uid, do: goes(w, who, id, uid), else: gone(w, place, id)
     end
   end
 
@@ -506,6 +550,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   defp act(w, who, tab, {:offline, server}) do
     if w.tabs[colleague(who)].online? do
       tab = EditorTab.lose(tab, server)
+      w = nothing_asked(w, who)
       w = put_in(w.offline[who], %{doc: shown_to(w, who), typed: %{}, server: server})
       put_tab(w, who, tab)
     end
@@ -515,7 +560,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   defp act(w, who, tab, {:reload}) do
     if not tab.waiting? and w.tabs[colleague(who)].online? do
       EditorTab.close(tab)
-      open(w, who)
+      w |> nothing_asked(who) |> open(who)
     end
   end
 
@@ -547,12 +592,58 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
     end
   end
 
+  # A block is there again as it was for them when it went. One that came back without what they
+  # had typed in it gets that.
+  defp act(w, who, %{view: view}, {:put_back}) do
+    if has_element?(view, @put_back) do
+      [uid] = view |> render() |> Floki.parse_document!() |> Floki.attribute(@put_back, "phx-value-uid")
+      {id, text} = w.away[{who, uid}]
+      at = {:block, id}
+      click = &click(&1, view, @put_back)
+      w = if there?(w.doc, at), do: click.(w), else: comes(w, click, id)
+      # Or what came after it had gone
+      shows_one_of(w, id, [text | for({late, %{by: ^who, at: ^at}} <- w.kept, do: late)])
+    end
+  end
+
+  # It replaces the entry. What is unsaved in its blocks stays there, or is kept where the
+  # revision hasn't the block, or another of its name. In what becomes of the rest there are
+  # places and orders that aren't known here.
+  defp act(w, _who, tab, {:activate}) do
+    uids = Map.new(uids(w))
+    %{block: saved} = w.saved
+    things = w.doc[:block]
+    theirs? = fn {{_id, text, _}, was} -> text == was or (text not in saved and is_map_key(w.typed, text)) end
+
+    if Map.delete(texts(w.doc), :block) == Map.delete(w.saved, :block) and length(things) == length(saved) and
+         things |> Enum.zip(saved) |> Enum.all?(theirs?) do
+      first = Map.new(w.first[:block], fn {id, _, _} -> {id, ~w(one two three) |> Enum.at(id)} end)
+      {stay, go} = Enum.split_with(things, fn {id, _, _} -> first[id] != nil and uids[id] == first[id] end)
+      drawer = "#article_form-revisions-drawer-tab-activity"
+      EditorTab.push(tab, "activate_revision", %{"value" => w.revision}, drawer)
+      w = Enum.reduce(go, w, fn {id, _, _}, w -> goes(w, nil, id, uids[id]) end)
+      w = %{w | doc: w.first, saved: texts(w.first)}
+      for {id, text, _} <- stay, text not in saved, reduce: w, do: (w -> put_text(w, {:block, id}, text))
+    end
+  end
+
+  defp brought(w, who, {place, _id} = at, text, was) do
+    cond do
+      not there?(w.doc, at) -> keep(w, who, at, text, false)
+      text(w.doc, at) != text(was, at) -> keep(w, who, at, text, true)
+      # Somebody can be in a text that is shared, which this is no change of
+      shared?(w, place) and not shows?(w, at, text) -> keep(w, who, at, text, false)
+      true -> typed(w, who, at, text)
+    end
+  end
+
   defp asked(w, who), do: for({_, %{by: ^who, asked?: true, at: at}} = kept <- w.kept, there?(w.doc, at), do: kept)
 
   # What is typed is sent while what the colleague did is on its way to the page. A
   # picture's text has a script of its own, and goes as the rest does.
   defp late(w, who, tab, {colleague, change}, {:type, place, n}) when place != :picture do
-    if w.tabs[colleague].online? and thing(w.doc, place, n) != nil and not together?(w, change, place, n) do
+    if w.tabs[colleague].online? and thing(w.doc, place, n) != nil and not together?(w, change, place, n) and
+         can?(w, change) do
       tab = come_to(w, tab, w.doc, place, n)
       EditorTab.late(tab, fn -> type_late(w, who, tab, {colleague, change}, {place, n}) end)
     end
@@ -579,6 +670,16 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
     end
   end
 
+  # Nobody comes to a text for a change that isn't made
+  defp can?(w, {_who, :move, place, from, to}) do
+    with {id, _, _} <- thing(w.doc, place, from), do: index(w.doc, place, id) != rem(to, length(w.doc[place]))
+  end
+
+  defp can?(w, {_who, :add, place}), do: match?({:ok, _image}, image(w, place))
+  defp can?(w, {_who, :take_out, place, n}), do: thing(w.doc, place, n) != nil
+  defp can?(w, {_who, :type, place, n, _heard}), do: thing(w.doc, place, n) != nil
+  defp can?(_w, _change), do: true
+
   # What each has typed in a text they share is in it then, in an order that isn't known here
   defp together?(w, {_who, :type, place, m, _heard}, place, n), do: shared?(w, place) and same?(w, place, m, n)
   defp together?(_w, _change, _place, _n), do: false
@@ -600,10 +701,11 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
     with {_, _, _} <- thing(was, :picture, n), do: type(w, who, tab, was, :picture, n)
   end
 
-  defp behind(w, _who, tab, html, was, {:take_out, place, n}) do
+  defp behind(w, who, tab, html, was, {:take_out, place, n}) do
     with {id, _, _} <- thing(was, place, n), true <- there?(w.doc, {place, id}) do
+      uid = uid(html, place, index(was, place, id))
       EntryPlaces.take_out(tab.view, place, index(was, place, id), html)
-      gone(w, place, id)
+      if uid, do: goes(w, who, id, uid), else: gone(w, place, id)
     else
       _ -> w
     end
@@ -650,6 +752,70 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   defp keep(w, who, at, text, asked?), do: put_in(w.kept[text], %{by: who, at: at, asked?: asked?})
 
   defp gone(w, place, id), do: update_in(w.doc[place], &List.keydelete(&1, id, 0))
+
+  # `by` somebody, or nobody here. What another has typed in the block, and isn't saved, is
+  # kept. They are asked about it, and so is who was only in it.
+  defp goes(w, by, id, uid) do
+    at = {:block, id}
+    text = text(w.doc, at)
+    whose = if text not in w.saved[:block], do: w.typed[text]
+
+    away =
+      for who <- [:ann, :bob], who != by, into: w.away do
+        # Or about what they had in it when it went before
+        {_id, had} = w.away[{who, uid}] || {id, nil}
+        {{who, uid}, {id, if(is_map_key(w.kept, had) and whose != who, do: had, else: text)}}
+      end
+
+    w = %{w | away: away}
+    w = if whose in [nil, by], do: w, else: keep(w, whose, at, text, false)
+    gone(w, :block, id)
+  end
+
+  # The page that comes back has nothing to put a block back from
+  defp nothing_asked(w, who), do: %{w | away: Map.reject(w.away, &match?({{^who, _uid}, _}, &1))}
+
+  # The block `id` comes with `fun`, where the page shows it
+  defp comes(w, fun, id) do
+    before = Enum.map(uids(w), &elem(&1, 1))
+    w = fun.(w)
+    wait(fn -> length(now(w)) > length(before) end, "no block came")
+    at = Enum.find_index(now(w), &(&1 not in before))
+    update_in(w.doc[:block], &List.insert_at(&1, at, {id, "", nil}))
+  end
+
+  # The block has one of `texts` then, the first when it isn't drawn
+  defp shows_one_of(w, id, [text | _] = texts) do
+    w = quiet(w, true)
+    text = Enum.find(texts, text, &shows?(w, {:block, id}, &1))
+    w = put_text(w, {:block, id}, text)
+    %{w | kept: Map.delete(w.kept, text)}
+  end
+
+  defp shows?(w, {place, id}, text) do
+    {_who, %{view: view}} = w |> quiet(true) |> Map.fetch!(:tabs) |> Enum.find(fn {_who, tab} -> tab.online? end)
+    things = EntryPlaces.shown(view, [place])[place]
+    things != :waits and Enum.at(things, index(w.doc, place, id)) == text
+  end
+
+  defp uid(html, :block, index), do: EntryPlaces.block_of(html, :block, index)
+  defp uid(_html, _place, _index), do: nil
+
+  # What the blocks in the entry are called that are nothing but a block
+  defp uids(w), do: Enum.zip(ids(w.doc, :block), now(w))
+
+  defp now(w) do
+    {_who, %{view: view}} = Enum.find(w.tabs, fn {_who, tab} -> tab.online? end)
+    html = render(view)
+    0 |> Stream.iterate(&(&1 + 1)) |> Stream.map(&uid(html, :block, &1)) |> Enum.take_while(& &1)
+  end
+
+  defp links(w), do: EditSession.saved_rows(Article, w.c.article.id).blocks
+
+  defp written_outside(w) do
+    EditSession.sync_saved(w.c.article)
+    %{w | saved: EntryPlaces.stored(w.c)}
+  end
 
   defp moved(w, place, from, to) do
     update_in(w.doc[place], fn things ->
@@ -754,6 +920,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
 
   ## Pages
 
+  defp click(w, view, button), do: tap(w, fn _w -> view |> element(button) |> render_click() end)
   defp put_tab(w, who, tab), do: put_in(w.tabs[who], tab)
 
   defp open(w, who) do

@@ -53,7 +53,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     order they arrive in, after a save and after a rejoin too
     (`put_table_rows/4`).
   * `sources` says by the sync uid which block one is, where that isn't its own uid: the
-    source's, in a translation, and the one it was, for a block that is brought back under
+    source's, in a translation, and the one it was, for a block that is put back under
     another uid. A working copy of a synchronized translation (`synced?`) has each of the
     source's blocks once, and each of them: a new one takes the place of the stored one,
     whichever comes first, and gets what that has in it and it has not.
@@ -293,6 +293,30 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       end
 
     state
+  end
+
+  @doc "What the block `uid` is known by, also once it is put back under another uid (`sources`)."
+  @spec name(t(), uid()) :: String.t()
+  def name(%__MODULE__{sources: sources}, uid), do: Map.get(sources, uid, uid)
+
+  @doc "The name of the block that `op` puts back as a new one: it says whose work that holds."
+  @spec puts_back(op()) :: String.t() | nil
+  def puts_back({:insert, uid, _at, %{"block" => block}, _authors}), do: source(block, uid)
+  def puts_back({:insert_child, _parent, uid, _at, block, _authors}), do: source(block, uid)
+  def puts_back(_op), do: nil
+
+  defp source(%{"sync_uid" => name}, uid), do: if(name != uid, do: name)
+  defp source(_block, _uid), do: nil
+
+  @doc "The blocks that are there by the `name` (`name/2`)."
+  @spec called(t(), String.t()) :: [uid()]
+  def called(%__MODULE__{} = state, name), do: for({uid, _status} <- state.statuses, name(state, uid) == name, do: uid)
+
+  @doc "The blocks that `was` has and `now` hasn't: each, with those that went with it after it."
+  @spec gone_blocks(t(), t()) :: [[uid()]]
+  def gone_blocks(%__MODULE__{} = was, %__MODULE__{} = now) do
+    gone = MapSet.new(for {uid, _status} <- was.statuses, not known?(now, uid), do: uid)
+    for uid <- gone, was.parents[uid] not in gone, do: [uid | Enum.filter(descendants(was, uid), &(&1 in gone))]
   end
 
   @doc "Whether a block that is stored has the `name` (`sources`)."
@@ -821,15 +845,26 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     end
   end
 
+  @doc "`state`, where `op` has been made again, with what others had in the block that it took out of `was`."
+  @spec keep_bin(t(), t(), op()) :: t()
+  def keep_bin(%__MODULE__{} = state, %__MODULE__{bins: bins}, {:delete, uid}) when is_map_key(bins, uid),
+    do: put_in(state.bins[uid], bins[uid])
+
+  def keep_bin(state, _was, _op), do: state
+
   @doc """
   The blocks somebody took out that aren't there again, for the work others had
   in them: each time one was taken out, `state` with what went put back where it
   was, whose work that held, and the account that took it out. What it was in
-  can be gone too.
+  can be gone too. A block that only had work in a row taken out before is named
+  with none (`rows_out/1`).
   """
   @spec taken_out(t()) :: [{t(), authors(), author_id :: term()}]
   def taken_out(%__MODULE__{} = state) do
-    for {uid, %{authors: authors} = bin} <- state.bins, authors != %{}, not known?(state, uid) do
+    for {uid, %{uids: uids, authors: authors} = bin} <- state.bins,
+        authors = state.row_bins |> Map.take(uids) |> Map.new(&{elem(&1, 0), %{}}) |> Map.merge(authors),
+        authors != %{},
+        not known?(state, uid) do
       {put_back(state, bin), Map.reject(authors, fn {uid, _marks} -> known?(state, uid) end), bin[:by]}
     end
   end
@@ -2802,20 +2837,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
         into: %{},
         do: {uid, its}
   end
-
-  @doc """
-  The blocks somebody has unsaved work in: the ones they changed, and the
-  parent of one they added, moved or took out.
-  """
-  @spec worked(t()) :: MapSet.t(uid())
-  def worked(%__MODULE__{} = state) do
-    for {uid, marks} <- state.authors, uid <- [uid | worked_parent(state, uid, marks)], into: MapSet.new(), do: uid
-  end
-
-  defp worked_parent(state, uid, marks) when is_map_key(marks, :inserted) or is_map_key(marks, :place),
-    do: List.wrap(state.parents[uid])
-
-  defp worked_parent(_state, _uid, _marks), do: []
 
   defp mark(state, _uids, _part, nil), do: state
 
