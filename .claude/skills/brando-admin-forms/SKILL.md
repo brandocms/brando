@@ -260,8 +260,8 @@ area in [the section map](form-map.md) and grep for the names it lists.
   computed the version sends to every node (`EditSession.version_computed/2`) and the session
   when it moves; never on a parent update. A session that didn't hear of a version is on it with
   the next join, save or write.
-  - A field its editor is in waits until `"blur"` (`leave_in_hand/3`), and `:earlier_versions`
-    says whose text it can have.
+  - Nothing waits for the field its editor is in. The page shows what comes there when they
+    haven't typed in it (`assets/src/Presence/theirs.js`).
   - What came in is told in one line (`Translation.source_changes/1`): the new items of the work
     list by name, and in words that blocks or rows have moved. Nothing waits for a click.
   - A save resolves only what its page was drawn with (`translation_review[version_id]`), not
@@ -269,8 +269,9 @@ area in [the section map](form-map.md) and grep for the names it lists.
     author's form stood on: the edit session keeps that with the operation
     (`EditSession.stands_on/2`, `Form.TypedOn`), so it makes no difference who saves. Work that
     comes back, from a draft or a page that was away, is from an unknown one, and is to review.
-    An input that a new version leaves as it is, as its editor is in it, stands on the one
-    before until they leave it, through a save and a new session too (`stand_on_new/1`).
+    The input its editor is in stands on the version from before until they leave it, through
+    a save and a new session too (`stand_on_new/1`): the form doesn't know whether they had
+    typed in it when the new one came.
   - What a form stands on, the entry and the version's fields and rows, is read in one go
     (`take_ground/2`), for a translation's save too. Another entry's save reads only its
     rows again (`read_rows_again/1`). A register that a save settled says nothing once it is

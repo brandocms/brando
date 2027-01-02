@@ -146,7 +146,6 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:loose_rows, [])
      |> assign(:late_text, [])
      |> assign(:take_after_save?, false)
-     |> assign(:earlier_versions, [])
      |> assign(:in_block?, false)
      |> assign(:stands_on, nil)
      |> assign(:replaced_values, %{})
@@ -1431,10 +1430,6 @@ defmodule BrandoAdmin.Components.Form do
 
     socket
   end
-
-  # It doesn't change the field that its editor is in (`in_hand/3`)
-  defp take_waiting_version(%{assigns: %{earlier_versions: []}} = socket), do: socket
-  defp take_waiting_version(socket), do: take_saved_entry(socket, %{})
 
   # Field texts from Translate with AI, written as one change of the form
   # through its local-change path (`put_written_form/2`), so they reach the
@@ -3081,8 +3076,9 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   # The page stands on the version it shows. When another has come, the input that its editor
-  # is in goes on showing the one before, and what they type there is from that, until they
-  # leave it. The session is told each time: it can be another one.
+  # has typed in goes on showing that, and what they type there is from the one before, until
+  # they leave it. Whether they have typed in the one they are in, nobody knows here: what
+  # the page sent can be on its way. The session is told each time: it can be another one.
   defp stand_on_new(%{assigns: assigns} = socket) do
     if assigns[:in_block?] || assigns[:focused_field],
       do: stand_on(socket, assigns[:stands_on]),
@@ -3957,8 +3953,7 @@ defmodule BrandoAdmin.Components.Form do
     drawn = before.assigns[:rows]
 
     {socket, clean} = unedited(socket, before)
-    {socket, waits} = leave_in_hand(before, socket, clean)
-    kept = Enum.uniq(unsaved_edits(before, previous, clean, fields, belongs_to) ++ waits)
+    kept = unsaved_edits(before, previous, clean, fields, belongs_to)
     changeset = Enum.reduce(kept, clean, &carry_edit(&2, previous, &1))
     taken = Enum.reject(fields -- belongs_to, &(&1 in kept))
     changeset = carry_form_state(changeset, previous, kept, taken)
@@ -4006,31 +4001,6 @@ defmodule BrandoAdmin.Components.Form do
   defp sent?(%{assigns: %{entry: entry, form_blueprint: blueprint}}, changeset, field) do
     Atom.to_string(field) in Drafts.input_names(blueprint) or field_value(changeset, field) == Map.get(entry, field)
   end
-
-  # A version leaves the field its editor is in as it is, until they are out of it. What
-  # somebody has written there comes at once. The field has a text of the version there was
-  # meanwhile, or of one before that.
-  defp leave_in_hand(before, socket, clean) do
-    waits = in_hand(before, socket, clean)
-    earlier = if waits == [], do: [], else: [Translation.version_id(before.assigns) | before.assigns.earlier_versions]
-    {assign(socket, :earlier_versions, earlier), waits}
-  end
-
-  defp in_hand(%{assigns: %{focused_field: name, form: %{source: previous}} = assigns} = before, socket, clean)
-       when is_binary(name) do
-    {fields, _belongs_to} = sync_fields(before)
-    [then, now] = for state <- [assigns[:translation], socket.assigns[:translation]], do: (state && state.shown) || %{}
-
-    for field <- fields,
-        String.starts_with?(name, "#{assigns.singular}[#{field}]"),
-        not EntryRows.field?(before, field),
-        Map.get(previous.data, field) == Map.get(socket.assigns.entry, field),
-        assigns.earlier_versions != [] or Map.get(then, field) != Map.get(now, field),
-        field_value(previous, field) != field_value(clean, field),
-        do: field
-  end
-
-  defp in_hand(_before, _socket, _clean), do: []
 
   # A change of the pending version the form had
   defp from_version?(%{assigns: %{form: form, translation: %{applied_version_id: id, payload: payload}}}, field)
@@ -5610,11 +5580,11 @@ defmodule BrandoAdmin.Components.Form do
   def handle_event("blur", params, socket) do
     case params["field"] do
       nil ->
-        {:noreply, socket |> leave_field() |> take_waiting_version() |> stand_on_new()}
+        {:noreply, socket |> leave_field() |> stand_on_new()}
 
       field ->
         if entry_field?(socket, field),
-          do: {:noreply, socket |> leave_field(field) |> take_waiting_version() |> stand_on_new()},
+          do: {:noreply, socket |> leave_field(field) |> stand_on_new()},
           else: {:noreply, socket}
     end
   end
@@ -9417,14 +9387,6 @@ defmodule BrandoAdmin.Components.Form do
 
   defp put_unedited(socket, before) do
     {socket, changeset} = unedited(socket, before)
-    {socket, waits} = leave_in_hand(before, socket, changeset)
-
-    changeset =
-      for field <- waits, reduce: changeset do
-        changeset ->
-          changeset = carry_edit(changeset, before.assigns.form.source, field)
-          %{changeset | params: drop_param(changeset.params, field)}
-      end
 
     socket
     |> put_form(to_form(put_row_lists(socket, changeset), []))

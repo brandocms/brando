@@ -80,7 +80,7 @@ rest is in `Form.EntryRows`, `Form.UnsavedRows` and `Form.Rows`.
   `SubformHelpers.apply_op`).
 - Translations: `event: "session_version"` (another pending version), `"block_focused"`,
   `"take_along"` (block fields the form hasn't). How the form is made again: `take_version`,
-  `take_ground`, `rebuild`, `unedited`, `leave_in_hand`, `keep_version` (independent by now),
+  `take_ground`, `rebuild`, `unedited`, `keep_version` (independent by now),
   `stand_on` (what is typed here was typed on). A recovery copy: `apply_recovery_copy`. A block field
   without a session: `event: "block_session"`.
 - Asset delivery from the UploadManager: `event: "entry_field_upload_complete"`,
