@@ -1,3 +1,4 @@
+import { keepPage } from '../../line.js'
 import { TEXTS } from '../../Presence/plainText.js'
 
 // A form that only shows the entry (`data-closed`): another of its editor's tabs edits it,
@@ -68,8 +69,5 @@ export function closedForGood(form, liveSocket) {
     if (form.isConnected && !liveSocket.isConnected()) window.location.reload()
   })
   // A push that came as the process ended has no answer, and LiveView loads the page anew for it
-  const reload = liveSocket.reloadWithJitter
-  liveSocket.reloadWithJitter = (view, log) => {
-    if (!view.el.contains(form)) reload.call(liveSocket, view, log)
-  }
+  keepPage(form)
 }

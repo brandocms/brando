@@ -231,6 +231,9 @@ export default (app) => ({
       const tab = opts.tab
         ? `[data-tab="${CSS.escape(String(opts.tab))}"]`
         : `[data-user-id="${CSS.escape(String(opts.user_id))}"]`
+      // The field this tab was in before
+      const before = document.querySelector(`.field-presence-user${tab}`)
+      if ('was' in opts && opts.was !== (before?.dataset.presenceFor ?? null)) return
 
       if (!opts.field) {
         this.releaseField(tab)
@@ -245,15 +248,10 @@ export default (app) => ({
         this.presence.inField(opts.user_id, fieldPresence.closest('.field-wrapper'))
         this.follow.seen(opts.user_id)
 
-        // the field this tab was in before
-        const otherFieldPresence = document.querySelector(`.field-presence-user${tab}`)
-
-        if (otherFieldPresence) {
+        if (before) {
           // if it's presence indicator for the same field, just return
-          const otherFieldPresenceFor =
-            otherFieldPresence.getAttribute('data-presence-for')
-          if (otherFieldPresenceFor === opts.field) {
-            delete otherFieldPresence.dataset.unheard
+          if (before.dataset.presenceFor === opts.field) {
+            delete before.dataset.unheard
             return
           }
           this.releaseField(tab)

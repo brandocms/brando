@@ -69,11 +69,8 @@ function editor(t, { page = `page_form_${++pages}`, main = form('main'), enabled
     listeners.get('phx:push')({ target: input.form, detail: { eventType: 'change' } })
     return data
   }
-  const unloads = () => {
-    let prevented = false
-    listeners.get('beforeunload')({ preventDefault: () => { prevented = true } })
-    return prevented
-  }
+  // `line.js` asks that before the page goes
+  const unloads = () => recovery.waiting
   return {
     el, sent, classes, recovery, type, push, unloads,
     tell: event => handlers.get('b:recovery')({ id: 'page_form', ...event }),
@@ -86,6 +83,7 @@ function editor(t, { page = `page_form_${++pages}`, main = form('main'), enabled
       listeners.get('phx:navigate')?.({ detail: { patch: true, href, pop: false } })
     },
     patched: () => listeners.get('phx:update')?.(),
+    save: () => listeners.get('brando:save')(),
     leave: (kind, to) => listeners.get('phx:page-loading-start')({ detail: { kind, to } }),
     again: () => sent.filter(({ event }) => event === 'unstored').map(({ inputs }) => inputs.map(({ name, value }) => [name, value])),
   }
@@ -339,6 +337,29 @@ test('a save that closes the editor asks first when the server could not keep wh
   assert.equal(e.recovery.mayClose(), true)
   assert.deepEqual(asked, ['Leave?'])
   assert.equal(e.unloads(), true, 'the save can be refused')
+})
+
+// Whatever push it was in: the server counts the last ones after the save
+test('a page that leaves after a save holds only what was typed since it asked for that', t => {
+  const main = form('main')
+  const e = editor(t, { main })
+  const [title, uri] = ['title', 'uri'].map(name => input(main, `page[${name}]`))
+  e.type(title, 'A')
+  e.push(title)
+  e.type(uri, 'a')
+  e.save()
+  e.tell({ saved: true })
+  assert.equal(e.unloads(), true, 'a page that stays hears what is stored')
+  e.tell({ leaves: true })
+  assert.equal(e.unloads(), false)
+
+  e.type(title, 'AB')
+  e.type(uri, 'ab')
+  e.save()
+  e.type(title, 'ABC')
+  e.tell({ leaves: true })
+  e.recovery.reconnected()
+  assert.deepEqual(e.again().at(-1), [['page[title]', 'ABC']])
 })
 
 test('what the server keeps elsewhere is let go of', t => {
