@@ -348,6 +348,12 @@ export default function unstored(main, number = counter()) {
       for (const entry of inPush) if (entry) goes(entry, push)
     },
 
+    // What was typed in `input` was taken out again before any push had it
+    takenBack(input) {
+      const at = placeOf(input)
+      if (entries.get(at?.key)?.sent === null) entries.delete(at.key)
+    },
+
     // What was sent up to `push` is stored, but for the inputs in `keep`,
     // whose value the server stores nowhere: a secret, or markup it refuses.
     // Without a number the entry has been saved, and none is kept. The form has those
@@ -394,7 +400,7 @@ export default function unstored(main, number = counter()) {
     // of none of it
     lost() {
       away = true
-      for (const entry of entries.values()) Object.assign(entry, { sent: null, unheard: true })
+      for (const entry of entries.values()) Object.assign(entry, { sent: null, unheard: true, shows: undefined })
     },
 
     // The server has taken what the page sent when it was back, each with its stamp, and says

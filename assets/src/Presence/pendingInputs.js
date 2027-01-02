@@ -19,9 +19,9 @@
 // A block that mounts again (moved to another row, by this editor or
 // another) is a new element: what was typed into the old one may still be
 // waiting on the input's debounce, which LiveView drops with the element.
-// While the page holds it, it is carried to the input of the same name in the
-// block that takes its place (never one of the blocks inside it, whose inputs have
-// the same names), and sent from there; the focus goes with it. It is not
+// While the page holds it, it is carried to the same input in the block that
+// takes its place, by the row it is in (never one of the blocks inside it, whose
+// inputs have the same names), and sent from there; the focus goes with it. It is not
 // put back over a value the server took from elsewhere since: one noted
 // while this editor was in the field (the move leaves the field, which
 // takes it), or one the new block renders that is neither what the server

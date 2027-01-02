@@ -196,7 +196,11 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
           return
         }
         if (!reply?.snapshot || !reply.name || reply.kind !== (tiptap ? 'rich' : 'plain')) return fallback(reply?.unsupported)
-        if (!library.attach(field, reply, push, () => resetField(field))) return fallback()
+        // What was typed before this is in the text, or was taken back
+        const joined = () => {
+          if (field.changed && !field.pushed && composing?.target !== input) hook.draftRecovery?.takenBack(input)
+        }
+        if (!library.attach(field, reply, push, () => resetField(field), joined)) return fallback()
         resume()
       })
     }

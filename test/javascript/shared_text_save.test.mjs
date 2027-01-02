@@ -83,7 +83,7 @@ function setup(t) {
         },
       }
     }
-    return { root, form, sent, notices, pick, open, session, connect, markInput: hook.markInput, save: opts => saveForm(hook, form, opts) }
+    return { root, form, sent, notices, pick, open, session, hook, connect, markInput: hook.markInput, save: opts => saveForm(hook, form, opts) }
   }
 }
 
@@ -104,6 +104,38 @@ test('a repeated save collects once, after edits made while waiting, and reads t
   next.answer()
   await Promise.resolve()
   assert.deepEqual(sent, ['first', 'first', 'next', { form: 'title=Latest', stay: true }])
+})
+
+test('a page that is back asks for the text once the server has answered, and a save waits for what was typed', async t => {
+  const make = setup(t)
+  let unheard = true
+  const { open, save, sent, hook } = make()
+  hook.draftRecovery = { unheard: () => unheard, number: () => 1, sent() {}, takenBack() {} }
+  await Promise.resolve()
+  const title = open('title')
+  title.type('a')
+  await save({ stay: true })
+  assert.throws(() => title.answer(), 'nothing is asked for yet')
+
+  unheard = false
+  title.emit('brando:heard')
+  title.answer()
+  await Promise.resolve()
+  assert.deepEqual(sent, ['title', { form: 'title=Original', stay: true }])
+})
+
+test('what is typed and taken back before the text is there is held no longer', async t => {
+  const { open, hook, sent } = setup(t)()
+  const taken = []
+  hook.draftRecovery = { unheard: () => false, number: () => 1, sent() {}, takenBack: input => taken.push(input.name) }
+  await Promise.resolve()
+  for (const [name, values] of [['back', ['a', '']], ['kept', ['a']], ['untouched', []]]) {
+    const field = open(name)
+    for (const value of values) field.type(value)
+    field.answer()
+    await Promise.resolve()
+  }
+  assert.deepEqual([taken, sent], [['entry[back]'], ['kept']])
 })
 
 test('only this editor’s shared updates count as input during a save', async t => {

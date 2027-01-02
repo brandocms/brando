@@ -271,6 +271,10 @@ export default function draftRecovery(hook) {
     },
     follows: buffer.follows,
     unheard: input => buffer.unheard(input),
+    takenBack(input) {
+      buffer.takenBack(input)
+      showPending()
+    },
     // A push that is not LiveView's own of a form's change: its number
     number: () => buffer.number(),
     sent(input, number = push?.number) {
