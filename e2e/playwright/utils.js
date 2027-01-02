@@ -90,8 +90,10 @@ const entrySaved = page => page.evaluate(() => new Promise(resolve => {
 
 // The server has stored everything typed on the page: the page holds nothing it
 // hasn't heard of, and the form says so. The page alone tells of the last
-// keystroke, which the server may not have got yet.
+// keystroke, which the server may not have got yet, and it does in the next frame:
+// that is when LiveView puts the class on.
 const workStored = async (page, timeout = 25000) => {
+  await page.evaluate(() => new Promise(requestAnimationFrame))
   await expect(page.locator('.draft-pending')).toHaveCount(0, { timeout })
   await expect(page.getByTestId('draft-status')).toContainText('Recovery copy saved at', { timeout })
 }
