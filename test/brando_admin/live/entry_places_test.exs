@@ -21,6 +21,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
 
   alias Brando.EditSession
   alias Brando.SyncTest.Article
+  alias Ecto.Changeset
 
   setup :article_with_places
 
@@ -728,16 +729,16 @@ defmodule BrandoAdmin.EntryPlacesTest do
   defp write_elsewhere(%{id: id} = article) do
     blocks = for %{block: block} <- EditSession.saved_rows(Article, id).blocks, into: %{}, do: {block.uid, block}
     %{vars: [cell]} = Enum.at(blocks["table"].table_rows, 1)
-    cell |> Ecto.Changeset.change(value: "elsewhere") |> Repo.update!()
+    cell |> Changeset.change(value: "elsewhere") |> Repo.update!()
 
     [%{data: %{data: data} = album} = ref] = blocks["album"].refs
     titles = List.update_at(data.gallery_object_overrides, 1, &%{&1 | title: "elsewhere"})
-    ref |> Ecto.Changeset.change(data: %{album | data: %{data | gallery_object_overrides: titles}}) |> Repo.update!()
+    ref |> Changeset.change(data: %{album | data: %{data | gallery_object_overrides: titles}}) |> Repo.update!()
 
     picks = Repo.preload(blocks["picks"], block_identifiers: :identifier)
     entry = picks.block_identifiers |> Enum.sort_by(& &1.sequence) |> Enum.at(1) |> Map.fetch!(:identifier)
     metas = Map.put(picks.identifier_metas, "#{inspect(entry.schema)}_#{entry.entry_id}", %{"note" => "elsewhere"})
-    picks |> Ecto.Changeset.change(identifier_metas: metas) |> Repo.update!()
+    picks |> Changeset.change(identifier_metas: metas) |> Repo.update!()
     EditSession.sync_saved(article)
   end
 
@@ -761,7 +762,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
       second = &(&1 |> Enum.sort_by(fn row -> row.sequence end) |> Enum.at(1))
       Repo.delete!(second.(stored.items))
       Repo.delete!(second.(stored.photos.gallery_objects))
-      stored |> Ecto.Changeset.change(quotes: List.delete_at(stored.quotes, 1)) |> Repo.update!()
+      stored |> Changeset.change(quotes: List.delete_at(stored.quotes, 1)) |> Repo.update!()
       blocks = for %{block: block} <- EditSession.saved_rows(Article, id).blocks, into: %{}, do: {block.uid, block}
       Repo.delete!(blocks["two"])
       Repo.delete!(second.(blocks["table"].table_rows))
@@ -782,7 +783,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
 
     defp turn_round_elsewhere(%{id: id} = article) do
       stored = Article |> Repo.get!(id) |> Repo.preload([:items, photos: :gallery_objects])
-      stored |> Ecto.Changeset.change(quotes: Enum.reverse(stored.quotes)) |> Repo.update!()
+      stored |> Changeset.change(quotes: Enum.reverse(stored.quotes)) |> Repo.update!()
       entry_blocks = EditSession.saved_rows(Article, id).blocks
       apart = ~w(table album picks)
       [table, album, picks] = for uid <- apart, %{block: %{uid: ^uid} = block} <- entry_blocks, do: block
@@ -797,7 +798,7 @@ defmodule BrandoAdmin.EntryPlacesTest do
             Repo.preload(picks, :block_identifiers).block_identifiers
           ],
           {row, n} <- rows |> Enum.sort_by(& &1.sequence, :desc) |> Enum.with_index(),
-          do: row |> Ecto.Changeset.change(sequence: n) |> Repo.update!()
+          do: row |> Changeset.change(sequence: n) |> Repo.update!()
 
       EditSession.sync_saved(article)
     end

@@ -87,15 +87,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     before = Ops.from_entry_blocks(saved)
     places = {before, collected, if(returned, do: Ops.from_entry_blocks(returned), else: collected), now}
 
-    left(collected, {before, saved}, ground, trees, fn uid, part, operations ->
-      nobodys?(operations) or
-        case part do
-          :inserted -> Ops.known?(now, uid)
-          :removed -> not Ops.known?(now, uid)
-          :place -> place_stored?(places, uid)
-          address -> stored?(trees, uid, address)
-        end
-    end)
+    settled? = fn
+      uid, :inserted -> Ops.known?(now, uid)
+      uid, :removed -> not Ops.known?(now, uid)
+      uid, :place -> place_stored?(places, uid)
+      uid, address -> stored?(trees, uid, address)
+    end
+
+    left(collected, {before, saved}, ground, trees, &(nobodys?(&3) or settled?.(&1, &2)))
   end
 
   @doc """
