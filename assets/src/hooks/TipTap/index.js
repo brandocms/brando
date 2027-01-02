@@ -528,7 +528,11 @@ export default app => ({
     this._activateListener = event => this.activate(null, null, event.detail?.signal)
     this._compositionEnd = () => { if (this._pendingReplacement) { const payload = this._pendingReplacement; this._pendingReplacement = null; this.replaceContent(payload) } }
     // What this editor writes to its input (typing, clearing) is shown already.
-    this._inputListener = event => { if (event.target === this._input) this._shown = this._input.value }
+    this._inputListener = event => {
+      if (event.target !== this._input) return
+      this._shown = this._input.value
+      this._pendingReplacement = null
+    }
     this.el.addEventListener('input', this._inputListener)
     this.el.addEventListener('brando:tiptap:clear', this._clearListener)
     this.el.addEventListener('brando:tiptap:ai', this._aiListener)
@@ -558,7 +562,9 @@ export default app => ({
     if (epoch != null && epoch !== this._epoch) { this._epoch = epoch; this._revision = -1 }
     if (this._destroyed || revision != null && revision <= this._revision) return
     if (this._editor?.view.composing) {
-      if (revision == null || this._pendingReplacement?.revision == null || epoch !== this._pendingReplacement.epoch || revision > this._pendingReplacement.revision) this._pendingReplacement = { html, revision, epoch }
+      if (revision == null || this._pendingReplacement?.revision == null || epoch !== this._pendingReplacement.epoch || revision > this._pendingReplacement.revision) this._pendingReplacement = { html: html ?? this._input.value, revision, epoch }
+      // The next letter is over what the editor shows, and then this isn't put in
+      this._input.value = this._shown
       return
     }
     if (revision != null) this._revision = revision

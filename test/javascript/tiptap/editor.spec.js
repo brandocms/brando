@@ -305,6 +305,32 @@ test('a text with footnotes that nobody has typed in goes nowhere when it is lef
   expect(await visit('Ski ')).toBe(1)
 })
 
+test('what another writes while a letter is composed comes after it, or stays out', async ({ page }) => {
+  const ime = await page.context().newCDPSession(page)
+  const compose = text => ime.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length })
+  const state = () => page.evaluate(() => ({ input: harness.current.input.value, text: harness.current.editor.getText() }))
+  const arrives = value => page.evaluate(value => {
+    harness.current.input.value = value
+    harness.current.hook.replaceContent()
+  }, value)
+  await setup(page, { content: '<p>Oslo</p>' })
+  await page.locator('.ProseMirror').click()
+  await page.keyboard.press('End')
+
+  await compose('e')
+  await arrives('<p>Bergen</p>')
+  // The next letter is over what the editor shows
+  expect(await state()).toEqual({ input: '<p>Osloe</p>', text: 'Osloe' })
+  await compose('é')
+  await ime.send('Input.insertText', { text: 'é' })
+  expect(await state()).toEqual({ input: '<p>Osloé</p>', text: 'Osloé' })
+
+  await compose('e')
+  await arrives('<p>Bergen</p>')
+  await ime.send('Input.insertText', { text: 'e' })
+  await expect.poll(state).toEqual({ input: '<p>Bergen</p>', text: 'Bergen' })
+})
+
 test('restrictions gate shortcuts/commands while preserving legacy HTML', async ({ page }) => {
   await setup(page, { extensions: 'p|bold', content: '<h6>Legacy heading</h6><blockquote><p>Old quote</p></blockquote><p><u>Underlined</u></p>' })
   expect(await html(page)).toContain('<h6>Legacy heading</h6>')
