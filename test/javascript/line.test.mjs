@@ -16,6 +16,8 @@ function setup(t, { holds = () => false, answers = true } = {}) {
   Object.assign(globalThis, { window: page, document: { querySelector: () => form }, fetch: () => page.fetch() })
   t.after(() => {
     letGo()
+    // The next page has a line
+    on.open()
     Object.assign(globalThis, before)
   })
   const asked = []
@@ -76,6 +78,7 @@ function typed(path = '/admin/pages/update/1') {
   const form = { id: 'page_form_form', elements: [], dataset: { entry: 'page' }, getAttribute: () => 'page_form_form' }
   const buffer = unstoredOn(`${path}#page_form`, () => form)
   buffer.leadsTo = null
+  buffer.form = form
   buffer.typed({ name: 'page[title]', value: 'A', type: 'text', form, dataset: {}, hasAttribute: () => false, closest: () => null }, 'page:1', null)
   return buffer
 }
@@ -229,8 +232,9 @@ const before = (page, detail) => {
 const list = 'https://example.com/admin/pages'
 const entry = 'https://example.com/admin/pages/update/1'
 
-test('a link, and Back and Forward, ask once about what is typed', t => {
+test('without a line a link, and Back and Forward, ask once about what is typed', t => {
   const { page, asked, liveSocket, loads } = setup(t, { holds: holdsAny })
+  page.dispatchEvent(new Event('offline'))
   assert.equal(before(page, { href: list, pop: true }), true)
   assert.deepEqual(asked, [], 'what is stored is not asked about')
 
@@ -246,6 +250,7 @@ test('a link, and Back and Forward, ask once about what is typed', t => {
 
 test('a patch is not asked about in the same entry, but where it leads to another', t => {
   const { page, view, asked } = setup(t, { holds: holdsAny })
+  page.dispatchEvent(new Event('offline'))
   typed()
   const tab = `${entry}?tab=2`
   assert.equal(before(page, { href: tab, patch: true, pop: true }), true)
@@ -264,15 +269,19 @@ test('a patch is not asked about in the same entry, but where it leads to anothe
   assert.equal(asked.length, 4)
 })
 
-test('a command that leads away asks, and so does a button that the server answers by leading away', t => {
+const pressIn = (page, pressed = () => {}) => leaves => {
+  const event = new Event('click', { cancelable: true })
+  const button = { click: pressed }
+  Object.defineProperty(event, 'target', { value: { closest: selector => selector === '[data-leaves-form]' && leaves ? button : null } })
+  page.dispatchEvent(event)
+  return !event.defaultPrevented
+}
+
+test('without a line a command that leads away asks, and so does a button that the server answers by leading away', t => {
   const { page, asked, liveSocket, loads, socket } = setup(t, { holds: holdsAny })
+  page.dispatchEvent(new Event('offline'))
   typed()
-  const press = leaves => {
-    const event = new Event('click', { cancelable: true })
-    Object.defineProperty(event, 'target', { value: { closest: selector => selector === '[data-leaves-form]' && leaves } })
-    page.dispatchEvent(event)
-    return !event.defaultPrevented
-  }
+  const press = pressIn(page)
   liveSocket.historyRedirect(new Event('phx:exec'), list)
   assert.deepEqual([loads, asked.length, socket.broken], [[], 1, 0])
   assert.deepEqual([press(false), asked.length], [true, 1])
@@ -281,6 +290,87 @@ test('a command that leads away asks, and so does a button that the server answe
   assert.deepEqual([press(true), press(true), asked.length], [true, true, 3])
   liveSocket.historyRedirect(new Event('phx:server-navigate'), list)
   assert.deepEqual([loads.length, asked.length], [1, 3])
+})
+
+test('each way out has what is typed stored first, and then goes, without a question', async t => {
+  const { page, asked, liveSocket, loads, wait } = setup(t, { holds: holdsAny })
+  let stores = 0
+  const went = []
+  page.addEventListener('brando:store', () => stores++)
+  page.navigation = { currentEntry: { key: 'the list' }, traverseTo: key => went.push(key) }
+  liveSocket.js = () => ({ navigate: href => went.push(href), patch: href => went.push(`patch ${href}`) })
+  const ways = {
+    [list]: () => before(page, { href: list, pop: false }),
+    [`patch ${list}`]: () => before(page, { href: list, patch: true, pop: false }),
+    'the list': () => {
+      const stays = before(page, { href: list, pop: true })
+      // LiveView puts the address back, which takes a moment
+      setImmediate(() => page.dispatchEvent(new Event('popstate')))
+      return stays
+    },
+    'the button': () => pressIn(page, () => went.push('the button'))(true),
+  }
+  for (const [where, leave] of Object.entries(ways)) {
+    went.length = stores = 0
+    const buffer = typed()
+    assert.equal(leave(), false)
+    page.dispatchEvent(new Event('phx:b:recovery'))
+    await wait(1000)
+    assert.deepEqual([went, stores], [[], 2], 'what is typed on is stored too')
+    buffer.clear()
+    page.dispatchEvent(new Event('phx:b:recovery'))
+    await wait(0)
+    await new Promise(done => setImmediate(done))
+    assert.deepEqual([went, asked], [[where], []])
+  }
+  const buffer = typed()
+  liveSocket.historyRedirect(new Event('phx:exec'), list)
+  // Another click meanwhile
+  liveSocket.historyRedirect(new Event('phx:exec'), entry)
+  assert.equal(loads.length, 0)
+  buffer.clear()
+  page.dispatchEvent(new Event('phx:b:recovery'))
+  await wait(5000)
+  assert.deepEqual([loads.map(([, href]) => href), asked], [[entry], []])
+})
+
+test('one who leaves is asked when it is not stored in two seconds, when the line goes, and when it can not be', async t => {
+  const { page, asked, liveSocket, loads, wait } = setup(t, { holds: holdsAny })
+  const leave = () => liveSocket.historyRedirect(new Event('phx:exec'), list)
+  const buffer = typed()
+  leave()
+  await wait(1000)
+  leave()
+  await wait(999)
+  assert.equal(asked.length, 0)
+  await wait(1)
+  assert.deepEqual([asked.length, loads, buffer.waiting], [1, [], true])
+  await wait(5000)
+  assert.equal(asked.length, 1, 'one who stays is left in peace')
+
+  leave()
+  page.dispatchEvent(new Event('offline'))
+  assert.equal(asked.length, 2)
+  page.leaves = true
+  leave()
+  assert.deepEqual([asked.length, loads.length], [3, 1])
+})
+
+test('a secret, which is stored nowhere, is asked about at once, and so is text in a form that is closed', t => {
+  const { asked, liveSocket, view } = setup(t, { holds: holdsAny })
+  const buffer = typed()
+  buffer.sent(7, { form: buffer.form })
+  buffer.stored(7, [{ name: 'page[title]', rows: [] }])
+  assert.equal(buffer.waiting, true)
+  liveSocket.historyRedirect(new Event('phx:exec'), list)
+  assert.equal(asked.length, 1)
+
+  buffer.clear()
+  typed()
+  view.form = {}
+  keepPage(view.form)
+  liveSocket.historyRedirect(new Event('phx:exec'), list)
+  assert.equal(asked.length, 2)
 })
 
 test('where the server leads a page that is in, one goes along or stays by connecting again', t => {

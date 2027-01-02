@@ -313,6 +313,33 @@ defmodule BrandoAdmin.UnsavedBlocksTest do
     end
   end
 
+  # The session writes at its own pace, and the change is still on its way to it
+  test "a page that is about to be left has what it just sent of a block stored at once", c do
+    put_test_env(EditSession, grace_period: 0, flush_interval: :timer.minutes(1))
+    page = page_of(c.current_user, c.body, 1)
+    view = open(c.conn, page)
+    [uid] = uids(view)
+    form = "#entry_block_form-#{uid}"
+    block = view |> render() |> form_params(form)
+    {in_block, in_entry} = {cid_of(view, form), cid_of(view, "#page_form-el")}
+
+    push_text = fn push, number ->
+      sent = %{"_target" => text_path(), "__entry_push" => to_string(number)}
+      params = block |> put_in(text_path(), "<p>Push #{number}</p>") |> Map.merge(sent)
+      push.(in_block, "form", "validate_block", Plug.Conn.Query.encode(params))
+    end
+
+    queue_events(view, &push_text.(&1, 5))
+    assert_push_event(view, "b:recovery", %{stored: 5}, 2_000)
+
+    queue_events(view, fn push ->
+      push_text.(push, 6)
+      push.(in_entry, "hook", "store", %{})
+    end)
+
+    assert_push_event(view, "b:recovery", %{stored: 6}, 500)
+  end
+
   test "a push of the entry's form is told of after the block's push before it has reached the session", c do
     page = page_of(c.current_user, c.body, 1)
     view = open(c.conn, page)

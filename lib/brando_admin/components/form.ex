@@ -353,6 +353,8 @@ defmodule BrandoAdmin.Components.Form do
       else: {:ok, Drafts.received(socket, number)}
   end
 
+  def update(%{event: "store"}, socket), do: {:ok, tap(socket, &SharedText.flush/1)}
+
   # A block field is without its session, and takes nothing (`BlockField`). The page
   # sends what it has typed there once more, which is kept in a draft.
   def update(%{event: "block_session", field: field, closed?: true}, socket),
@@ -5327,6 +5329,13 @@ defmodule BrandoAdmin.Components.Form do
     if socket.assigns.tab_release && not typed.part?,
       do: {:noreply, socket |> forget_typing(inputs) |> hand_over_tab(inputs)},
       else: {:noreply, socket |> add_typed(:typed_waiting, typed) |> take_waiting()}
+  end
+
+  # The page is about to be left. What it has sent of a block can still be on its way to the
+  # session, so this goes after that (`tell_received/2`).
+  def handle_event("store", _params, socket) do
+    send_update(__MODULE__, id: socket.assigns.id, event: "store")
+    {:noreply, socket}
   end
 
   # An old page (`OldPages`) collects its forms, and holds its text nowhere

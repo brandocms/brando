@@ -154,6 +154,13 @@ export default function draftRecovery(hook) {
     if (left) send(left)
   }
 
+  // The page is about to be left (`line.js`): the server stores now, and not within a second
+  const store = () => {
+    if (away || !buffer.waiting) return
+    flushChanges(hook.el)
+    sendLeft()
+    hook.js().push(hook.el.querySelector(':scope > [data-draft-capture]'), 'store', { page_loading: true })
+  }
   // The first save of a new entry patches the address, not the form
   const onNavigate = ({ detail }) => {
     if (detail.pop && !detail.patch) pendingInputs.turned()
@@ -227,6 +234,7 @@ export default function draftRecovery(hook) {
   window.addEventListener('phx:page-loading-start', onLoading)
   window.addEventListener('phx:update', onPatch)
   window.addEventListener('brando:line', showLine)
+  window.addEventListener('brando:store', store)
   hook.handleEvent('b:recovery', event => {
     if (!ours(event)) return
     const { unheardInputs: unheard, inputs: typed } = buffer
@@ -347,6 +355,7 @@ export default function draftRecovery(hook) {
       window.removeEventListener('phx:page-loading-start', onLoading)
       window.removeEventListener('phx:update', onPatch)
       window.removeEventListener('brando:line', showLine)
+      window.removeEventListener('brando:store', store)
     },
   }
 }

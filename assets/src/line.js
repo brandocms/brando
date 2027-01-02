@@ -1,4 +1,4 @@
-import { leavesBehind, letGo } from './Presence/unstored.js'
+import { leavesBehind, letGo, refuses } from './Presence/unstored.js'
 
 // The line to the server. It can go without anybody being told: on a train, or when a
 // router hangs. What is sent waits then, for 30 seconds before LiveView gives up on it,
@@ -16,6 +16,9 @@ const NEW_PAGE_MS = 5000
 const LOADS_KEY = 'brando:loads'
 const LOADS = 10
 const LATER_MS = 30000
+// How long what was just typed has to be stored when the page is left, before its editor is
+// asked. On a good line that is done in a moment.
+const STORES_MS = 2000
 // A server that is starting, or stopping, can refuse a page once or twice
 const REFUSALS = 3
 
@@ -148,16 +151,50 @@ export default function watchLine(liveSocket, holds) {
     }, (loads < LOADS ? NEW_PAGE_MS : LATER_MS) * (1 + Math.random()))
   }
 
+  // Somebody who types and leaves has done nothing wrong: the page has it stored, and then goes
+  // where it was last told to (`go`). It asks where that can't be, or takes too long.
+  let leaving = null
+  let waits = null
+  const stop = () => {
+    clearTimeout(waits)
+    waits = leaving = null
+  }
+  // Whether the page goes now
+  const goes = (to, stays, go, late) => {
+    const never = lineIsLost() || pageIsOver() || refuses() || isClosed(liveSocket.main)
+    if (never || late === true || !leavesBehind(to, stays)) {
+      stop()
+      return mayLeave(to, stays)
+    }
+    leaving = [to, stays, go]
+    waits ??= setTimeout(look, STORES_MS, true)
+    window.dispatchEvent(new Event('brando:store'))
+    return false
+  }
+  const look = late => {
+    const [to, stays, go] = leaving ?? []
+    if (go && goes(to, stays, go, late)) go()
+  }
+  // Once the form has heard what is stored
+  window.addEventListener('phx:b:recovery', () => queueMicrotask(look))
+  window.addEventListener('brando:line', look)
+
   // LiveView asks before a link, and before Back and Forward, which it then puts back
   window.addEventListener('phx:before-navigate', event => {
     const { href, patch, pop } = event.detail
     const { main } = liveSocket
     const stays = patch && main?.isConnected() && (!pop || window.history.state?.id === main.id)
-    if (!mayLeave(href, stays)) event.preventDefault()
+    const key = pop && window.navigation?.currentEntry.key
+    let back = null
+    const go = pop ? () => back.then(() => window.navigation.traverseTo(key)) : () => liveSocket.js()[patch ? 'patch' : 'navigate'](href)
+    if (pop && !key ? mayLeave(href, stays) : goes(href, stays, go)) return
+    event.preventDefault()
+    if (pop) back = new Promise(done => window.addEventListener('popstate', done, { once: true }))
   })
   // What the server answers by leading the page away, as another content language
   window.addEventListener('click', event => {
-    if (!event.target.closest('[data-leaves-form]') || mayLeave()) return
+    const button = event.target.closest('[data-leaves-form]')
+    if (!button || goes(null, false, () => button.click())) return
     event.preventDefault()
     event.stopImmediatePropagation()
   }, true)
@@ -166,6 +203,7 @@ export default function watchLine(liveSocket, holds) {
   // read. One that is in asks, and stays by connecting again: its process is gone by then.
   const sent = (to, left, go) => {
     const { main } = liveSocket
+    stop()
     if (left && (!main.isConnected() || main.isJoinPending())) isOver(() => { if (mayLeave(to)) go() })
     else if (mayLeave(to)) go()
     else socket.breakOff()
@@ -176,7 +214,7 @@ export default function watchLine(liveSocket, holds) {
     const [event, href] = to
     const go = () => historyRedirect.apply(this, to)
     if (event.type === 'phx:server-navigate') sent(href, leavesBehind(href), go)
-    else if (mayLeave(href)) go()
+    else if (goes(href, false, go)) go()
   }
   // Where the browser asks, the page is still there for one who stays
   liveSocket.unload = function () { if (!holds()) unload.call(this) }
