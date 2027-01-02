@@ -1,3 +1,5 @@
+import { leavesBehind, letGo } from './Presence/unstored.js'
+
 // The line to the server. It can go without anybody being told: on a train, or when a
 // router hangs. What is sent waits then, for 30 seconds before LiveView gives up on it,
 // and up to a minute before the socket does.
@@ -30,6 +32,17 @@ export const pageIsOver = () => over
 const closed = new Set()
 export const keepPage = form => closed.add(form)
 const isClosed = view => [...closed].some(form => view.el.contains(form))
+
+// Whether the page can go to `to`: at once when no typing is left behind, and otherwise when
+// its editor says so. That lets go of it: nobody is asked twice, and no other page asks about
+// something that it can't show. Every way out asks here, but for the browser's own.
+function mayLeave(to, stays) {
+  if (!leavesBehind(to, stays)) return true
+  const form = document.querySelector('[data-draft-leave-message]')
+  if (form && !window.confirm(form.dataset.draftLeaveMessage)) return false
+  letGo()
+  return true
+}
 
 // Whether the application itself is there: what stands in front of it can answer that it
 // isn't. A line that hangs answers nothing.
@@ -135,18 +148,35 @@ export default function watchLine(liveSocket, holds) {
     }, (loads < LOADS ? NEW_PAGE_MS : LATER_MS) * (1 + Math.random()))
   }
 
-  // A redirect is what the server answers a page that it won't have back. One that is in can
-  // be led on, as to the entry that a new one is saved as, with what is written in it.
-  const goes = () => !holds() || (liveSocket.main.isConnected() && !liveSocket.main.isJoinPending())
-  const { redirect, historyRedirect, unload } = liveSocket
-  liveSocket.redirect = function (...to) {
-    const go = () => redirect.apply(this, to)
-    goes() ? go() : isOver(go)
+  // LiveView asks before a link, and before Back and Forward, which it then puts back
+  window.addEventListener('phx:before-navigate', event => {
+    const { href, patch, pop } = event.detail
+    const { main } = liveSocket
+    const stays = patch && main?.isConnected() && (!pop || window.history.state?.id === main.id)
+    if (!mayLeave(href, stays)) event.preventDefault()
+  })
+  // What the server answers by leading the page away, as another content language
+  window.addEventListener('click', event => {
+    if (!event.target.closest('[data-leaves-form]') || mayLeave()) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+  }, true)
+
+  // The server sends the page elsewhere. One that it won't have back says so, and can be
+  // read. One that is in asks, and stays by connecting again: its process is gone by then.
+  const sent = (to, left, go) => {
+    const { main } = liveSocket
+    if (left && (!main.isConnected() || main.isJoinPending())) isOver(() => { if (mayLeave(to)) go() })
+    else if (mayLeave(to)) go()
+    else socket.breakOff()
   }
+  const { redirect, historyRedirect, unload } = liveSocket
+  liveSocket.redirect = function (...to) { sent(to[0], holds(), () => redirect.apply(this, to)) }
   liveSocket.historyRedirect = function (...to) {
     const [event, href] = to
-    if (event.type !== 'phx:server-navigate' || goes()) historyRedirect.apply(this, to)
-    else isOver(() => { window.location.href = href })
+    const go = () => historyRedirect.apply(this, to)
+    if (event.type === 'phx:server-navigate') sent(href, leavesBehind(href), go)
+    else if (mayLeave(href)) go()
   }
   // Where the browser asks, the page is still there for one who stays
   liveSocket.unload = function () { if (!holds()) unload.call(this) }

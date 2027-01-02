@@ -1,7 +1,7 @@
 import { draw } from '../../Presence/drawn.js'
 import pendingInputs from '../../Presence/pending.js'
 import { giveBack, own } from '../../Presence/theirs.js'
-import { forget, moved, unstoredOn } from '../../Presence/unstored.js'
+import { documentAt, forget, moved, unstoredOn } from '../../Presence/unstored.js'
 import { lineIsLost, pageIsOver } from '../../line.js'
 import { flushChanges } from './saveForm.js'
 
@@ -45,15 +45,12 @@ const MAX_RETRY_MS = 10 * 60000
 // after a lost connection, or another of the editor's tabs takes over, what is
 // still held is sent once more.
 export default function draftRecovery(hook) {
-  // An address names one document: the entry, or with `copy` a working copy of one of
-  // its revisions
-  const documentAt = href => {
-    const { pathname, searchParams } = new URL(href, window.location.href)
-    return [pathname, searchParams.get('copy')].filter(Boolean).join('?')
-  }
   const address = (href = window.location.href) => `${documentAt(href)}#${hook.el.id}`
   let page = address()
   const buffer = unstoredOn(page, () => hook.$form)
+  // Where the server leads the page: to the entry this new one was saved as, or the
+  // one this working copy is over in, or to a working copy its editor opens
+  buffer.leadsTo = null
   // A new entry that is saved is the same one, with an ID. A settings screen goes
   // on to another entry in the same form, with the content language: what is held
   // is the first one's. A new entry after that has nothing of it.
@@ -69,9 +66,6 @@ export default function draftRecovery(hook) {
   // From a lost connection until everything held is sent again, and once the
   // page is left: nothing goes by itself
   let away = false
-  // Where the server leads the page: to the entry this new one was saved as, or the
-  // one this working copy is over in, or to a working copy its editor opens
-  let leadsTo = null
   // The server has asked for all that is held, and has not answered yet
   let asked = false
   const enabled = () => hook.el.dataset.draftEnabled === 'true'
@@ -144,22 +138,6 @@ export default function draftRecovery(hook) {
     if (left) send(left)
   }
 
-  const beforeNavigate = event => {
-    if (!buffer.waiting || event.defaultPrevented || event.button !== 0) return
-    // A control the server answers by navigating away, such as the content
-    // language switch's languages, says so with `data-leaves-form`; a
-    // modifier key leaves this tab with it too, and opens a link elsewhere.
-    const leaves = event.target.closest('[data-leaves-form]')
-    const link = leaves ? null : event.target.closest('a[data-phx-link]')
-    if (!leaves && (!link || link.hasAttribute('download') || link.target === '_blank')) return
-    if (link && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) return
-    if (link && address(link.href) === page) return
-    if (window.confirm(hook.el.dataset.draftLeaveMessage)) buffer.clear()
-    else {
-      event.preventDefault()
-      event.stopImmediatePropagation()
-    }
-  }
   // The first save of a new entry patches the address, not the form
   const onNavigate = ({ detail }) => {
     if (detail.pop && !detail.patch) pendingInputs.turned()
@@ -173,10 +151,10 @@ export default function draftRecovery(hook) {
     if (detail?.kind !== 'redirect') return
     away = true
     pendingInputs.turned()
-    if (leadsTo && address(detail.to) === address(leadsTo)) {
+    if (buffer.leadsTo && buffer.leadsTo === documentAt(detail.to)) {
       // In the page of a working copy the inputs are the copy's
-      if (documentAt(leadsTo).includes('?')) buffer.leave(buffer.entry)
-      moved(page, address(leadsTo))
+      if (buffer.leadsTo.includes('?')) buffer.leave(buffer.entry)
+      moved(page, address(detail.to))
     } else forget(page)
   }
 
@@ -223,7 +201,6 @@ export default function draftRecovery(hook) {
   hook.el.addEventListener('phx:push', onPush)
   hook.el.addEventListener('focusout', onLeave)
   hook.el.addEventListener('click', copyContent)
-  window.addEventListener('click', beforeNavigate, true)
   window.addEventListener('phx:navigate', onNavigate)
   window.addEventListener('phx:page-loading-start', onLoading)
   window.addEventListener('phx:update', onPatch)
@@ -240,7 +217,7 @@ export default function draftRecovery(hook) {
     if (event.stored || event.saved) buffer.stored(event.stored, event.keep)
     if (event.forget) buffer.release(event.forget, event.stamps, event.shows, show)
     if (event.hold) buffer.hold(event.hold)
-    if (event.leads_to) leadsTo = event.leads_to
+    if (event.leads_to) buffer.leadsTo = documentAt(event.leads_to)
     // Another of the editor's tabs takes over editing, or the page is led to the
     // entry it made: the server asks for all that is typed, also what a widget
     // still holds back, and takes no change after that. A page that is just back
@@ -248,7 +225,7 @@ export default function draftRecovery(hook) {
     if (event.release) flushChanges(hook.el)
     if (!away) {
       if (event.release) send()
-      else sendLeft(asked && event.forget && !leadsTo)
+      else sendLeft(asked && event.forget && !buffer.leadsTo)
     }
     if (event.release || event.forget) asked = !!event.release
     onLeave()
@@ -318,7 +295,6 @@ export default function draftRecovery(hook) {
       hook.el.removeEventListener('phx:push', onPush)
       hook.el.removeEventListener('focusout', onLeave)
       hook.el.removeEventListener('click', copyContent)
-      window.removeEventListener('click', beforeNavigate, true)
       window.removeEventListener('phx:navigate', onNavigate)
       window.removeEventListener('phx:page-loading-start', onLoading)
       window.removeEventListener('phx:update', onPatch)

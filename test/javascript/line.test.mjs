@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import watchLine, { keepPage, lineIsLost, pageIsOver } from '../../assets/src/line.js'
+import { holdsAny, letGo, unstoredOn } from '../../assets/src/Presence/unstored.js'
 
 // The line to the server as a page sees it (`assets/src/line.js`): when it says that there
 // is none, and what it does instead of LiveView's load of a new page. The socket is a
@@ -10,9 +11,15 @@ import watchLine, { keepPage, lineIsLost, pageIsOver } from '../../assets/src/li
 function setup(t, { holds = () => false, answers = true } = {}) {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const page = new EventTarget()
-  const before = { window: globalThis.window, fetch: globalThis.fetch }
-  Object.assign(globalThis, { window: page, fetch: () => page.fetch() })
-  t.after(() => Object.assign(globalThis, before))
+  const before = { window: globalThis.window, document: globalThis.document, fetch: globalThis.fetch }
+  const form = { dataset: { draftLeaveMessage: 'Leave?' } }
+  Object.assign(globalThis, { window: page, document: { querySelector: () => form }, fetch: () => page.fetch() })
+  t.after(() => {
+    letGo()
+    Object.assign(globalThis, before)
+  })
+  const asked = []
+  Object.assign(page, { history: { state: { id: 'page' } }, leaves: false, confirm: words => { asked.push(words); return page.leaves } })
   page.location = { href: 'https://example.com/admin/pages/update/1', pathname: '/admin/pages/update/1' }
   page.fetch = async () => {
     if (answers === false) throw new TypeError('Failed to fetch')
@@ -58,10 +65,19 @@ function setup(t, { holds = () => false, answers = true } = {}) {
     for (let i = 0; i < 5; i++) await Promise.resolve()
   }
   return {
-    page, socket, view, told, loads, wait, liveSocket, storage, joined,
+    page, socket, view, told, loads, wait, liveSocket, storage, joined, asked,
     isIn: () => { view.connected = true; on.message({ topic: 'lv:page', payload: { response: { rendered: {} } } }) },
     send: () => socket.onSent(), hear: () => on.message(), open: () => { socket.connected = true; on.open() },
   }
+}
+
+// An entry's form with something typed that isn't stored
+function typed(path = '/admin/pages/update/1') {
+  const form = { id: 'page_form_form', elements: [], dataset: { entry: 'page' }, getAttribute: () => 'page_form_form' }
+  const buffer = unstoredOn(`${path}#page_form`, () => form)
+  buffer.leadsTo = null
+  buffer.typed({ name: 'page[title]', value: 'A', type: 'text', form, dataset: {}, hasAttribute: () => false, closest: () => null }, 'page:1', null)
+  return buffer
 }
 
 test('a page that has sent something and hears nothing says so after eight seconds', async t => {
@@ -205,36 +221,119 @@ test('a page that holds something is refused three times, and says that the serv
   assert.deepEqual(loads, [view, view])
 })
 
-test('a redirect takes no page that holds something and wants in again, and nothing in it is taken down', async t => {
-  let holds = true
-  const { liveSocket, view, loads, isIn } = setup(t, { holds: () => holds })
-  const login = ['/admin/login', null, null]
-  view.connected = false
-  liveSocket.redirect(...login)
-  assert.deepEqual([loads, view.destroyed, !!pageIsOver()], [[], false, true])
-  pageIsOver()()
-  assert.deepEqual([loads, view.destroyed], [[login], false], 'the browser asks, and one can stay')
-  // From a page that is in, it asks too
-  isIn()
-  liveSocket.redirect(...login)
-  assert.deepEqual([loads.length, view.destroyed, pageIsOver()], [2, false, null])
-  holds = false
-  view.connected = false
-  liveSocket.redirect(...login)
-  assert.deepEqual([loads.length, view.destroyed], [3, true])
+const before = (page, detail) => {
+  const event = new CustomEvent('phx:before-navigate', { cancelable: true, detail })
+  page.dispatchEvent(event)
+  return !event.defaultPrevented
+}
+const list = 'https://example.com/admin/pages'
+const entry = 'https://example.com/admin/pages/update/1'
+
+test('a link, and Back and Forward, ask once about what is typed', t => {
+  const { page, asked, liveSocket, loads } = setup(t, { holds: holdsAny })
+  assert.equal(before(page, { href: list, pop: true }), true)
+  assert.deepEqual(asked, [], 'what is stored is not asked about')
+
+  const buffer = typed()
+  for (const pop of [false, true]) assert.equal(before(page, { href: list, pop }), false)
+  assert.deepEqual([asked, buffer.waiting], [['Leave?', 'Leave?'], true])
+
+  page.leaves = true
+  assert.equal(before(page, { href: list, pop: false }), true)
+  liveSocket.historyRedirect(new Event('click'), list)
+  assert.deepEqual([asked.length, loads.length, holdsAny()], [3, 1, false])
 })
 
-test('a live redirect takes no page that holds something and wants in again, and leads on one that is in', async t => {
-  const { liveSocket, view, loads } = setup(t, { holds: () => true })
-  const [server, click] = [new Event('phx:server-navigate'), new Event('click')]
-  for (const [event, connected, pending, goes] of [
-    [server, false, true, false], [server, true, true, false], [server, true, false, true], [click, false, true, true],
-  ]) {
-    loads.length = 0
-    Object.assign(view, { connected, pending })
-    liveSocket.historyRedirect(event, '/admin/pages')
-    assert.equal(loads.length === 1, goes)
+test('a patch is not asked about in the same entry, but where it leads to another', t => {
+  const { page, view, asked } = setup(t, { holds: holdsAny })
+  typed()
+  const tab = `${entry}?tab=2`
+  assert.equal(before(page, { href: tab, patch: true, pop: true }), true)
+  assert.equal(before(page, { href: tab, patch: true, pop: false }), true)
+  assert.equal(asked.length, 0)
+  // Back to what the address was before the first save, or to a working copy
+  for (const href of ['https://example.com/admin/pages/create', `${entry}?revision=1&copy=c`]) {
+    assert.equal(before(page, { href, patch: true, pop: true }), false)
   }
+  // LiveView draws the page anew: it was loaded again since, or isn't connected
+  page.history.state.id = 'an older page'
+  assert.equal(before(page, { href: tab, patch: true, pop: true }), false)
+  page.history.state.id = 'page'
+  view.connected = false
+  assert.equal(before(page, { href: tab, patch: true, pop: true }), false)
+  assert.equal(asked.length, 4)
+})
+
+test('a command that leads away asks, and so does a button that the server answers by leading away', t => {
+  const { page, asked, liveSocket, loads, socket } = setup(t, { holds: holdsAny })
+  typed()
+  const press = leaves => {
+    const event = new Event('click', { cancelable: true })
+    Object.defineProperty(event, 'target', { value: { closest: selector => selector === '[data-leaves-form]' && leaves } })
+    page.dispatchEvent(event)
+    return !event.defaultPrevented
+  }
+  liveSocket.historyRedirect(new Event('phx:exec'), list)
+  assert.deepEqual([loads, asked.length, socket.broken], [[], 1, 0])
+  assert.deepEqual([press(false), asked.length], [true, 1])
+  assert.deepEqual([press(true), asked.length], [false, 2])
+  page.leaves = true
+  assert.deepEqual([press(true), press(true), asked.length], [true, true, 3])
+  liveSocket.historyRedirect(new Event('phx:server-navigate'), list)
+  assert.deepEqual([loads.length, asked.length], [1, 3])
+})
+
+test('where the server leads a page that is in, one goes along or stays by connecting again', t => {
+  const { page, view, asked, liveSocket, loads, socket } = setup(t, { holds: holdsAny })
+  const server = new Event('phx:server-navigate')
+  for (const go of [to => liveSocket.historyRedirect(server, to), to => liveSocket.redirect(to, null, null)]) {
+    loads.length = asked.length = 0
+    Object.assign(page, { leaves: false })
+    Object.assign(socket, { broken: 0, connected: true })
+    const buffer = typed()
+    go(list)
+    assert.deepEqual([loads, asked.length, socket.broken, pageIsOver(), view.destroyed], [[], 1, 1, null, false])
+    page.leaves = true
+    go(list)
+    assert.deepEqual([loads.length, asked.length, socket.broken, buffer.waiting], [1, 2, 1, false])
+  }
+  // The page that it leads to has what is typed
+  loads.length = asked.length = 0
+  typed().leadsTo = '/admin/pages/update/7'
+  liveSocket.historyRedirect(server, 'https://example.com/admin/pages/update/7')
+  assert.deepEqual([loads.length, asked.length, holdsAny()], [1, 0, true])
+})
+
+test('a page that the server will not have back says so, and its editor goes when ready', async t => {
+  const server = new Event('phx:server-navigate')
+  for (const [name, go] of [['live', live => live.historyRedirect(server, list)], ['whole', live => live.redirect(list, null, null)]]) {
+    for (const state of [{ connected: false, pending: false }, { connected: true, pending: true }]) {
+      await t.test(`${name}, ${JSON.stringify(state)}`, t => {
+        const { page, view, asked, liveSocket, loads, socket, isIn } = setup(t, { holds: holdsAny })
+        typed()
+        Object.assign(view, state)
+        go(liveSocket)
+        assert.deepEqual([loads, asked, view.destroyed, socket.broken, !!pageIsOver()], [[], [], false, 0, true])
+        pageIsOver()()
+        assert.deepEqual([loads, asked.length], [[], 1])
+        page.leaves = true
+        pageIsOver()()
+        assert.equal(loads.length, 1)
+        isIn()
+        assert.equal(pageIsOver(), null)
+      })
+    }
+  }
+})
+
+test('a file on its way goes along to another page, and is asked about where the page is loaded', t => {
+  const { view, asked, liveSocket, loads } = setup(t, { holds: () => true })
+  view.pending = true
+  liveSocket.historyRedirect(new Event('phx:server-navigate'), list)
+  assert.deepEqual([loads.length, pageIsOver()], [1, null])
+  view.pending = false
+  liveSocket.redirect('/admin/login', null, null)
+  assert.deepEqual([loads.length, asked, view.destroyed], [2, [], false], 'the browser asks, and one can stay')
 })
 
 test('the browser asks for as long as the page holds something', t => {

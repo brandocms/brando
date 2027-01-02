@@ -254,7 +254,7 @@ test.describe('A page without a line', () => {
         // Toasts are hidden here
         saysOver(page).locator('button', { hasText: 'Load it anew' }).dispatchEvent('click')
         const dialog = await asked
-        expect(dialog.type()).toBe('beforeunload')
+        expect(dialog.message()).toContain('have not reached recovery storage')
         await dialog.accept()
         await expect(page).not.toHaveURL(url)
       })

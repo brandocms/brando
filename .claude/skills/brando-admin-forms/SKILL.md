@@ -416,6 +416,17 @@ The page is loaded anew only when it isn't in again after 5 to 10 seconds, holds
 (`holdsAny` in `unstored.js`, and `BrandoUploads.pending`), and the application itself
 answers a `HEAD`.
 
+Every way out of a page is asked at in one place too, `mayLeave(to, stays)` in `line.js`:
+links, Back and Forward (`phx:before-navigate`), `JS.navigate` and what the server sends
+(`historyRedirect`, `redirect`). The browser asks at its own (`beforeunload`). Only typing
+that isn't stored is asked about, and a yes lets go of it. A no to the server makes the page
+connect again, as its process is gone by then.
+
+- A server that leads the page on with what is typed in it says so first (`leads_to` in
+  `b:recovery`, `lead_on/2`, `lead_to/3`): nobody is asked then. One that leaves after a
+  save tells the page what it has of its typing (`Drafts.leaves/1`).
+- A button that the server answers by leading away has `data-leaves-form`, so that it is
+  asked before the server acts.
 - Ask `lineIsLost()` and `pageIsOver()` before something that needs the server and would
   look as if it was done, as a save. The second is for a server that answers and won't have
   the page back. `brando:line` says when either changes, and, sent by you, says it once more.
