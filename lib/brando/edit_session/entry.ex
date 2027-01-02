@@ -86,6 +86,9 @@ defmodule Brando.EditSession.Entry do
 
   def authored?(_, _), do: false
 
+  @doc "Whether somebody else than `user_id` has unsaved work in a register."
+  def others?(held, user_id), do: match?(%{pending?: true}, held) and not authored?(held, user_id)
+
   # Whose change to a register an editor's page hasn't shown, with what there is now,
   # `{:by, author_id, value}`, or nil when their own is the last, or it still has what
   # the page showed (`shows?`, `TypedInput.shown/2`). To have typed in a text before

@@ -268,12 +268,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
   def changed({:set_fields, uid, changes, _rev}), do: for({path, _value} <- changes, do: {uid, block_address(path)})
   def changed(_op), do: []
 
-  defp block_address(path) do
-    case Authors.address(path) do
-      ["block" | [_ | _] = address] -> address
-      address -> address
-    end
-  end
+  defp block_address(path), do: path |> Authors.address() |> Authors.in_block()
 
   @doc "What a page's `stream` is called for the field at `address`, in the store too."
   @spec stream(String.t(), [Authors.step()]) :: String.t()

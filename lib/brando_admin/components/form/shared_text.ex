@@ -1073,19 +1073,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
 
   defp leaves(_, _), do: []
 
-  # The copy of an interrupted working revision contains only the
-  # languages still pending. Other translations belong to the next read.
-  defp translations(:partial, _field), do: %{}
-
-  defp translations(source, field) do
-    case I18nString.cast(Changeset.get_field(source, field)) do
-      {:ok, map} -> map
-      :error -> %{}
-    end
-  end
-
-  defp path({field, language}), do: [to_string(field), language]
-  defp path(field), do: [to_string(field)]
+  defp translations(source, field), do: Registers.languages(Changeset.get_field(source, field))
 
   # What the session has in the fields, with what is known of them in the same answer. One that
   # was settled before the form read the entry says nothing (`EntryRows.newer?/2`): there it is
@@ -1263,7 +1251,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       edits =
         for {address, field, language, value} <- fields,
             key = entry_key(member, field, language),
-            source = source(member, key, field in actions and not another?(hidden[key], member)),
+            source = source(member, key, field in actions and not Entry.others?(hidden[key], member.user.id)),
             identity = Entry.compared(nil, key, member.operations[key]),
             do: {address, %{key: key, value: value, initial: initial(member, key), source: source, identity: identity}}
 
@@ -1373,16 +1361,13 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   def changed_by_another?(socket, [field, language]) do
     with %{} = member <- membership(socket),
          key when not is_nil(key) <- entry_key(member, field, language) do
-      another?(member.operations[key], member)
+      Entry.others?(member.operations[key], member.user.id)
     else
       _ -> false
     end
   end
 
   def changed_by_another?(_socket, _address), do: false
-
-  defp another?(%{pending?: true} = held, member), do: not Entry.authored?(held, member.user.id)
-  defp another?(_held, _member), do: false
 
   defp entry_key(%{entry: %schema{}}, field, language) do
     fields = schema.__schema__(:fields) ++ schema.__schema__(:virtual_fields)
@@ -1563,7 +1548,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
           Inputs.allowed?(member, key, %{operation: %{source: :input}})
 
         {:entry, field} ->
-          Map.has_key?(inputs(member), path(field))
+          Map.has_key?(inputs(member), Entry.path(field))
 
         {:block, field, _, _} ->
           Enum.any?(member.form.blocks, &(&1.name == field))
