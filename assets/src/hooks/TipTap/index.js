@@ -603,9 +603,12 @@ export default app => ({
     if (this._collaboration || this._input.brandoText || this._unsupported) { onCommitted(); return }
     const input = this._input, form = input?.form
     if (!form || !this._editor || this._destroyed) return
+    const page = form.closest('[phx-hook="Brando.Form"]')
+    // It is left with what the server has refused, and would go in over the other one now
+    if (page?.brandoApart?.(input)) { onCommitted(); return }
     input.dispatchEvent(new CustomEvent(ONE_INPUT, { bubbles: true }))
     const fields = Array.from(new FormData(form)).filter(([, value]) => typeof value === 'string')
-    const typed = form.closest('[phx-hook="Brando.Form"]')?.brandoSent?.(input)
+    const typed = page?.brandoSent?.(input)
     if (typed) fields.push(['__entry_typed', JSON.stringify(typed)])
     const answer = new Promise(resolve => {
       this.pushEditorEvent('commit_tiptap', { form: new URLSearchParams(fields).toString(), target: input.name.match(/[^\[\]]+/g) }, reply => {

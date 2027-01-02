@@ -33,7 +33,7 @@
 // It runs in Node too (`test/javascript/pending_inputs.test.mjs`).
 
 import { draw, drawnIn, write } from './drawn.js'
-import { drawing, lost as lostTheirs, mark, typedSince } from './theirs.js'
+import { drawing, lost as lostTheirs, mark, noted, typedSince } from './theirs.js'
 
 // An element taken out of the page lost the focus in the same patch
 const REMOVAL_BLUR_MS = 100
@@ -172,8 +172,8 @@ export default function pendingInputs({
     if (eventType === 'change') sent(target, loadingComplete)
   }
 
-  // Its editor has typed in it, and hasn't had the answer or hasn't left it
-  const writes = input => unanswered.has(input) || typedSince(input)
+  // Its editor has typed in it and hasn't had the answer, or the server has another text
+  const writes = input => unanswered.has(input) || typedSince(input) && noted(input)
 
   // A Globals form needs to keep the starting value with the typing
   // this check protects, before LiveView patches any of its inputs.

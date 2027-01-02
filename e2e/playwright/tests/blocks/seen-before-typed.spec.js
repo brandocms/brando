@@ -1,5 +1,6 @@
 import { test, expect } from '../../test-support/setupAuth'
 import { caretTo, syncLV, entrySaved, workStored, routeLiveSocket, dropConnection, restoreConnection } from '../../utils'
+import { replies } from '../../test-support/latency'
 
 // Two editors in one text of a block, each with the cursor in it. One who hasn't typed in it
 // sees what the other writes there. One who has goes on with their own text until they leave
@@ -246,6 +247,51 @@ for (const [name, text] of [
     await mine.blur()
     await expect(mine).toHaveValue('By them alone')
     await expect(theirs).toHaveValue('By them alone')
+  })
+}
+
+for (const [name, text] of [['', 'One, by me'], [', also of one that came after it', 'One, as it was']]) {
+  test(`a rich text of the entry that was kept apart gives way to a colleague's when its editor leaves it${name}`, async ({ page, secondUserPage: peer }) => {
+    const fixture = async (schema, attributes) => {
+      const response = await page.request.post('/__e2e/db/factory', { data: {
+        schema: `E2eProject.Projects.${schema}`, creator_id: 1, fields: ['id'], attributes: { slug: 'my-app', status: 'draft', language: 'en', ...attributes },
+      } })
+      expect(response.ok(), await response.text()).toBeTruthy()
+      return (await response.json()).id
+    }
+    const id = await fixture('Project', { title: 'MyApp', introduction: '<p>One</p>', client_id: await fixture('Client', { name: 'MyApp' }) })
+    const socket = await replies(peer)
+    for (const on of [page, peer]) {
+      await on.goto(`/admin/projects/projects/update/${id}`)
+      await syncLV(on)
+    }
+    const [mine, theirs] = [page, peer].map(on => on.locator('[data-footnote-field="introduction"] .tiptap[contenteditable=true]'))
+    // Their page hasn't drawn mine when they type
+    const told = socket.received(message => message.includes('One, by me'))
+    socket.hold()
+    await mine.press(caretTo.end)
+    await page.keyboard.type(', by me')
+    await told
+    // The field is mine for as long as I am in it
+    await title(page).focus()
+    await theirs.press(caretTo.end)
+    await peer.keyboard.type(', by them')
+    socket.release()
+    await expect(notice(peer)).toContainText('changed this text while you were writing in it')
+
+    if (name) {
+      const saved = entrySaved(page)
+      await page.keyboard.press('ControlOrMeta+s')
+      await saved
+      const restored = socket.received(message => message.includes(text))
+      const response = await page.request.post('/e2e/collaborative-text/restore', { data: { id, introduction: `<p>${text}</p>` } })
+      expect(response.ok(), await response.text()).toBeTruthy()
+      await restored
+      await syncLV(peer)
+    }
+    await expect(theirs).toHaveText('One, by them')
+    await title(peer).focus()
+    for (const its of [mine, theirs]) await expect(its).toHaveText(text)
   })
 }
 

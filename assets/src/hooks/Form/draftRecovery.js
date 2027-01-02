@@ -303,10 +303,12 @@ export default function draftRecovery(hook) {
     apart: input => enabled() && buffer.settled(input) && noted(input),
     // The server has `value` in the input that its editor is in. What it has from before
     // the last they typed is no one's: a block isn't drawn with that once it has it.
-    show(input, value) {
+    // `apart`: it had another than theirs there already.
+    show(input, value, apart) {
       if (!enabled() || !isText(input)) return false
       if (buffer.had(input, value)) return true
-      if (typedSince(input) || !buffer.settled(input)) return false
+      const follows = !apart && isRich(input) && !input.closest('[data-block-uid]')
+      if (typedSince(input) && !follows || !buffer.settled(input)) return false
       if (back) note(input, value)
       else showIn(input, value)
       return true

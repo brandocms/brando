@@ -69,9 +69,10 @@ export default (app) => ({
     // On a screen that stays open when it is saved there is nothing to ask
     if (this.el.hasAttribute('data-save-closes')) this.$form.brandoMayClose = () => this.draftRecovery.mayClose()
     // What the server has in an input that its editor hasn't typed in (`Presence/theirs.js`)
-    this.el.brandoShow = (input, value) => this.draftRecovery.show(input, value)
+    this.el.brandoShow = (...args) => this.draftRecovery.show(...args)
     // A rich text's own push of its form (`commitInput` in hooks/TipTap)
     this.el.brandoSent = input => this.draftRecovery.sent(input)
+    this.el.brandoApart = input => this.draftRecovery.apart(input)
     // A card's push of what was typed in it (hooks/TransformerFields), which `params` has:
     // the server can have drawn another text in the input since
     this.el.brandoPush = (inputs, params) => {

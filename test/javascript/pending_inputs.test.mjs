@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import pendingInputs from '../../assets/src/Presence/pendingInputs.js'
 import { agree, draw, write } from '../../assets/src/Presence/drawn.js'
-import { leave, own } from '../../assets/src/Presence/theirs.js'
+import { forget, leave, note, own } from '../../assets/src/Presence/theirs.js'
 import unstored, { samePlace } from '../../assets/src/Presence/unstored.js'
 
 // What a block input does while another editor's changes arrive
@@ -528,21 +528,23 @@ test("an entry's rich text takes a value the server has from elsewhere", async (
   assert.equal(patch(inputs, el, '').value, '')
 })
 
-test("a rich text that was typed in keeps that until its editor has left it, however long ago the server answered", t => {
+test("a rich text that the server has kept apart stays until its editor has left it, however long ago that was", t => {
   t.after(leave)
   for (const entry of [true, false]) {
     const { clock, inputs } = setup()
-    const el = Object.assign(input('<p>One</p>', { richText: true, entry }), { name: 'text', dataset: {} })
+    const el = Object.assign(input('<p>One</p>', { richText: true, entry }), { name: 'text', dataset: {}, getAttribute: () => null })
     clock.active = el.editor.focus = {}
     globalThis.document = { activeElement: clock.active }
     el.value = '<p>One, and</p>'
     inputs.typed(el)
     own(el)
+    note(el, '<p>One, by Bo</p>')
     inputs.answered(el)
     clock.now += 60000
     assert.equal(patch(inputs, el, '<p>Another</p>').value, '<p>One, and</p>')
     leave()
     assert.equal(patch(inputs, el, '<p>Another</p>').value, '<p>Another</p>')
+    forget(el)
   }
 })
 

@@ -592,7 +592,6 @@ test('what an editor typed before the connection was lost doesn\'t keep a collea
   assert.equal(title.value, 'by Ann again')
 })
 
-// The entry and a revision of it opened as a working copy have the same form and path
 // A colleague changes something else in the block. It isn't drawn with what its editor has
 // typed once the server has that.
 test('a block that is drawn with less than its editor has typed has nothing of a colleague\'s', t => {
@@ -615,6 +614,30 @@ test('a block that is drawn with less than its editor has typed has nothing of a
   assert.equal(e.recovery.apart(title), true)
 })
 
+// Any other text goes on showing what was typed in it
+test('a rich text of the entry follows the server once it is stored, and no longer when it was kept apart', t => {
+  const e = editor(t)
+  const text = Object.assign(input(e.main, 'page[text]'), {
+    isConnected: true, classList: { contains: name => name === 'tiptap-text' }, contains: el => el === text, ...attributes,
+  })
+  document.activeElement = text
+  const draw = value => drawing(text, { ...attributes, value, defaultValue: value, dataset: {} }, e.recovery.show)
+  const stored = () => e.tell({ stored: Number(e.push(text).get('__entry_push')) })
+
+  e.type(text, 'by Ann')
+  stored()
+  draw('by Bo')
+  assert.equal(text.value, 'by Bo')
+
+  e.type(text, 'by Ann again')
+  draw('by Bo, and on')
+  stored()
+  draw('by Bo, and on and on')
+  assert.equal(text.value, 'by Ann again')
+  assert.equal(e.recovery.apart(text), true)
+})
+
+// The entry and a revision of it opened as a working copy have the same form and path
 test('a working copy and the entry each hold what was typed in them', t => {
   const page = 'copied_form'
   const main = form('main')

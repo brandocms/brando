@@ -4,7 +4,8 @@
 // leaves it. One they haven't typed in since they came to it shows what the server has all
 // the same: there is nothing to protect in it but the cursor. Any other goes on showing what
 // they typed until they leave it, and then what is stored, which can be a colleague's that
-// came after it.
+// came after it. So does a rich text of the entry's from when the server has another than
+// what its editor has sent. Before that it follows the server.
 //
 // Dependency free, so `test/javascript/theirs.test.mjs` runs it in Node.
 
@@ -41,10 +42,10 @@ export function drawing(from, to, show = from.closest('[phx-hook="Brando.Form"]'
     to.value = from.value
     return
   }
-  forget(from)
+  const apart = forget(from)
   if (from.value === to.value || !inUse(from)) return
   mark(to)
-  if (!show?.(from, to.value)) note(from, to.value)
+  if (!show?.(from, to.value, apart)) note(from, to.value)
   if (noted(from)) seldom(to)
 }
 
