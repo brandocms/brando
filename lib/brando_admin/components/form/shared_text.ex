@@ -381,7 +381,6 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       read_only: not writable,
       form: member.form.name,
       creation_id: creation,
-      language: Map.get(member.entry, :language),
       rich: member.fields.rich ++ member.fields.rich_rows,
       projection: true,
       held: sendable(held)
@@ -638,7 +637,7 @@ defmodule BrandoAdmin.Components.Form.SharedText do
   defp authorized(socket, member), do: authorized(socket, member, socket.assigns[:entry] || member.entry)
 
   defp authorized(socket, member, entry) do
-    {prefix, schema, _, _} = member.ref.key
+    {prefix, schema, _} = member.ref.key
 
     with true <- prefix == Brando.Tenant.current_prefix(),
          true <- entry.__struct__ == schema and entry.id == member.entry.id,

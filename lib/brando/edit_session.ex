@@ -130,7 +130,7 @@ defmodule Brando.EditSession do
     call_timeout: 5_000
   ]
 
-  @type key :: {String.t() | nil, module(), term(), String.t() | nil}
+  @type key :: {String.t() | nil, module(), term()}
   @type ref :: %{key: key(), topic: String.t()}
 
   @doc "The Registry and DynamicSupervisor the sessions run under."
@@ -147,13 +147,12 @@ defmodule Brando.EditSession do
   The session reference for an entry, in the current tenant: its Registry key
   and the topic its ops are broadcast on.
   """
-  @spec ref(module(), term(), term()) :: ref()
-  def ref(schema, id, language \\ nil) do
-    language = language && to_string(language)
-    topic = Brando.Tenant.Topic.entry("edit_session", schema, if(language, do: "#{id}:#{language}", else: id))
+  @spec ref(module(), term()) :: ref()
+  def ref(schema, id) do
+    topic = Brando.Tenant.Topic.entry("edit_session", schema, id)
     prefix = Tenant.current_prefix()
     id = if content = content_id(prefix), do: {id, content}, else: id
-    %{key: {prefix, schema, id, language}, topic: topic}
+    %{key: {prefix, schema, id}, topic: topic}
   end
 
   # A form stays with the content it was opened on
@@ -181,19 +180,18 @@ defmodule Brando.EditSession do
   The session for a stored entry. Localizations have separate primary
   keys. The language column of one of those rows is itself editable, so
   neither its process identity nor its PubSub topic may depend on it.
-  Explicit language-scoped refs (`ref/3`) remain available independently.
   """
   @spec ref_for(struct()) :: ref()
   def ref_for(%schema{id: id}), do: ref(schema, id)
 
   @doc """
-  What the session of `user_id`'s working copy `id` of an entry goes by in `ref/3`. The
+  What the session of `user_id`'s working copy `id` of an entry goes by in `ref/2`. The
   address of a copy gives whoever follows it one of their own: the ID alone names nobody's.
   """
   @spec copy_name(term(), term(), Ecto.UUID.t()) :: String.t()
   def copy_name(entry_id, user_id, id), do: "copy-#{entry_id}-#{user_id}-#{id}"
 
-  @doc "Whether what a session goes by, in `ref/3` or with the content it is of, is a working copy's."
+  @doc "Whether what a session goes by, in `ref/2` or with the content it is of, is a working copy's."
   @spec copy?(term()) :: boolean()
   def copy?({name, _content}), do: copy?(name)
   def copy?(name), do: match?("copy-" <> _, name)
@@ -204,7 +202,7 @@ defmodule Brando.EditSession do
 
   # The sessions of the working copies of an entry, but for that of the copy `written`
   defp copies(%schema{id: entry_id}, written) do
-    %{key: {prefix, _schema, name, language}} = ref(schema, "copy-#{entry_id}-")
+    %{key: {prefix, _schema, name}} = ref(schema, "copy-#{entry_id}-")
 
     {match, start} =
       case name do
@@ -213,7 +211,7 @@ defmodule Brando.EditSession do
       end
 
     for {name, pid} <-
-          Registry.select(@registry, [{{{prefix, schema, match, language}, :"$2", :_}, [], [{{:"$1", :"$2"}}]}]),
+          Registry.select(@registry, [{{{prefix, schema, match}, :"$2", :_}, [], [{{:"$1", :"$2"}}]}]),
         is_binary(name) and String.starts_with?(name, start),
         Process.alive?(pid) and pid != (written && whereis(written)),
         do: pid
@@ -904,7 +902,7 @@ defmodule Brando.EditSession do
   end
 
   @impl true
-  def init(%{key: {prefix, _schema, _id, _language} = key, topic: topic, settings: settings}) do
+  def init(%{key: {prefix, _schema, _id} = key, topic: topic, settings: settings}) do
     # So that it can store what is unsaved before its node stops
     Process.flag(:trap_exit, true)
     if prefix, do: Tenant.put_prefix(prefix)
@@ -923,7 +921,6 @@ defmodule Brando.EditSession do
        clients: %{},
        text: nil,
        rich: [],
-       language: nil,
        # A save or a new row ID invalidates a read independently of
        # each text root's revision. A collection records both.
        text_save: make_ref(),
@@ -952,7 +949,6 @@ defmodule Brando.EditSession do
 
   @impl true
   def handle_call({:join_text, pid, opts}, _from, session) do
-    session = if session.language, do: session, else: register_language(session, opts[:language])
     session = if opts[:read_only], do: clear_cursor(session, pid), else: session
     session = track(session, pid, :shared_text, opts)
     editor = %{form: opts[:form], creation_id: opts[:creation_id], rich: opts[:rich] || []}
@@ -1489,7 +1485,7 @@ defmodule Brando.EditSession do
     |> then(&(group <> &1))
   end
 
-  defp copy_suffix({_prefix, _schema, id, _language}) do
+  defp copy_suffix({_prefix, _schema, id}) do
     name = with {name, _content} <- id, do: name
 
     if copy?(name),
@@ -1765,21 +1761,6 @@ defmodule Brando.EditSession do
     %{session | turn: turn, turns: turns}
   end
 
-  # The registry alias is for callers looking up a stored row by its
-  # current language. All its editors subscribe to the stable row topic.
-  defp register_language(%{key: {prefix, schema, id, nil}} = session, language) do
-    language = language && to_string(language)
-
-    if language != session.language do
-      if session.language, do: Registry.unregister(@registry, {prefix, schema, id, session.language})
-      if language, do: Registry.register(@registry, {prefix, schema, id, language}, nil)
-    end
-
-    %{session | language: language}
-  end
-
-  defp register_language(session, _), do: session
-
   defp save_text(session, entry, mode, notice) do
     baseline = Text.safe_baseline(session.text, entry, session.rich, mode)
     {names, text, unloaded} = Text.saved(session.text, baseline, mode)
@@ -1790,7 +1771,6 @@ defmodule Brando.EditSession do
     if text && text.retired != session.text.retired,
       do: tell_text(session, {:retired, text.retired})
 
-    session = register_language(session, Map.get(entry, :language))
     session = %{observe(session, unloaded) | text_save: make_ref()}
     if match?({:outside, _}, mode), do: tell_text(session, :saved)
     session = replace_text(session, names, text)
@@ -1963,13 +1943,13 @@ defmodule Brando.EditSession do
   defp safe_seed?(_, {:entry, {kind, _, _, _}}, _, _) when kind != :leaf, do: true
 
   defp safe_seed?(session, {:entry, {:leaf, list, _, name} = key}, kind, value) do
-    {_, schema, _, _} = session.key
+    {_, schema, _} = session.key
     rich = if kind == :rich, do: [{:leaf, Rows.shape(list), name}], else: session.rich
     not Sensitive.field?(Rows.schema(schema, list), Rows.column(name)) and Text.safe?(key, value, rich)
   end
 
   defp safe_seed?(session, {:entry, key}, kind, value) when is_atom(key) or tuple_size(key) == 2 do
-    {_, schema, _, _} = session.key
+    {_, schema, _} = session.key
     rich = if kind == :rich, do: [key], else: session.rich
     not Sensitive.field?(schema, Entry.parent(key)) and Text.safe?(key, value, rich)
   end

@@ -315,6 +315,5 @@ defmodule Brando.EditSessionRejoin do
     |> Enum.map(fn {_index, row} -> row["id"] end)
   end
 
-  defp session(%{__struct__: schema, id: id} = entry),
-    do: EditSession.whereis(EditSession.ref(schema, id, Map.get(entry, :language)))
+  defp session(entry), do: entry |> EditSession.ref_for() |> EditSession.whereis()
 end

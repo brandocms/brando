@@ -46,7 +46,7 @@ defmodule BrandoAdmin.EditSessionLiveTest do
     |> Enum.uniq()
   end
 
-  defp session(page), do: EditSession.whereis(EditSession.ref(Page, page.id, page.language))
+  defp session(page), do: EditSession.whereis(EditSession.ref(Page, page.id))
 
   test "a joiner sees the unsaved edit, and the first editor's later edits arrive live", c do
     [first, second | _] = c.uids

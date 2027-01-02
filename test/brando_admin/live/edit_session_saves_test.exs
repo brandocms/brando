@@ -91,7 +91,7 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     settle(view)
   end
 
-  defp session_pid(page), do: EditSession.whereis(EditSession.ref(Page, page.id, page.language))
+  defp session_pid(page), do: EditSession.whereis(EditSession.ref(Page, page.id))
 
   def revisions(page),
     do: Repo.one(from(r in Brando.Revisions.Revision, where: r.entry_id == ^page.id, select: max(r.revision)))
@@ -281,7 +281,7 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     save_write(a)
     assert render(a) =~ "moved-on"
 
-    session = EditSession.whereis(EditSession.ref(Page, c.identity.id, c.identity.language))
+    session = EditSession.whereis(EditSession.ref(Page, c.identity.id))
     await(fn -> :sys.get_state(session).data.fields[:blocks].marks == %{} end)
     assert session_state(c.identity).diffs[first] in [nil, %{}]
     assert shown_text(b, first) == "<p>Saved with a new URL</p>"
@@ -329,7 +329,7 @@ defmodule BrandoAdmin.EditSessionSavesTest do
   test "a save that fails lets the session forget what it read", c do
     a = open(c.conn, c.identity)
     stay(a)
-    session = EditSession.whereis(EditSession.ref(Page, c.identity.id, c.identity.language))
+    session = EditSession.whereis(EditSession.ref(Page, c.identity.id))
     marked? = fn -> Map.has_key?(:sys.get_state(session).data.fields[:blocks].marks, a.pid) end
 
     a |> form("#page_form_form") |> render_change(%{"page" => %{"title" => ""}, "_target" => ["page", "title"]})
@@ -774,7 +774,7 @@ defmodule BrandoAdmin.EditSessionSavesTest do
 
     await(fn ->
       MapSet.size(
-        EditSession.whereis(EditSession.ref(Page, c.identity.id, c.identity.language))
+        EditSession.whereis(EditSession.ref(Page, c.identity.id))
         |> :sys.get_state()
         |> Map.get(:clients)
         |> Map.keys()
@@ -821,7 +821,7 @@ defmodule BrandoAdmin.EditSessionSavesTest do
     a = open(c.conn, c.identity)
     b = open(c.other_conn, c.identity)
     Brando.endpoint().subscribe("user:#{c.other.id}")
-    session = EditSession.whereis(EditSession.ref(Page, c.identity.id, c.identity.language))
+    session = EditSession.whereis(EditSession.ref(Page, c.identity.id))
 
     # Both changes reach the session before it applies either: A's delete
     # first, then B's typing in the block B still shows.
@@ -1475,7 +1475,7 @@ defmodule BrandoAdmin.EditSessionSavesTest.GracePeriodTest do
       test "activating it keeps the working copy, not the edits it replaced (grace #{grace} ms)", c do
         put_test_env(EditSession, grace_period: unquote(grace))
         a = open(c.conn, c.identity)
-        session = EditSession.whereis(EditSession.ref(Page, c.identity.id, c.identity.language))
+        session = EditSession.whereis(EditSession.ref(Page, c.identity.id))
         assert :sys.get_state(session).grace_ms == unquote(grace)
         {a, revision} = load_working_copy(a, c)
         a = activated(a, revision)
