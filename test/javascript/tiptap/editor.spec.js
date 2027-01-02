@@ -302,6 +302,31 @@ test('echoes retain history; real replacement resets it without recreating edito
   expect(await page.evaluate(() => harness.app.components.length)).toBe(0)
 })
 
+test("another paragraph that changes leaves what is selected, and what can be undone", async ({ page }) => {
+  await setup(page, { content: '<p>First.</p><p>Two words here.</p><p>Third.</p>' })
+  await command(page, 'insertContentAt', { from: 1, to: 1 }, 'My ')
+  const result = await page.evaluate(() => {
+    const { hook, editor, input } = harness.current
+    const selected = () => editor.state.doc.textBetween(editor.state.selection.from, editor.state.selection.to)
+    const typed = []
+    input.addEventListener('input', () => typed.push(input.value))
+    editor.commands.setTextSelection({ from: 16, to: 21 })
+    const before = selected()
+    const theirs = '<p>My First.</p><p>Two words here.</p><p>Third, by them.</p><p>And more</p>'
+    const texts = [theirs, `<p>New</p>${theirs}`].map(html => {
+      hook.replaceContent({ html })
+      return [editor.getHTML() === html, selected()]
+    })
+    const sent = [...typed]
+    editor.commands.undo()
+    return { before, texts, sent, html: editor.getHTML() }
+  })
+  expect(result.before).toBe('words')
+  expect(result.texts).toEqual([[true, 'words'], [true, 'words']])
+  expect(result.sent).toEqual([])
+  expect(result.html).toBe('<p>New</p><p>First.</p><p>Two words here.</p><p>Third, by them.</p><p>And more</p>')
+})
+
 test('anchors retain readable IDs across formatting and can be removed at a caret', async ({ page }) => {
   await setup(page, { content: '<p><span data-type="jump-anchor" id="getting-here">Arrival information</span></p>' })
   await command(page, 'setTextSelection', { from: 3, to: 8 }); await command(page, 'toggleBold')

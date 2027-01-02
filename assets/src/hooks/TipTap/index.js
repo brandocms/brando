@@ -530,7 +530,17 @@ export default app => ({
       return
     }
     const doc = createDocument(this._shown, this._editor.schema, this._editor.options.parseOptions)
-    if (doc.eq(this._editor.state.doc)) return
+    const { tr, doc: shown } = this._editor.state
+    if (doc.eq(shown)) return
+    // Around what stays, the selection and the history do too
+    const start = shown.content.findDiffStart(doc.content)
+    const { a, b } = shown.content.findDiffEnd(doc.content)
+    const both = Math.max(0, start - Math.min(a, b))
+    if ((start > 1 || a < shown.content.size - 1) && tr.replace(start, a + both, doc.slice(start, b + both)).doc.eq(doc)) {
+      this._editor.view.dispatch(tr.setMeta('addToHistory', false).setMeta('preventUpdate', true))
+      renumberFootnotes(this.el)
+      return
+    }
     this._linkRange = null; this._footnoteRange = null
     const state = EditorState.create({ schema: this._editor.schema, doc, plugins: this._editor.state.plugins, selection: Selection.near(doc.resolve(Math.min(this._editor.state.selection.from, doc.content.size))) })
     this._editor.view.updateState(state)
