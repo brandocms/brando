@@ -513,6 +513,8 @@ defmodule Brando.EditSession.Data do
           |> Enum.reverse()
           |> Enum.reduce(Settlement.make_again(written, left, entry.state), &replay(&1, entry.state, &2))
 
+        # Nothing was saved of what somebody has taken out
+        state = if match?({:settle, _}, client), do: Ops.keep_bins(state, entry.state), else: state
         {state, Enum.uniq(conflicts), entry.marks |> Map.delete(client) |> expire_marks(now)}
 
       nil ->

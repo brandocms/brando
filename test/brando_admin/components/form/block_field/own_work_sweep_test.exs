@@ -2056,7 +2056,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
         there = %{c | rows: EditSession.saved_rows(Page, c.page.id).blocks}
         base = Ops.from_entry_blocks(there.rows)
-        {carried, gone} = Ops.carry(ops, state.base, base)
+        {carried, gone} = Settlement.again(ops, state.base, Ground.stored(there.rows))
         before = work(c, state, ops)
         after_it = work(there, %{state | base: base}, carried)
 

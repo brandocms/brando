@@ -218,8 +218,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   the blocks that are gone (`make_again/4`).
   """
   @spec again(Ops.t(), Ops.t(), Ground.t()) :: {Ops.t(), [Ops.uid()]}
-  def again(%Ops{} = state, %Ops{} = base, %Ground{} = ground),
-    do: ground.ops |> written(state, base) |> make_again(unsaved(state, [], base, ground), state)
+  def again(%Ops{} = state, %Ops{} = base, %Ground{} = ground) do
+    {again, gone} = ground.ops |> written(state, base) |> make_again(unsaved(state, [], base, ground), state)
+    {Ops.keep_bins(again, state), gone}
+  end
 
   @doc "`ops`, of rows that were just written, with what `state`, built on `base`, knows and they do not say."
   @spec written(Ops.t(), Ops.t(), Ops.t()) :: Ops.t()

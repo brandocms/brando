@@ -1462,10 +1462,17 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
     %{removed_rows: removed_rows} = keep_removed_rows(%{carried | row_order: rows.row_order}, state, old_base)
 
-    bins = Map.merge(carried.bins, Map.reject(state.bins, fn {uid, _} -> known?(carried, uid) end))
-    carried = carry_authors(%{carried | removed_rows: removed_rows, bins: bins}, state, new_base)
+    carried = carry_authors(keep_bins(%{carried | removed_rows: removed_rows}, state), state, new_base)
     {carry_row_bins(carried, held, lists), Enum.reverse(conflicts)}
   end
+
+  @doc """
+  `state` with what `was` has of the blocks that somebody took out, for whoever brings them
+  back, and for the ones who had work in them (`taken_out/1`).
+  """
+  @spec keep_bins(t(), t()) :: t()
+  def keep_bins(%__MODULE__{} = state, %__MODULE__{bins: bins}),
+    do: %{state | bins: Map.merge(state.bins, Map.reject(bins, fn {uid, _} -> known?(state, uid) end))}
 
   # Rows somebody else has written are without the ones that are gone from them
   defp carry_row_bins(carried, held, :carried) do
