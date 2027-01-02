@@ -269,7 +269,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     state = %{state | sources: Map.merge(named, state.sources)}
     name = &Map.get(state.sources, &1, &1)
     own = if state.synced?, do: Map.new(new, &{name.(&1), &1}), else: %{}
-    taken = for {stored, :persisted} <- state.statuses, new = own[name.(stored)], into: %{}, do: {stored, new}
+
+    # Not one that the new one is in by now: it would go with that
+    taken =
+      for {stored, :persisted} <- state.statuses,
+          new = own[name.(stored)],
+          new not in descendants(state, stored),
+          into: %{},
+          do: {stored, new}
+
     state = Enum.reduce(taken, state, &put_children(&2, &1, taken))
     Enum.reduce(taken, state, fn {stored, _new}, state -> carry_apply(state, {:delete, stored}) end)
   end
@@ -286,6 +294,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
     state
   end
+
+  @doc "Whether a block that is stored has the `name` (`sources`)."
+  @spec stored?(t(), String.t()) :: boolean()
+  def stored?(%__MODULE__{sources: sources, statuses: statuses}, name),
+    do: Enum.any?(statuses, fn {uid, status} -> status == :persisted and Map.get(sources, uid, uid) == name end)
 
   # A block's lists of rows, and the field that names one. A row has its name from
   # when it is made, whatever ID it gets.
@@ -1442,7 +1455,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
     acc = state |> moved_children(old_base) |> Enum.reduce(acc, &carry_move(&1, &2, state))
     # A deletion takes what is in a block with it, and not what was moved out before
-    acc = Enum.reduce(state.deleted, acc, &carry_delete/2)
+    acc = state.deleted |> Enum.reject(&nobodys?(state, &1, :removed)) |> Enum.reduce(acc, &carry_delete/2)
 
     {carried, conflicts} = acc
     carried = carry_order(carried, state, old_base, new_base)
@@ -1468,11 +1481,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
       | row_bins: Map.merge(held.row_bins, carried.row_bins, fn _uid, one, other -> Map.merge(one, other) end)
     }
 
+  # That a new block took the place of a stored one (`put_sources/2`) is done again with the
+  # block, on the rows there are then
+  defp nobodys?(state, uid, part), do: state.synced? and not is_map_key(marks(state, uid), part)
+
   # Persisted blocks the editors moved to another parent.
   defp moved_children(state, old_base) do
     state.parents
     |> Enum.filter(fn {uid, parent} ->
-      state.statuses[uid] == :persisted and Map.has_key?(old_base.statuses, uid) and old_base.parents[uid] != parent
+      state.statuses[uid] == :persisted and Map.has_key?(old_base.statuses, uid) and old_base.parents[uid] != parent and
+        not nobodys?(state, uid, :place)
     end)
     |> Enum.map(&elem(&1, 0))
     |> Enum.sort_by(&depth(state, &1))
@@ -1816,6 +1834,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
     carried.child_order
     |> Map.keys()
+    # In one in a stored one's place they are as that has them (`put_children/3`)
+    |> Enum.reject(&(carried.synced? and carried.statuses[&1] == :inserted))
     |> Enum.reduce(carried, fn parent, acc ->
       current = Map.get(acc.child_order, parent, [])
 
@@ -1836,8 +1856,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # order of the blocks both sides know, the other writer's order wins and the
   # editors' new blocks follow the neighbour they were put after. If the
   # editors moved blocks themselves, their order wins and the other writer's
-  # new blocks follow their neighbour in the new rows. What neither has, as what
-  # a block in a stored one's place got from that, follows its own.
+  # new blocks follow their neighbour in the new rows.
   defp merged_order(present, editor, old, new) do
     present_set = MapSet.new(present)
     shared = Enum.filter(old, &(&1 in editor and &1 in new))
@@ -1847,15 +1866,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
     base = Enum.filter(primary, &MapSet.member?(present_set, &1))
 
-    for list <- [secondary, present],
-        {uid, index} <- Enum.with_index(list),
-        MapSet.member?(present_set, uid),
-        reduce: base do
-      acc ->
-        anchor = list |> Enum.take(index) |> Enum.reverse() |> Enum.find(&(&1 in acc))
-        at = if anchor, do: Enum.find_index(acc, &(&1 == anchor)) + 1, else: 0
-        if uid in acc, do: acc, else: List.insert_at(acc, at, uid)
-    end
+    secondary
+    |> Enum.with_index()
+    |> Enum.reject(fn {uid, _} -> uid in base or not MapSet.member?(present_set, uid) end)
+    |> Enum.reduce(base, fn {uid, index}, acc ->
+      anchor = secondary |> Enum.take(index) |> Enum.reverse() |> Enum.find(&(&1 in acc))
+
+      case anchor do
+        nil -> [uid | acc]
+        anchor -> List.insert_at(acc, Enum.find_index(acc, &(&1 == anchor)) + 1, uid)
+      end
+    end)
+    |> then(&(&1 ++ Enum.reject(present, fn uid -> uid in &1 end)))
   end
 
   ## Fields

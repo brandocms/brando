@@ -1112,32 +1112,77 @@ defmodule BrandoAdmin.TranslationFormTest do
     end
 
     # Only the child with somebody's work in it comes back, in a shell of its container
-    test "a container that comes back in a working copy has what the stored one has beside", %{conn: conn} = c do
-      c = pair(c, &add_container(c, &1, ["Første barn", "Andre barn", "Tredje barn"]))
-      %{entry_blocks: [_, %{block: %{children: [_, second, _]}} = container]} = translation = load(c.target.id)
+    for closed? <- [false, true] do
+      @tag closed?: closed?
+      test "a container that comes back in a working copy has what the stored one has beside (closed: #{closed?})",
+           %{conn: conn} = c do
+        c = pair(c, &add_container(c, &1, ["Første barn", "Andre barn", "Tredje barn"]))
+        %{entry_blocks: [_, %{block: %{children: [_, second, _]}} = container]} = translation = load(c.target.id)
+        {:ok, %{revision: number}} = Brando.Revisions.create_revision(translation, c.current_user, false)
+        address = copy_address(c, number)
+        {copy, _html} = live_form(conn, address, "article_form")
+        type_in_child(copy, second.uid, "Second child")
+        if c.closed?, do: end_session(copy)
+
+        drop_block(container)
+        c.target.id |> load() |> Brando.EditSession.sync_saved()
+        if not c.closed?, do: settle(copy)
+        resync(c)
+        {_other, other_conn} = other_conn()
+        bob = open(other_conn, c.target.id)
+        save_and_stay(bob)
+        assert [_, %{block: %{children: [first, _, third]}}] = load(c.target.id).entry_blocks
+        type_in_child(bob, first.uid, "First child")
+        type_in_child(bob, third.uid, "Third child")
+        save_and_stay(bob)
+        copy = if c.closed?, do: conn |> live_form(address, "article_form") |> elem(0), else: copy
+        settle(copy)
+        shown = copy |> render() |> form_params("#child_block_form-#{first.uid}")
+        assert get_in(shown, ~w(child_block refs 0 data data text)) == "First child"
+        save(copy)
+
+        saved = load(c.target.id)
+        assert child_texts(saved) == ["First child", "Second child", "Third child"]
+        assert block_ids(saved) == block_ids(translation)
+      end
+    end
+
+    test "two working copies that bring one block back and are saved at once have it once", %{conn: conn} = c do
+      c = pair(c, &TranslationFixtures.add_block(&1, c.module, c.current_user, "Andre avsnitt", 1))
+      %{entry_blocks: [_, second]} = translation = load(c.target.id)
       {:ok, %{revision: number}} = Brando.Revisions.create_revision(translation, c.current_user, false)
-      {copy, _html} = live_form(conn, copy_address(c, number), "article_form")
-      type_in_child(copy, second.uid, "Second child")
+      drop_block(second)
+      {other, other_conn} = other_conn()
+      @endpoint.subscribe("user:#{other.id}")
 
-      drop_block(container)
-      c.target.id |> load() |> Brando.EditSession.sync_saved()
-      settle(copy)
-      resync(c)
-      {_other, other_conn} = other_conn()
-      bob = open(other_conn, c.target.id)
-      save_and_stay(bob)
-      assert [_, %{block: %{children: [first, _, third]}}] = load(c.target.id).entry_blocks
-      type_in_child(bob, first.uid, "First child")
-      type_in_child(bob, third.uid, "Third child")
-      save_and_stay(bob)
-      settle(copy)
-      shown = copy |> render() |> form_params("#child_block_form-#{first.uid}")
-      assert get_in(shown, ~w(child_block refs 0 data data text)) == "First child"
-      save(copy)
+      [ann, bob] =
+        for {conn, text} <- [{conn, "Ann's"}, {other_conn, "Bob's"}] do
+          {copy, _html} = live_form(conn, copy_address(c, number), "article_form")
+          [_, own] = shown_uids(copy)
+          Brando.EditSessionEditors.type(copy, own, text)
+          push_save(copy, "article_form", %{"stay" => true})
+          assert_push_event(copy, "b:submit", %{token: token})
+          {copy, token}
+        end
 
+      # Bob's page writes before it hears of Ann's save
+      {bob, token} = bob
+      form = bob |> render() |> form_params("#article_form_form") |> Plug.Conn.Query.encode()
+      cid = cid_of(bob, "#article_form-el")
+      value = %{"form" => form, "token" => token}
+      payload = %{"type" => "hook", "event" => "save_form", "value" => value, "cid" => cid}
+      :sys.suspend(bob.pid)
+      send(bob.pid, %Phoenix.Socket.Message{topic: "lv:" <> bob.id, event: "event", payload: payload})
+      {ann, token} = ann
+      push_save(ann, "article_form", %{"token" => token})
+      settle(ann)
+      :sys.resume(bob.pid)
+      assert_receive %Phoenix.Socket.Broadcast{event: "toast", payload: %{payload: "Another change" <> _}}
+      assert texts(load(c.target.id)) == ["Første avsnitt", "Ann's"]
+
+      save_and_stay(bob)
       saved = load(c.target.id)
-      assert child_texts(saved) == ["First child", "Second child", "Third child"]
-      assert block_ids(saved) == block_ids(translation)
+      assert {texts(saved), block_ids(saved)} == {["Første avsnitt", "Bob's"], block_ids(translation)}
     end
 
     defp copy_address(c, number),
