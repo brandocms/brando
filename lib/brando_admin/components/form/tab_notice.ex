@@ -73,6 +73,26 @@ defmodule BrandoAdmin.Components.Form.TabNotice do
     """
   end
 
+  attr :id, :string, required: true
+  attr :type, :atom, required: true, doc: "the entry's schema"
+
+  @doc "Says that the form is closed: its editor may not change the entry any more (`BrandoAdmin.Authorization.closed?/0`)."
+  def closed(assigns) do
+    ~H"""
+    <div id={@id} class="tab-notice tab-notice--banner tab-notice--stays" role="alert" data-testid="closed-notice">
+      <p class="tab-notice-text">
+        <Brando.HTML.Icon.icon name="lock" class="tab-notice-icon" />
+        <span>
+          <strong>{gettext("You can no longer change this %{type}.", type: type(@type))}</strong>
+          {gettext("Copy what you need.")}
+        </span>
+      </p>
+    </div>
+    """
+  end
+
+  defp type(schema), do: schema |> Brando.Blueprint.get_singular() |> String.downcase()
+
   defp opened(%{other: %{opened_at: at}}) when is_integer(at), do: at |> DateTime.from_unix!() |> Dates.clock()
   defp opened(_access), do: ""
 

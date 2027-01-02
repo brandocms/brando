@@ -174,6 +174,8 @@ defmodule BrandoAdmin.Components.Form do
      |> assign(:tab_access, Tabs.current())
      |> assign(:tab_editing?, Tabs.editing?())
      |> assign(:tab_release, nil)
+     # Its editor may not change the entry any more (`BrandoAdmin.Authorization.closed?/0`)
+     |> assign(:closed?, false)
      # What a page that is back brings, until the blocks are there
      |> assign(:returned, nil)
      |> assign(:page_token, nil)
@@ -385,6 +387,9 @@ defmodule BrandoAdmin.Components.Form do
   # (`@read_only_events`), its block fields send no ops, uploads finishing
   # there are not attached (`LiveView.Form.Hooks`), and what its page typed
   # offline goes to a draft the editing tab offers (`keep_typing_apart/2`).
+
+  def update(%{event: "closed"}, socket),
+    do: {:ok, socket |> tell_block_fields_access(false) |> assign(closed?: true, tab_editing?: false)}
 
   # This tab's mode changed. A tab that came to edit takes what the other tab's page
   # had typed and not sent (`handover`). The rest is in the session already.
@@ -4516,6 +4521,7 @@ defmodule BrandoAdmin.Components.Form do
           />
 
           <.live_component
+            :if={!@closed?}
             module={DraftRecoveryComponent}
             id={DraftRecoveryComponent.id(@id)}
             dom_id={"#{@id}-draft-recovery"}
@@ -4625,6 +4631,7 @@ defmodule BrandoAdmin.Components.Form do
                 read_generation={@read_generation}
               />
               <.live_component
+                :if={!@closed?}
                 module={DraftRecoveryComponent}
                 id={DraftRecoveryComponent.status_id(@id)}
                 dom_id={"#{@id}-save-state"}
@@ -4728,6 +4735,8 @@ defmodule BrandoAdmin.Components.Form do
               </div>
             </div>
           </div>
+
+          <TabNotice.closed :if={@closed?} id={"#{@id}-closed"} type={@schema} />
 
           <.live_component
             :if={@layout == :entry}
