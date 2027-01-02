@@ -6797,6 +6797,9 @@ defmodule BrandoAdmin.Components.Form do
       |> Brando.Utils.set_action()
       |> Brando.Trait.run_trait_before_save_callbacks(schema, current_user)
       |> lock_rows(socket, superuser?)
+      # A stamp an earlier save of this editor's gave way to a colleague's reads
+      # as the browser's old form, and the cast has dropped it (`drop_echoes/4`)
+      |> Brando.Trait.Creator.stamp_if_edited(schema, current_user)
 
     singular = schema.__naming__().singular
     context = schema.__modules__().context
