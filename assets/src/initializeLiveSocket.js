@@ -170,8 +170,9 @@ function patchGlobalSet(from, to) {
 }
 
 // LiveView 1.2.17 and 1.2.18 give an input that was answered before its form its loading
-// state back, and nothing takes it away again: after a save it can stay read-only. The
-// release after 1.2.18 has that mended (phoenix_live_view#4552), and this goes with it.
+// state back, and nothing takes it away again: after a save it can stay read-only. It is
+// mended in phoenix_live_view#4552. Delete with the release after 1.2.18: "an input that is
+// answered before its form is done loading" (publish-input.spec.js) passes without it then.
 const LOADING = ['data-phx-ref-loading', 'data-phx-readonly', 'data-phx-disabled', 'data-phx-disable-with-restore']
 function keepAnswered(from, to) {
   if (!to.hasAttribute('data-phx-ref-loading') || from.hasAttribute('data-phx-ref-loading') || !from.hasAttribute('data-phx-ref-lock')) return
