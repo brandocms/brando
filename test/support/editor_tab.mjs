@@ -44,6 +44,7 @@ const rowOf = rows => rows.reduce((around, attrs) =>
 
 function drawForm(form, { attrs, inputs }) {
   Object.assign(form, { attrs, dataset: dataset(attrs) })
+  const values = new Map()
   const drawn = inputs.map(({ value, ...input }) => {
     const known = form.elements.find(({ element, type }) => element === input.element && type === input.type)
     const element = known || { form, isConnected: true, dataset: {}, dispatchEvent() {} }
@@ -51,8 +52,7 @@ function drawForm(form, { attrs, inputs }) {
       matches: () => TEXTS.includes(input.type),
       classList: { contains: name => name === 'tiptap-text' && input.rich },
     })
-    // A rich text's input is hidden, and drawn by its editor
-    if (element !== focused) drawInput(element, value)
+    values.set(element, value)
     return Object.assign(element, {
       hasAttribute: name => name === 'phx-change' && input.own,
       closest(selector) {
@@ -64,6 +64,11 @@ function drawForm(form, { attrs, inputs }) {
   for (const input of form.elements) if (!drawn.includes(input)) input.isConnected = false
   form.elements = drawn
   form.elements.namedItem = name => drawn.find(input => input.name === name) || null
+  // A rich text's input is hidden, and drawn by its editor. A page that is back keeps what it
+  // has until the server has answered (`Presence/pendingInputs.js`).
+  for (const [element, value] of values) {
+    if (element !== focused && !recovery?.unheard(element)) drawInput(element, value)
+  }
 }
 
 // LiveView goes on with an element of the same ID

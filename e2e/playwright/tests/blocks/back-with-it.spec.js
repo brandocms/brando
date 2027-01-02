@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { caretTo, entrySaved, syncLV, routeLiveSocket, dropConnection, restoreConnection, workStored } from '../../utils'
+import { allowConnection, caretTo, entrySaved, syncLV, routeLiveSocket, dropConnection, restoreConnection, workStored } from '../../utils'
 import { editorOf, quoteRows } from '../../test-support/richTextRows'
 
 // The server stops while somebody writes, as it does with each deploy: what they had
@@ -23,14 +23,16 @@ test.describe('A page that is back from a server that stopped', () => {
     })
     return open({ schema: 'E2eProject.SyncTest.Article', id, url: `/admin/sync_test/articles/update/${id}` }, pages)
   }
+  // `lines` are the pages' connections
   const open = async (entry, pages) => {
+    const lines = []
     for (const page of pages) {
-      await routeLiveSocket(page)
+      lines.push(await routeLiveSocket(page))
       await page.clock.install()
       await page.goto(entry.url)
       await syncLV(page)
     }
-    return entry
+    return { ...entry, lines }
   }
 
   const headings = page => page.locator('.header-block textarea')
@@ -57,15 +59,18 @@ test.describe('A page that is back from a server that stopped', () => {
     const held = input && new DOMParser().parseFromString(input.value, 'text/html').body.textContent.trim()
     return !input || held === text ? text : `${text} (in the input: ${held})`
   })
-  const write = async (page, { of, enter = page => of(page).click() }, text) => {
+  const goTo = async (page, { of, enter = page => of(page).click() }) => {
     await enter(page)
     await page.keyboard.press(caretTo.end)
+  }
+  const write = async (page, field, text) => {
+    await goTo(page, field)
     await page.keyboard.type(text)
   }
 
   const stop = async (entry, ...pages) => {
     for (const page of pages) await dropConnection(page)
-    await post(pages[0], '/e2e/drafts/stop-session', entry)
+    await post(pages[0], '/e2e/drafts/stop-session', { schema: entry.schema, id: entry.id })
   }
   // Within the 30s after which LiveView loads a page anew for a push that had no answer
   const start = async (...pages) => {
@@ -133,6 +138,169 @@ test.describe('A page that is back from a server that stopped', () => {
     await syncLV(page)
     await expect.poll(texts).toEqual(all)
   })
+
+  // What was typed just before the line went has arrived, but the page hasn't heard so
+  for (const [name, field] of Object.entries(fields)) {
+    test(`${name} shows what a colleague has made of it since`, async ({ page: ann, secondUserPage: bo }) => {
+      const entry = await field.open(ann, bo)
+      const saved = await textOf(field.of(ann))
+      const both = async text => {
+        for (const page of [ann, bo]) await expect.poll(() => textOf(field.of(page))).toBe(text)
+      }
+      await goTo(ann, field)
+      await syncLV(ann)
+      entry.lines[0].deafen()
+      await ann.keyboard.type(' [Ann]')
+      await both(`${saved} [Ann]`)
+      await dropConnection(ann)
+      await expect(bo.locator('.field-locked')).toHaveCount(0)
+      await write(bo, field, ' [Bo]')
+      await workStored(bo)
+      // In a field one sees one's own until one leaves it
+      await bo.evaluate(() => document.activeElement.blur())
+      await start(ann)
+      await both(`${saved} [Ann] [Bo]`)
+      await ann.keyboard.press(caretTo.end)
+      await ann.keyboard.type('!')
+      await both(`${saved} [Ann] [Bo]!`)
+      await save(ann)
+      await ann.goto(entry.url)
+      await syncLV(ann)
+      await both(`${saved} [Ann] [Bo]!`)
+    })
+  }
+
+  test.describe('a number, a choice, a date and a colour', () => {
+    const openRow = async (...pages) => {
+      const row = { title: 'Row', sequence: 0, status: 'published', amount: 1, kind: 'exhibition', size: 's', starts_on: '2027-01-01', color: '#112233', featured: false, confirmed: false }
+      const { id } = await post(pages[0], '/__e2e/db/factory', {
+        schema: 'E2eProject.Projects.Client', creator_id: 1, fields: ['id'],
+        attributes: { name: 'Harbour', slug: 'harbour', language: 'en', status: 'published', inline_rows: [row] },
+      })
+      const entry = await open({ schema: 'E2eProject.Projects.Client', id, url: `/admin/projects/clients/update/${id}` }, pages)
+      for (const page of pages) await showRow(page)
+      return entry
+    }
+    const showRow = async page => {
+      await page.getByRole('button', { name: 'Inline fields' }).click()
+      await syncLV(page)
+    }
+    const rowOf = page => page.locator('.subform--table .subform-entry')
+    // As the form sends them, and the faces of the date and the colour
+    const shown = page => rowOf(page).evaluate(row => {
+      const input = name => row.querySelector(`[name$="[${name}]"]:not([type=hidden])`) ?? row.querySelector(`[name$="[${name}]"]`)
+      const data = new FormData(input('title').form)
+      const sent = name => data.getAll(input(name).name).at(-1)
+      const values = Object.fromEntries(['amount', 'size', 'starts_on', 'color', 'featured', 'confirmed'].map(name => [name, sent(name)]))
+      const [day, month] = input('starts_on')._flatpickr.altInput.value.split('/')
+      return { ...values, date: `${day}.${month}`, hex: row.querySelector('.color-hex').textContent.trim() }
+    })
+    const choose = async (page, { amount, size, day, color, on }) => {
+      const row = rowOf(page)
+      await row.locator('input[name$="[amount]"]').fill(amount)
+      await row.locator(`input[name$="[size]"][value="${size}"]`).evaluate(input => input.click())
+      await row.locator('input[name$="[starts_on]"]').evaluate((input, day) => input._flatpickr.setDate(`2027-02-${day}`, true), day)
+      for (const name of ['featured', 'confirmed']) {
+        await row.locator(`input[type=checkbox][name$="[${name}]"]`).evaluate((input, on) => { if (input.checked !== on) input.click() }, on)
+      }
+      await row.locator('.circle-and-hex').click()
+      await row.locator('.picker_editor input').fill(color)
+      await row.locator('.picker_done button').click()
+      await expect(row.locator('.color-hex')).toHaveText(color)
+    }
+    const as = ({ amount, size, day, color, on }) =>
+      ({ amount, size, starts_on: `2027-02-${day}`, color, featured: `${on}`, confirmed: `${on}`, date: `${day}.02`, hex: color })
+    const anns = { amount: '5', size: 'm', day: '05', color: '#5d6b2f', on: true }
+
+    for (const [when, bos] of [
+      ['a colleague has changed since the page sent them', { amount: '7', size: 'l', day: '07', color: '#aa3322', on: false }],
+      // A checkbox has two ways to go, and both go the same
+      ['a colleague has changed too in the gap', { amount: '7', size: 'l', day: '07', color: '#aa3322', on: true }],
+    ]) {
+      test(`show what ${when}`, async ({ page: ann, secondUserPage: bo }) => {
+        const entry = await openRow(ann, bo)
+        const both = async choices => {
+          for (const page of [ann, bo]) await expect.poll(() => shown(page)).toEqual(as(choices))
+        }
+        if (when.includes('sent')) {
+          entry.lines[0].deafen()
+          await choose(ann, anns)
+          await expect.poll(() => shown(bo)).toEqual(as(anns))
+          await dropConnection(ann)
+          // LiveView leaves its class on the date's input, which it doesn't draw: `syncLV` would
+          // wait for that
+          await rowOf(ann).locator('.phx-change-loading').evaluateAll(inputs => inputs.forEach(input => input.classList.remove('phx-change-loading')))
+          await choose(bo, bos)
+        } else {
+          await dropConnection(ann)
+          await choose(ann, anns)
+          await choose(bo, bos)
+        }
+        await workStored(bo)
+        expect(await shown(ann)).toEqual(as(anns))
+        await start(ann)
+        await both(bos)
+        // She goes on in another field, and saves
+        await rowOf(ann).locator('input[name$="[title]"]').fill('Row by Ann')
+        await save(ann)
+        await ann.goto(entry.url)
+        await syncLV(ann)
+        await showRow(ann)
+        await both(bos)
+      })
+    }
+  })
+
+  // The page is back, and the server is slow: first with the answer to what the page sent,
+  // then with the text that they share
+  for (const [same, of] of [['two texts', 'a heading in a block'], ['one rich text', 'a rich text in a block']]) {
+    for (const [waits, from] of [['for the answer', 'b:recovery'], ['for the shared text', '"snapshot"']]) {
+      test(`what is typed while the page waits ${waits} is there for both, who write in ${same}`, async ({ page: ann, secondUserPage: bo }) => {
+        const flag = async is => expect((await ann.request.post(`/e2e/collaborative-text/${is}`)).ok()).toBe(true)
+        await flag('on')
+        try {
+          const entry = await openPage(ann, bo)
+          const [text, other] = [fields['a rich text in a block'], fields[of]]
+          // Without the names beside the others' carets
+          const shown = (page, field) => field.of(page).evaluate(el => {
+            const copy = el.cloneNode(true)
+            copy.querySelectorAll?.('.collaboration-carets__caret').forEach(caret => caret.remove())
+            return el.value ?? copy.textContent
+          })
+          await write(ann, text, ' [before]')
+          await expect.poll(() => shown(bo, text)).toContain('[before]')
+          await goTo(bo, other)
+          await stop(entry, ann)
+          await ann.keyboard.type(' [in the gap]')
+          const waits = entry.lines[0].holdFrom(from)
+          await ann.clock.runFor(15000)
+          allowConnection(ann)
+          await waits
+          await ann.keyboard.type(' [waiting]')
+          await bo.keyboard.type(' [Bo]')
+          await expect.poll(() => shown(bo, other)).toContain('[Bo]')
+          entry.lines[0].release()
+          await ann.keyboard.type(' [after]')
+          const all = async page => {
+            for (const typed of text === other ? ['[before]', '[waiting] [after]'] : ['[before] [in the gap] [waiting] [after]']) {
+              await expect.poll(() => shown(page, text)).toContain(typed)
+            }
+            await expect.poll(() => shown(page, other)).toContain('[Bo]')
+          }
+          for (const page of [ann, bo]) await all(page)
+          // What was written in the gap in a text that a colleague is in by then isn't put in
+          // there: it is offered
+          if (text === other) await expect(ann.getByTestId('draft-notice')).toBeVisible()
+          await save(ann)
+          await ann.goto(entry.url)
+          await syncLV(ann)
+          await all(ann)
+        } finally {
+          await flag('off')
+        }
+      })
+    }
+  }
 
   for (const shared of ['off', 'on']) {
     test(`two who write see all of both, with shared typing ${shared}`, async ({ page: ann, secondUserPage: bo }) => {

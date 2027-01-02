@@ -182,8 +182,9 @@ const dropConnection = async page => {
 }
 
 // Let LiveSocket's retries through again (see `dropConnection`).
+const allowConnection = page => { liveConnection(page).refused = false }
 const restoreConnection = async page => {
-  liveConnection(page).refused = false
+  allowConnection(page)
   await syncLV(page, 30000)
 }
 
@@ -451,6 +452,7 @@ module.exports = {
   workStored,
   routeLiveSocket,
   dropConnection,
+  allowConnection,
   restoreConnection,
   dragAndDrop,
   toggleLivePreview,
