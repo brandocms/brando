@@ -22,7 +22,7 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
   use BrandoAdmin, :component
   use Gettext, backend: Brando.Gettext
 
-  import Ecto.Changeset, only: [apply_changes: 1, get_assoc: 2]
+  import Ecto.Changeset, only: [apply_changes: 1, get_assoc: 2, traverse_errors: 2]
 
   alias BrandoAdmin.Components.FilePicker
   alias BrandoAdmin.Components.Form.Agents
@@ -137,6 +137,15 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
 
   @doc "Tells the editor's LiveView the save failed with `reason`. Returns the socket."
   def save_failed(socket, reason), do: tap(socket, fn _ -> notify({:save_failed, reason}) end)
+
+  @doc "Tells the editor's LiveView how a save went, by the context's answer to it. Returns the socket."
+  def stored(socket, {:ok, entry}), do: saved(socket, entry)
+  def stored(socket, {:error, {:source_controlled, _paths}}), do: save_failed(socket, :source_controlled)
+
+  def stored(socket, {:error, %Ecto.Changeset{} = changeset}),
+    do: save_failed(socket, {:invalid, changeset |> traverse_errors(& &1) |> Map.keys()})
+
+  def stored(socket, {:error, reason}), do: save_failed(socket, reason)
 
   @doc """
   A colleague has deleted blocks the sidebar can be about, or one is back. What its editor
