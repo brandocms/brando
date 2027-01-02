@@ -1633,7 +1633,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     told = Map.merge(%{field: assigns.block_field, uids: uids, by: by, text?: work != []}, to_copy_from(socket, block))
 
     cond do
-      copy?(socket) ->
+      copy?(socket) and assigns.tab_editing? != false ->
         if block.more?, do: put_back_now(socket, uid, before), else: socket
 
       told[:state] == :saved ->

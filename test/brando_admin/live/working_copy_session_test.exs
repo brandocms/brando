@@ -766,6 +766,26 @@ defmodule BrandoAdmin.WorkingCopySessionTest do
     assert Enum.sort(texts) == ["<p>By Ann</p>", "<p>By Cid</p>"]
   end
 
+  # It is put back there and then by the tab that edits, and there is none
+  test "a copy in a tab that only shows it is asked about a block that was taken out once it edits", c do
+    kill_live(c.a)
+    c = opened(%{c | a: in_tab(c, "ann")})
+    type(c.a, "two", "<p>By Ann</p>")
+    shows = in_tab(c, "ann-2", address(c.a))
+    await(fn -> shown_text(shows, "two") == "<p>By Ann</p>" end)
+    kill_live(c.a)
+    changed(c, :deleted)
+    await(fn -> not has_element?(shows, "#entry_block_form-two") end)
+    settle(shows)
+    refute form_assigns(shows).tab_editing?
+    refute has_element?(shows, "[data-testid=taken-out]")
+
+    shows |> element(~s([data-testid="tab-notice"] button[phx-click="brando_tab_claim"])) |> render_click()
+    await(fn -> form_assigns(shows).tab_editing? end)
+    shows |> element("[data-testid=taken-out] button", "Put it back") |> render_click()
+    await(fn -> brought_back(shows) == ["<p>By Ann</p>"] end)
+  end
+
   defp brought_back(view) do
     forms = view |> render() |> Floki.parse_document!() |> Floki.attribute("form[id^='entry_block_form-']", "id")
     Enum.sort(for "entry_block_form-" <> uid <- forms, uid not in ~w(one two three), do: shown_text(view, uid))
