@@ -54,6 +54,7 @@ defmodule BrandoAdmin.Components.Form.Block do
   alias Brando.Tracing
   alias Brando.Utils
   alias Brando.Villain.Blocks.GalleryObjectOverride
+  alias Brando.Villain.StoredMedia
   alias BrandoAdmin.Components.Assets.MediaField
   alias BrandoAdmin.Components.Form.Block.Events
   alias BrandoAdmin.Components.Form.Block.LiquidPreview
@@ -185,10 +186,13 @@ defmodule BrandoAdmin.Components.Form.Block do
   def update(%{event: "update_block_var"} = params, socket) do
     %{var_key: var_key, var_type: var_type, data: data} = params
 
-    socket
-    |> update_changeset_data_block_var(var_key, var_type, data, params[:var_index])
-    |> update_liquex_block_var(var_key, var_type, data)
-    |> then(&{:ok, &1})
+    socket =
+      socket
+      |> update_changeset_data_block_var(var_key, var_type, data)
+      |> update_liquex_block_var(var_key, var_type, data)
+
+    # Its pictures are others, and its id is the same: nothing in the form says so
+    {:ok, if(var_type == :gallery, do: maybe_reload_or_update_live_preview(socket, true, false), else: socket)}
   end
 
   def update(%{event: "update_table_media", row_key: row_key, var_key: var_key, field: fk, value: id}, socket) do
@@ -929,27 +933,24 @@ defmodule BrandoAdmin.Components.Form.Block do
 
   defp maybe_push_remount(socket, _msg), do: socket
 
-  def update_changeset_data_block_var(socket, var_key, type, data, index \\ nil)
-
-  def update_changeset_data_block_var(socket, var_key, type, data, index)
+  def update_changeset_data_block_var(socket, var_key, type, data)
       when type in [:file, :image, :video, :gallery] do
     # Write the foreign key (:file_id / :image_id) — the field the input renders
     # from (extract_value/2) and the changeset persists. The payload has no :type
     # key, so `Map.get(data, :type)` would always write nil and reset the var.
     fk = :"#{type}_id"
-    control = if is_integer(index), do: {var_key, index}, else: var_key
 
     socket
-    |> update_var_in_changeset(%{key: var_key, index: index}, fk, Map.get(data, fk))
-    |> assign(:owned_var_media, Map.put(socket.assigns[:owned_var_media] || %{}, control, fk))
+    |> update_var_in_changeset(var_key, fk, Map.get(data, fk))
+    |> assign(:owned_var_media, Map.put(socket.assigns[:owned_var_media] || %{}, var_key, fk))
   end
 
-  def update_changeset_data_block_var(socket, var_key, :link, data, index) do
+  def update_changeset_data_block_var(socket, var_key, :link, data) do
     identifier = Map.get(data, :identifier)
-    update_var_in_changeset(socket, %{key: var_key, index: index}, :identifier, identifier)
+    update_var_in_changeset(socket, var_key, :identifier, identifier)
   end
 
-  def update_changeset_data_block_var(socket, _, _, _, _), do: socket
+  def update_changeset_data_block_var(socket, _, _, _), do: socket
 
   # The commit must land in the changeset's CHANGES (nested put_assoc), not in
   # changeset.data — a data write renders correctly (hidden inputs pick it up)
@@ -976,22 +977,16 @@ defmodule BrandoAdmin.Components.Form.Block do
     rows = TableRows.entries(block)
 
     with {index, _key} <- TableRows.find(rows, row_key),
-         %Changeset{} = row <- put_var_change(Enum.at(rows, index), %{key: var_key, index: nil}, field, value),
+         %Changeset{} = row <- put_var_change(Enum.at(rows, index), var_key, field, value),
          do: Changeset.put_assoc(block, :table_rows, List.replace_at(rows, index, row))
   end
 
-  defp put_var_change(owner, %{key: var_key, index: position}, data_key, data_value) do
+  defp put_var_change(owner, var_key, data_key, data_value) do
     # Reuse pending var changesets when present — flattening them via get_field
     # would demote other in-flight var edits from changes to data and lose them.
     vars = SubformHelpers.current_entries(owner, :vars)
-    # A module can have two controls with the same key. The form's index
-    # distinguishes them. Older callbacks and table cells only name the key.
-    at_position = is_integer(position) && Enum.at(vars, position)
 
-    index =
-      if at_position && Changeset.get_field(at_position, :key) == var_key,
-        do: position,
-        else: Enum.find_index(vars, &(Changeset.get_field(&1, :key) == var_key))
+    index = Enum.find_index(vars, &(Changeset.get_field(&1, :key) == var_key))
 
     if index do
       Changeset.put_assoc(owner, :vars, List.update_at(vars, index, &put_var_value(&1, data_key, data_value)))
@@ -2472,92 +2467,8 @@ defmodule BrandoAdmin.Components.Form.Block do
     |> Brando.Utils.apply_changes_recursively()
     |> reset_empty_vars(has_vars?, is_root)
     |> reset_table_rows(has_table_rows?, is_root)
-    |> ensure_gallery_associations_loaded(is_root)
-    |> Brando.Villain.render_block(entry, skip_children: true, annotate_blocks: true)
-  end
-
-  # Ensure gallery objects have their image/video associations loaded for live preview
-  # This only modifies the struct for rendering - never touches the persistence changeset
-  defp ensure_gallery_associations_loaded(block, true) do
-    case get_in(block, [Access.key(:block), Access.key(:refs)]) do
-      nil ->
-        block
-
-      %Ecto.Association.NotLoaded{} ->
-        block
-
-      refs when is_list(refs) ->
-        put_in(block, [Access.key(:block), Access.key(:refs)], load_galleries_in_refs(refs))
-
-      _ ->
-        block
-    end
-  end
-
-  defp ensure_gallery_associations_loaded(block, false) do
-    case Map.get(block, :refs) do
-      nil -> block
-      %Ecto.Association.NotLoaded{} -> block
-      refs when is_list(refs) -> Map.put(block, :refs, load_galleries_in_refs(refs))
-      _ -> block
-    end
-  end
-
-  defp load_galleries_in_refs(refs) do
-    Enum.map(refs, fn ref ->
-      case Map.get(ref, :gallery) do
-        nil -> ref
-        %Ecto.Association.NotLoaded{} -> ref
-        gallery -> Map.put(ref, :gallery, load_gallery_objects(gallery))
-      end
-    end)
-  end
-
-  defp load_gallery_objects(gallery) do
-    case Map.get(gallery, :gallery_objects) do
-      nil -> gallery
-      %Ecto.Association.NotLoaded{} -> gallery
-      objects when is_list(objects) -> Map.put(gallery, :gallery_objects, Enum.map(objects, &load_media/1))
-      _ -> gallery
-    end
-  end
-
-  defp load_media(obj) do
-    obj
-    |> maybe_load_image()
-    |> maybe_load_video()
-  end
-
-  defp maybe_load_image(obj) do
-    case {Map.get(obj, :image_id), Map.get(obj, :image)} do
-      {nil, _} ->
-        obj
-
-      {_, %{id: _}} ->
-        obj
-
-      {image_id, _} ->
-        case Brando.Images.get_image(image_id) do
-          {:ok, image} -> Map.put(obj, :image, image)
-          _ -> obj
-        end
-    end
-  end
-
-  defp maybe_load_video(obj) do
-    case {Map.get(obj, :video_id), Map.get(obj, :video)} do
-      {nil, _} ->
-        obj
-
-      {_, %{id: _}} ->
-        obj
-
-      {video_id, _} ->
-        case Brando.Videos.get_video(video_id) do
-          {:ok, video} -> Map.put(obj, :video, video)
-          _ -> obj
-        end
-    end
+    |> StoredMedia.known()
+    |> Brando.Villain.render_block(StoredMedia.known(entry), skip_children: true, annotate_blocks: true)
   end
 
   defp maybe_update_rendered_at(%Changeset{changes: %{rendered_html: _}} = changeset) do

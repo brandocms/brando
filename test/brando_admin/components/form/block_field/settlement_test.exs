@@ -319,9 +319,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
       assert {[], _state} = after_save(ops, rows, there.("By Ann", "by-cat", nil), stored, stored)
     end
 
-    # They have no other name than their ids, which the move gives them new ones of
-    test "has what a context left out of two variables with one key, and of a gallery's pictures" do
-      vars = for id <- [1, 2], do: %Var{id: id, key: "photo", type: :image}
+    test "has what a context left out of a variable, and of a gallery's pictures" do
+      vars = for {id, key} <- [{1, "cover"}, {2, "photo"}], do: %Var{id: id, key: key, type: :image}
       gallery = %Gallery{id: 9, gallery_objects: for(id <- [1, 2], do: %GalleryObject{id: id, image_id: id * 10})}
       ref = %Ref{id: 5, uid: "x-ref", name: "gallery", gallery_id: 9, gallery: gallery}
       rows = [entry_block("a", 1, children: [block("x", 50, vars: vars, refs: [ref])]), entry_block("b", 2)]
@@ -332,16 +331,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
         "config"
       ]
 
-      twins = for id <- [1, 2], do: %{"id" => id, "key" => "photo", "twin_id" => "#{id}"}
-
       ops = [
-        {{:set_field, "x", [{:at, "vars", {"twin_id", "2"}, twins}, "image_id"], 7, nil}, by(:ann, 1)},
+        {{:set_field, "x",
+          [{:at, "vars", {"key", "photo"}, [%{"id" => 1, "key" => "cover"}, %{"id" => 2, "key" => "photo"}]}, "image_id"],
+          7, nil}, by(:ann, 1)},
         {{:set_field, "x", [{:at, "refs", {"uid", "x-ref"}, [%{"id" => 5, "uid" => "x-ref"}]} | object],
           %{"alt" => "Ann"}, nil}, by(:ann, 2)},
         {{:move_to_parent, "x", "b", :end}, by(:bob)}
       ]
 
-      picked = [%Var{key: "photo", type: :image}, %Var{key: "photo", type: :image, image_id: 7}]
+      picked = [%Var{key: "cover", type: :image}, %Var{key: "photo", type: :image, image_id: 7}]
       objects = [%GalleryObject{image_id: 10}, %GalleryObject{image_id: 20, config: %{"alt" => "Ann"}}]
       changed = %{ref | id: nil, gallery_id: nil, gallery: %Gallery{gallery_objects: objects}}
       asked = [entry_block("a", 1), entry_block("b", 2, children: [block("x", nil, vars: picked, refs: [changed])])]

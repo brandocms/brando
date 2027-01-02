@@ -32,6 +32,10 @@ replacement per block field (`BrandoAdmin.Components.Form.FrontendEditor`,
 - Assign values and rendered HTML have separate caches. Updating HTML alone
   does not refresh an assign. Trace `reassign_on_change` through scalar and
   nested-field update paths, and invalidate affected keys before rendering.
+- Images, videos, files, linked entries and a variable's gallery can change
+  under the same ID while the entry is open. Draw the editor's blocks through
+  `Brando.Villain.StoredMedia`: `read/1` for a save or a whole render,
+  `known/1` for the block that is drawn with each letter typed.
 - A new template or newly introduced frontend behavior may need `reload`, not
   an HTML morph. Keep the preview key when reloading so existing block-channel
   subscriptions remain valid. Device viewport controls and template targets

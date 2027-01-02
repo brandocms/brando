@@ -42,6 +42,7 @@ defmodule BrandoAdmin.Components.Form do
   alias Brando.Blueprint.Sensitive
   alias Brando.Content.BlockIdentity
   alias Brando.Content.Blocks
+  alias Brando.Content.VarGuard
   alias Brando.Drafts.Restore
   alias Brando.EditSession
   alias Brando.EntryDocument
@@ -49,6 +50,7 @@ defmodule BrandoAdmin.Components.Form do
   alias Brando.LivePreview
   alias Brando.Tracing
   alias Brando.Villain
+  alias Brando.Villain.StoredMedia
   alias BrandoAdmin.Alert
   alias BrandoAdmin.Components.Assets.ProviderVideoUpload
   alias BrandoAdmin.Components.Button
@@ -674,7 +676,7 @@ defmodule BrandoAdmin.Components.Form do
         |> Brando.Utils.apply_changes_recursively()
         |> Map.merge(socket.assigns.updated_entry_assocs)
 
-      html = render_preview_root(root, entry, socket.assigns.frontend_edit)
+      html = render_preview_root(StoredMedia.known(root), StoredMedia.known(entry), socket.assigns.frontend_edit)
       update(%{event: "update_live_preview_block", rendered_html: html, uid: uid, has_children?: false}, socket)
     end
   end
@@ -1686,9 +1688,18 @@ defmodule BrandoAdmin.Components.Form do
       |> Map.put(:with_deleted, true)
 
     case apply(source.context, :"get_#{source.singular}", [query_params]) do
-      {:ok, entry} -> {:ok, entry}
+      {:ok, entry} -> {:ok, with_named_vars(entry)}
       {:error, _err} -> :not_found
     end
+  end
+
+  # The blocks as the edit session reads them (`EditSession.saved_rows/3`)
+  defp with_named_vars(%schema{} = entry) do
+    fields = if function_exported?(schema, :__blocks_fields__, 0), do: schema.__blocks_fields__(), else: []
+
+    for %{name: name} <- fields,
+        reduce: entry,
+        do: (entry -> Map.update!(entry, :"entry_#{name}", &VarGuard.name_stored/1))
   end
 
   def handle_async(:open_copy, {:ok, path}, socket), do: {:noreply, push_navigate(socket, to: path)}
@@ -9218,11 +9229,11 @@ defmodule BrandoAdmin.Components.Form do
     # publishes a pending entry); blocks that load the entry itself
     # (`get_entry`) show it with that status
     changeset = Brando.Publisher.maybe_override_status(changeset)
-    entry = changeset |> build_entry_for_blocks(block_map) |> with_stored_fields(changeset)
+    entry = changeset |> build_entry_for_blocks(block_map) |> with_stored_fields(changeset) |> StoredMedia.read()
 
     block_map
     |> Enum.map(fn {name, _schema, _entry_blocks, _opts} ->
-      {name, changeset |> get_assoc(:"entry_#{name}") |> Brando.Utils.apply_changes_recursively()}
+      {name, changeset |> get_assoc(:"entry_#{name}") |> Brando.Utils.apply_changes_recursively() |> StoredMedia.read()}
     end)
     |> Blocks.render_field_blocks(entry)
     |> case do
