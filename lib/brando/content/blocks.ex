@@ -2074,15 +2074,10 @@ defmodule Brando.Content.Blocks do
         preload: [:vars, refs: Ref.preloads()]
       })
 
-    {:ok, blocks} =
-      Content.list_blocks(%{
-        filter: %{module_id: module_id},
-        preload: [:vars, refs: Ref.preloads()]
-      })
+    block_ids = list_block_ids_using_module(module_id)
+    Tracing.set_attributes(%{"brando.block_count": length(block_ids)})
 
-    Tracing.set_attributes(%{"brando.block_count": length(blocks)})
-
-    sync_loaded_blocks(blocks, module)
+    sync_blocks_to(block_ids, module)
   end
 
   @doc """
@@ -2251,14 +2246,13 @@ defmodule Brando.Content.Blocks do
   defp sync_source(module_id, :shared),
     do: Brando.Content.SharedLibrary.get_for_current_tenant(:module, module_id, :shared)
 
+  # The blocks are read once they are locked: another save can be giving one of them the
+  # variable this one would add.
   defp sync_blocks_to(block_ids, module) do
-    {:ok, blocks} =
-      Content.list_blocks(%{
-        filter: %{ids: block_ids},
-        preload: [:vars, refs: Ref.preloads()]
-      })
-
-    sync_loaded_blocks(blocks, module)
+    locked = from(b in Block, where: b.id in ^block_ids, order_by: b.id, lock: "FOR UPDATE")
+    blocks = from(b in locked, preload: [:vars, refs: ^Ref.preloads()])
+    {:ok, synced} = Repo.transaction(fn -> blocks |> Repo.all() |> sync_loaded_blocks(module) end)
+    synced
   end
 
   # A template change can require a render even when Repo.update has nothing to write.
@@ -2347,7 +2341,9 @@ defmodule Brando.Content.Blocks do
   # The written blocks as they are saved now, by id
   defp saved_rows(blocks) do
     ids = Enum.map(blocks, & &1.data.id)
-    stamps = Repo.all(from(b in Block, where: b.id in ^ids, select: {b.id, b.module_version}))
+    # Locked for the same reason as in `sync_blocks_to/2`
+    locked = from(b in Block, where: b.id in ^ids, order_by: b.id, lock: "FOR UPDATE")
+    stamps = Repo.all(from(b in locked, select: {b.id, b.module_version}))
     refs = Repo.all(from(r in Ref, where: r.block_id in ^ids, order_by: [asc: :sequence, asc: :id]))
     vars = Repo.all(from(v in Var, where: v.block_id in ^ids, order_by: [asc: :sequence, asc: :id]))
     refs = Enum.group_by(refs, & &1.block_id)
@@ -2484,10 +2480,10 @@ defmodule Brando.Content.Blocks do
   defp put_data_edits(%Changeset{data: %Ref{data: saved}} = ref, edits),
     do: Changeset.put_change(ref, :data, %{saved | data: struct(saved.data, edits)})
 
-  # A module save migrates every block that uses it, one write at a time and
-  # outside a transaction. A block that fails keeps its old data and its old
-  # `module_version`, so it stays behind the module and shows up in
-  # `list_stale_block_ids/2` — a visible queue rather than silent mixed state.
+  # A module save migrates every block that uses it, one write at a time. A
+  # block that fails keeps its old data and its old `module_version`, so it
+  # stays behind the module and shows up in `list_stale_block_ids/2` — a
+  # visible queue rather than silent mixed state.
   defp log_failed_sync(block, module, changeset, acc) do
     require Logger
 
