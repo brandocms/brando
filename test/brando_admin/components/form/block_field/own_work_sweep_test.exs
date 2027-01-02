@@ -2070,6 +2070,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
         entry = Map.put(Repo.get!(Page, c.page.id), :entry_blocks, there.rows)
         changeset = entry |> Changeset.change() |> Changeset.put_assoc(:entry_blocks, changesets(there, carried))
         if changeset.valid?, do: Repo.update!(changeset)
+
         Repo.rollback(for who <- state.accounts, lost <- lost_elsewhere(before, after_it, who, gone), do: lost)
       end)
 
@@ -2078,7 +2079,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
 
   # Somebody else has stored the same blocks and rows, as another working copy of a revision
   # does that brings them back, with some of it changed. What is in them by the same name is
-  # the other side of a merge: what an editor has in them is theirs still.
+  # the other side of a merge: what an editor has in them is theirs still. And it is theirs
+  # to have back when the entry loses them again.
   defp stored_by_another_problems(c, state) do
     edit = fn n, ops ->
       op = draw(c, %{state | ops: ops}, :rand.uniform(12), "another #{n}")
@@ -2086,15 +2088,33 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       if match?({:ok, _}, made), do: elem(made, 1), else: ops
     end
 
-    for [_ | _] = rows <- [store(c, Enum.reduce(1..8, state.ops, edit))],
-        there = %{c | rows: rows},
-        {again, _gone} = Settlement.again(state.ops, state.base, Ground.stored(rows)),
-        {stored, now} = {leaves(there, Ops.from_entry_blocks(rows)), leaves(there, again)},
-        not_told_apart = not_told_apart(c, rows, state.was),
-        {part, _who} <- state.owners,
+    case store(c, Enum.reduce(1..40, state.ops, edit)) do
+      [_ | _] = rows -> in_stored_rows_problems(c, %{c | rows: rows}, state)
+      _ -> []
+    end
+  end
+
+  defp in_stored_rows_problems(c, there, state) do
+    base = Ops.from_entry_blocks(there.rows)
+    {again, _gone} = Settlement.again(state.ops, state.base, Ground.stored(there.rows))
+    {lost, gone} = Settlement.again(again, base, Ground.stored(c.rows))
+    [stored, now, since] = [leaves(there, base), leaves(there, again), leaves(c, lost)]
+    kept = work(c, state, lost)
+    drafts = for who <- state.accounts, leaf <- kept |> stored(who) |> draft_leaves(), do: leaf
+    not_told_apart = not_told_apart(c, there.rows, state.was)
+
+    for {part, _who} <- state.owners,
         part not in not_told_apart and Enum.all?([state.was, stored], &has_rows?(&1, part)),
-        now[part] != state.was[part] and not entry_of_url?(part, now),
-        do: "stored by another, #{inspect(part)} is #{inspect(now[part])}, not #{inspect(state.was[part])}"
+        was = state.was[part],
+        # What the other write has stored of it was saved, and is nobody's since. A block that
+        # is gone is brought back whole.
+        {what, is} <- [
+          {"is", now[part]},
+          {"is, once gone again,",
+           if(elem(part, 0) in gone or stored[part] == was or {part, was} in drafts, do: was, else: since[part])}
+        ],
+        is != was and not entry_of_url?(part, now),
+        do: "stored by another, #{inspect(part)} #{what} #{inspect(is)}, not #{inspect(was)}"
   end
 
   defp moved_and_typed_in(c, state, uid, move) do

@@ -457,8 +457,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     pending = for {part, operations} <- marks, is_list(part), not settled?.(uid, part, operations), do: part
     pending? = fn part -> part in pending or Enum.any?(pending, &Authors.under?(part, &1)) end
     added = state |> dropped(uid, marks, trees) |> Map.reject(fn {part, by} -> settled?.(uid, part, by) end)
-    marks |> Map.filter(fn {part, _operations} -> pending?.(part) end) |> Map.merge(added)
+    marks |> Map.filter(fn {part, _by} -> pending?.(part) and not stored_row?(trees, uid, part) end) |> Map.merge(added)
   end
+
+  # A row that somebody added and another write has stored
+  defp stored_row?(%{asked: _}, _uid, _part), do: false
+
+  defp stored_row?(%{there: there}, uid, part),
+    do: is_tuple(List.last(part)) and Ops.fetch_part(there[uid], part) != :error
 
   # A block or a row that is gone has no field to put anything in. They are named, and the
   # work in them is brought back as any is that another write removed the block or the
@@ -525,12 +531,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
         do: {address, operations}
   end
 
-  # Another write has stored the block they added. What it came with is theirs still
+  # Another write has stored what they added. It isn't theirs to add again, and what it came
+  # with is a change of theirs to what is stored.
   defp dropped(state, uid, marks, %{there: there} = trees)
        when not is_map_key(trees, :asked) and is_map_key(there, uid) do
-    diff = if state.statuses[uid] == :inserted, do: state.diffs[uid] || %{}, else: %{}
+    diff = if uid in state.order, do: state.diffs[uid]["block"] || %{}, else: state.diffs[uid] || %{}
 
-    for leaf <- leaves(if(uid in state.order, do: diff["block"] || %{}, else: diff)),
+    for leaf <- if(state.statuses[uid] == :inserted, do: leaves(diff), else: added_leaves(marks, diff)),
+        part(diff, leaf) != part(there[uid], leaf),
         address = gone_row(leaf, there[uid]) || leaf,
         operations = Authors.operations(marks, address),
         not nobodys?(operations) and not covered?(marks, address),
@@ -672,29 +680,27 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     {key, above} = List.pop_at(list, -1)
     {:ok, rows} = Ops.fetch_part(diff, list)
     now = rows_at(stored, list)
-    added? = &is_map_key(left, above ++ [{key, Ops.row_key(&1, key)}])
 
     # Rows that can't be told apart, as two variables with one key, were set whole and are again
     if alike?(Enum.map(rows, &Ops.row_key(&1, key))) or Enum.any?(now ++ was, &(Ops.identity(&1, key) == :none)),
       do:
         if(is_map_key(left, list),
           do: rows,
-          else: now ++ Enum.filter(rows, added?)
+          else: now ++ Enum.filter(rows, &is_map_key(left, above ++ [{key, Ops.row_key(&1, key)}]))
         ),
-      else: changed_rows(rows, was, now, key, added?)
+      else: changed_rows(rows, was, now, key)
   end
 
-  defp changed_rows(rows, was, now, key, added?) do
+  defp changed_rows(rows, was, now, key) do
     # Each as it is named where it is stored now
     named = fn row -> Enum.find(now, row, &Ops.same_row?(&1, row, key)) end
     was = Enum.map(was, named)
     names = &Enum.map(&1, fn row -> Ops.identity_only(row, key) end)
 
-    # One that somebody has added is theirs whole, also when another write has stored it since
     mine =
       Enum.map(rows, fn row ->
-        name = with(%{} = saved <- Enum.find(now ++ was, &Ops.same_row?(&1, row, key)), do: Ops.identity_only(saved, key))
-        if added?.(row), do: Map.merge(row, name || %{}), else: name || row
+        saved = Enum.find(now ++ was, &Ops.same_row?(&1, row, key))
+        if saved, do: Ops.identity_only(saved, key), else: row
       end)
 
     {:list, names.(now), Ops.merge_list(names.(was), mine, names.(now), key)}

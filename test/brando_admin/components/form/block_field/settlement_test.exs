@@ -849,6 +849,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
       assert [%{"id" => 7, "vars" => [%{"value" => "New"}]}] = state.diffs["a"]["block"]["table_rows"]
       assert %{"description" => "By Ann", "anchor" => "Bob's"} = state.diffs["new"]["block"]
       assert state.statuses["new"] == :persisted
+
+      # And it is theirs to have back when that is taken out again
+      {state, ["new"]} = Settlement.again(state, Ops.from_entry_blocks(stored), Ground.stored(base))
+      assert [{:ann, "New", _marks}] = rows_out(state)
     end
 
     test "is merged field by field in a caption" do
