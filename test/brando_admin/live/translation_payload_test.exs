@@ -175,11 +175,13 @@ defmodule BrandoAdmin.TranslationPayloadTest do
       assert %{title: "About our company", css_classes: "wide"} = saved(c)
     end
 
-    test "is computed again when an open form that holds it is updated", c do
+    test "is computed again when an open form that holds it takes another save in", c do
       view = open(c.conn, c)
       corrupt(c.version)
-      Phoenix.LiveView.send_update(view.pid, BrandoAdmin.Components.Form, id: "page_form")
-      render(view)
+      in_listing(c, %{template: "wide.html"})
+      Brando.EditSession.sync_saved(saved(c))
+      settle(view)
+      assert params(view)["page"]["template"] == "wide.html"
       refute held_version(view) == to_string(c.version.id)
 
       save(view, %{"title" => "About us"})

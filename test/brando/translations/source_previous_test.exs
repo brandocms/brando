@@ -165,7 +165,7 @@ defmodule Brando.Translations.SourcePreviousTest do
       |> Article.changeset(%{title: "New title"}, c.user)
       |> SyncTest.update_article(c.user, editor_review: true)
 
-    {:ok, _} = Translations.target_saved(Article, c.target.id, %{version_id: loaded.id, acknowledged: []})
+    {:ok, _} = Translations.target_saved(Article, c.target.id, %{version_id: loaded.id, typed: %{"title" => loaded.id}})
 
     # Still to review against "Nyere tittel", but "Tittel" is no longer what
     # the translation was written from

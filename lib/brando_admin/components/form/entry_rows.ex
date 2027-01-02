@@ -53,8 +53,16 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   The entry is about to be read. What a save had settled by then is in the
   entry, or something else has been written over it (`Rows.context/4`).
   """
-  def read_at(socket),
-    do: if(lists(socket) == %{}, do: socket, else: put_state(socket, %{state(socket) | read_at: Rows.now()}))
+  def read_at(socket) do
+    now = Rows.now()
+    put_state(socket, %{state(socket) | read_at: now, fields_read_at: now})
+  end
+
+  @doc "The same, for its rows alone. What its other fields have is as old as it was."
+  def rows_read_at(socket), do: put_state(socket, %{state(socket) | read_at: Rows.now()})
+
+  @doc "Whether `held`, the session's register of an ordinary field, says something since that was read (`Rows.newer?/2`)."
+  def newer?(socket, held), do: Rows.newer?(%Rows{read_at: state(socket).fields_read_at}, held)
 
   @doc "The rows as the form has them now. `registers` narrows the session's (a save's)."
   def context(socket, opts \\ []) do
@@ -178,7 +186,8 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   @doc """
   The rows a form opens with beside the stored ones: a new entry's default
   rows, a pending version of a translation. No editor made them, so they are
-  in nobody's session. `names` is the same for every form that loads them.
+  in nobody's session. `names` is the same for every form that loads them:
+  `{:version, id}` for a pending version's.
   """
   def open_with(socket, %Changeset{} = changeset, names) do
     if lists(socket) == %{} do
@@ -188,9 +197,30 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
       ctx = context(socket, registers: %{})
       shown = Rows.snapshot(Changeset.change(ctx.entry), lists(socket), ctx.names)
       edits = Changes.changeset(ctx, changeset, shown, source: :default, names: names)
-      layer = apply_edits(%{}, edits, client(socket), 0)
+      # A new entry's are as if this editor had made them: nobody else has the entry
+      client = if match?({:version, _id}, names), do: %{client(socket) | user_id: nil}, else: client(socket)
+      layer = apply_edits(%{}, edits, client, 0)
       put_state(socket, %{Rows.keep_records(ctx.state, changeset, lists(socket)) | layer: layer})
     end
+  end
+
+  @doc """
+  The rows that a form with the state `before` had from a pending version become this
+  editor's work, as the translation follows its source no more. Not where somebody has
+  changed them and nobody has saved that, or something else is stored since.
+  """
+  def keep_version(socket, %Rows{layer: layer}) do
+    read = read(socket, socket.assigns.entry)
+    held = context(socket).registers
+
+    edits =
+      for {{_kind, list, row, _name} = key, %{value: value, initial: initial}} <- layer,
+          is_nil(held[key]) or not Rows.newer?(state(socket), held[key]),
+          stored = Brando.EditSession.Text.stored(read, key),
+          stored == initial or (stored == :unloaded and is_map_key(layer, Registers.member(list, row))),
+          do: Entry.unless_changed(%{key: key, value: value, initial: initial, source: :action, identity: nil}, held[key])
+
+    submit(socket, edits)
   end
 
   @doc """
@@ -687,6 +717,37 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
          true <- Recovery.shown?(ctx, list, row) and Grants.access(ctx.grants, key) == :write,
          do: {:ok, held[:value]},
          else: (_ -> :error)
+  end
+
+  @doc """
+  The register of a value in a row, by what `Brando.Translations.Sync` names the row: its uid,
+  or a variable's key. Nil when the form has no such row, and for a variable's media.
+  """
+  def leaf(socket, list, name, column) do
+    case named(socket, list, name, column) do
+      {list, row, column} when column != nil -> Registers.leaf(list, row, column)
+      _ -> nil
+    end
+  end
+
+  @doc """
+  The input of what is named the same way, as the notices have it (`TypedOver`): the row, for a
+  variable's media. Nil when the form has no such row.
+  """
+  def input(%{assigns: %{singular: singular}} = socket, list, name, column) do
+    with {[list], row, column} <- named(socket, list, name, column),
+         do: %{name: "#{singular}[#{list}][]" <> if(column, do: "[#{column}]", else: ""), row: row}
+  end
+
+  defp named(socket, list, name, column) do
+    ctx = context(socket)
+    list = [String.to_existing_atom(list)]
+    var? = Rows.spec(ctx, list).schema == Var
+    column = if var?, do: Map.get(%{"url" => "value", "media" => nil}, column, column), else: column
+    row? = &(to_string(Rows.value(ctx, list, &1, if(var?, do: :key, else: :uid))) == name)
+
+    with {row, _stored} <- Enum.find(Rows.rows(ctx, list), row?),
+         do: {list, row, column && String.to_existing_atom(column)}
   end
 
   @doc "The register of the input at `address`, a row's. Nil when it has none."
