@@ -49,6 +49,7 @@ defmodule BrandoAdmin.Components.Form do
   alias Brando.LivePreview
   alias Brando.Tracing
   alias Brando.Villain
+  alias Brando.Villain.StoredMedia
   alias BrandoAdmin.Alert
   alias BrandoAdmin.Components.Assets.ProviderVideoUpload
   alias BrandoAdmin.Components.Button
@@ -674,7 +675,7 @@ defmodule BrandoAdmin.Components.Form do
         |> Brando.Utils.apply_changes_recursively()
         |> Map.merge(socket.assigns.updated_entry_assocs)
 
-      html = render_preview_root(root, entry, socket.assigns.frontend_edit)
+      html = render_preview_root(StoredMedia.known(root), StoredMedia.known(entry), socket.assigns.frontend_edit)
       update(%{event: "update_live_preview_block", rendered_html: html, uid: uid, has_children?: false}, socket)
     end
   end
@@ -9218,11 +9219,11 @@ defmodule BrandoAdmin.Components.Form do
     # publishes a pending entry); blocks that load the entry itself
     # (`get_entry`) show it with that status
     changeset = Brando.Publisher.maybe_override_status(changeset)
-    entry = changeset |> build_entry_for_blocks(block_map) |> with_stored_fields(changeset)
+    entry = changeset |> build_entry_for_blocks(block_map) |> with_stored_fields(changeset) |> StoredMedia.read()
 
     block_map
     |> Enum.map(fn {name, _schema, _entry_blocks, _opts} ->
-      {name, changeset |> get_assoc(:"entry_#{name}") |> Brando.Utils.apply_changes_recursively()}
+      {name, changeset |> get_assoc(:"entry_#{name}") |> Brando.Utils.apply_changes_recursively() |> StoredMedia.read()}
     end)
     |> Blocks.render_field_blocks(entry)
     |> case do
