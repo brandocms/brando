@@ -456,7 +456,11 @@ defmodule Brando.Content.Module do
   @doc "What is wrong with `vars` when two of them have one key, or nil."
   def repeated_key_problem(vars) do
     keys = for %{key: key} when is_binary(key) <- vars, do: key
-    with [key | _] <- keys -- Enum.uniq(keys), do: repeated_key_message(key), else: ([] -> nil)
+
+    case keys -- Enum.uniq(keys) do
+      [key | _] -> repeated_key_message(key)
+      [] -> nil
+    end
   end
 
   defp repeated_key_message(key),

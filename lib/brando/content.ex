@@ -1386,11 +1386,12 @@ defmodule Brando.Content do
   table template with two vars of one key is refused, with a message, and none
   of `modules` is imported.
   """
-  def import_modules(modules, user) do
-    Brando.Authorization.Boundary.run(user, :create, Module, fn user ->
-      with :ok <- refuse_repeated_keys(modules),
-           do: Brando.Repo.transaction(fn -> Enum.map(modules, &do_import_module_with_children(&1, user)) end)
-    end)
+  def import_modules(modules, user),
+    do: Brando.Authorization.Boundary.run(user, :create, Module, &do_import_modules(modules, &1))
+
+  defp do_import_modules(modules, user) do
+    with :ok <- refuse_repeated_keys(modules),
+         do: Brando.Repo.transaction(fn -> Enum.map(modules, &do_import_module_with_children(&1, user)) end)
   end
 
   defp refuse_repeated_keys(modules) do

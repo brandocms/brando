@@ -309,7 +309,10 @@ defmodule Brando.EntryDocument do
   # Of the variables with one key the last one prints, and keeps it
   defp name_repeated_keys(%schema{vars: [_, _ | _] = vars} = record) when schema in [Block, TableRow] do
     keys = Enum.map(vars, & &1.key)
-    if Enum.uniq(keys) == keys, do: record, else: %{record | vars: List.foldr(vars, [], &with_own_key(&1, &2, keys))}
+
+    if Enum.uniq(keys) == keys,
+      do: record,
+      else: %{record | vars: vars |> Enum.reverse() |> Enum.reduce([], &with_own_key(&1, &2, keys))}
   end
 
   defp name_repeated_keys(record), do: record

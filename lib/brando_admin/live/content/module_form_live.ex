@@ -582,9 +582,7 @@ defmodule BrandoAdmin.Content.ModuleFormLive do
         Logger.error(inspect(changeset, pretty: true))
         Logger.error(inspect(changeset.errors, pretty: true))
         Logger.error(inspect(traversed_errors, pretty: true))
-        # The key's input is in a closed dialog
-        repeated = Brando.Content.Module.repeated_key_problem(Changeset.get_field(changeset, :vars) || [])
-        send(self(), {:toast, repeated || gettext("Could not save module. Check the highlighted fields.")})
+        send(self(), {:toast, refusal(changeset)})
 
         form = to_form(changeset, [])
 
@@ -593,6 +591,12 @@ defmodule BrandoAdmin.Content.ModuleFormLive do
         |> assign_stripped_refs()
         |> then(&{:noreply, &1})
     end
+  end
+
+  # The input of a variable's key is in a closed dialog
+  defp refusal(changeset) do
+    Brando.Content.Module.repeated_key_problem(Changeset.get_field(changeset, :vars) || []) ||
+      gettext("Could not save module. Check the highlighted fields.")
   end
 
   # Applies a layout change composed in the variable layout canvas. The canvas
