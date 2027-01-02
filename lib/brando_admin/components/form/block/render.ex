@@ -2422,16 +2422,6 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
   defp text_type_label(type) when type in [:lede, "lede"], do: gettext("Lede")
   defp text_type_label(type), do: type
 
-  # The ref's own placeholder, when its module sets one, replaces the editor's
-  # generic "Write something…".
-  defp text_labels(placeholder) do
-    labels = BrandoAdmin.Components.Form.Input.RichTextLabels.labels()
-
-    labels
-    |> then(&if(placeholder in [nil, ""], do: &1, else: Map.put(&1, :placeholder, placeholder)))
-    |> Jason.encode!()
-  end
-
   def text(assigns) do
     block_data_cs = Block.get_block_data_changeset(assigns.block)
 
@@ -2463,7 +2453,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
       |> assign(:extensions, extensions)
       |> assign(:styles, styles)
       |> assign(:footnotes, assigns[:footnotes_enabled] == true)
-      |> assign(:labels, text_labels(Changeset.get_field(block_data_cs, :placeholder)))
+      |> assign(:placeholder, Changeset.get_field(block_data_cs, :placeholder))
 
     ~H"""
     <Chain.inputs_for :let={text_block_data} field={@block[:data]}>
@@ -2522,18 +2512,11 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
                 data-block-uid={@uid}
                 data-tiptap-extensions={@extensions}
                 data-tiptap-styles={@styles}
-                data-tiptap-labels={@labels}
+                data-tiptap-placeholder={@placeholder}
                 data-tiptap-label={@ref_description || @ref_name || gettext("Text")}
                 data-footnotes={@footnotes && "true"}
                 data-footnote-ref={@ref_name}
                 phx-hook="Brando.TipTap"
-                data-footnote-labels={
-                  Jason.encode!(%{
-                    add: gettext("Add footnote"),
-                    edit: gettext("Edit footnote"),
-                    numbered: gettext("Edit footnote %{number}", number: "%{number}")
-                  })
-                }
                 data-tiptap-type="block"
                 data-tiptap-ai={to_string(@ai_enabled?)}
                 data-name="TipTap"

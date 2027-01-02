@@ -56,6 +56,8 @@
     data-work-done={gettext("Done")}
     data-work-failed={gettext("Failed")}
     data-work-timed-out={gettext("Stopped reporting progress")}
+    data-tiptap-labels={@current_user && Jason.encode!(RichTextLabels.labels())}
+    data-footnote-labels={@current_user && Jason.encode!(RichTextLabels.footnotes())}
   >
     <div class="fader" id="fader">
       <script>
