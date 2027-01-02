@@ -46,9 +46,9 @@ defmodule Brando.Content.VarGuard do
     restore? = Keyword.get(opts, :restore, false)
     copy? = Keyword.get(opts, :copy, false)
     saved = loaded(block, :vars)
-    new_vars? = new_var?(params["vars"], saved)
+    new_vars? = new_var?(params["vars"], saved, restore?)
     saved_cells = block |> loaded(:table_rows) |> Enum.flat_map(&loaded(&1, :vars))
-    new_cells? = params["table_rows"] |> rows() |> Enum.any?(&new_var?(param(&1, "vars"), saved_cells))
+    new_cells? = params["table_rows"] |> rows() |> Enum.any?(&new_var?(param(&1, "vars"), saved_cells, restore?))
     module = if new_vars? or new_cells?, do: module(changeset)
 
     %{
@@ -103,7 +103,8 @@ defmodule Brando.Content.VarGuard do
   an editor sent), or is `:refused` without one. Restoring a revision (`restore?`) brings a var the module no longer
   defines back as it was: History is how a leftover dropped by
   `Brando.Content.StaleBlocks` returns, it renders nowhere, and revisions only
-  hold what a guarded save or the server wrote. With `definitions` `nil`, for a
+  hold what a guarded save or the server wrote. A saved var it has under another key, which
+  `StaleBlocks` has moved since, is as new under that one. With `definitions` `nil`, for a
   caller that has none to give, a new var is cast as it comes.
   """
   @spec hold(term(), map(), map() | nil) :: {term(), [atom()]} | :refused
@@ -129,21 +130,25 @@ defmodule Brando.Content.VarGuard do
   defp hold_saved(var, attrs, definitions) do
     held = [:type, :key, :options]
     var = Changeset.change(var)
+    by_key = (definitions && definitions.by_key) || %{}
+    key = param(attrs, "key")
 
-    case reset?(attrs) && definitions && definitions.by_key[var.data.key] do
-      %{type: type, options: options, value: value} ->
-        values = [Map.get(attrs, "value", var.data.value), value]
-        value = Enum.find(values, &fits?(%{type: type, options: options || [], value: &1}))
+    cond do
+      definitions && definitions.restore? && key not in [nil, var.data.key] ->
+        if definition = by_key[key], do: {define(var, definition), [:type, :options]}, else: {var, []}
 
-        var =
-          var |> Changeset.put_change(:type, type) |> put_options(options || []) |> Changeset.put_change(:value, value)
+      definition = reset?(attrs) && by_key[var.data.key] ->
+        values = [Map.get(attrs, "value", var.data.value), definition.value]
+        fits? = &fits?(%{type: definition.type, options: definition.options || [], value: &1})
+        {var |> define(definition) |> Changeset.put_change(:value, Enum.find(values, fits?)), [:value | held]}
 
-        {var, [:value | held]}
-
-      _ ->
+      true ->
         {var, held}
     end
   end
+
+  defp define(var, definition),
+    do: var |> Changeset.put_change(:type, definition.type) |> put_options(definition.options || [])
 
   defp reset?(attrs), do: match?(%{"reset" => true}, attrs)
 
@@ -277,7 +282,7 @@ defmodule Brando.Content.VarGuard do
   # unless the value goes.
   defp hold_to(var, definition) do
     retyped? = definition.type != Changeset.get_field(var, :type)
-    var = var |> Changeset.put_change(:type, definition.type) |> put_options(definition.options || [])
+    var = define(var, definition)
 
     var =
       if not retyped? and value_fits?(var) do
@@ -362,10 +367,11 @@ defmodule Brando.Content.VarGuard do
 
   # An id the owner does not have (a restored revision's row, since deleted)
   # is a new row as well. An unsaved var the owner already holds (a child block
-  # casts over its applied state) has no id to compare with. One that is reset is as new.
-  defp new_var?(vars, saved) do
-    ids = for %{id: id} when not is_nil(id) <- saved, into: MapSet.new(), do: to_string(id)
-    vars |> rows() |> Enum.any?(&(reset?(&1) or to_string(param(&1, "id")) not in ids))
+  # casts over its applied state) has no id to compare with. One that is reset is as new,
+  # and so is one that a revision has under another key.
+  defp new_var?(vars, saved, restore?) do
+    saved = for %{id: id} = var when not is_nil(id) <- saved, into: MapSet.new(), do: {to_string(id), restore? && var.key}
+    vars |> rows() |> Enum.any?(&(reset?(&1) or {to_string(param(&1, "id")), restore? && param(&1, "key")} not in saved))
   end
 
   defp loaded(owner, relation) do
