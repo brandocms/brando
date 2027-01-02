@@ -299,6 +299,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   @spec name(t(), uid()) :: String.t()
   def name(%__MODULE__{sources: sources}, uid), do: Map.get(sources, uid, uid)
 
+  @doc "The name of the block that `op` puts back as a new one: it says whose work that holds."
+  @spec puts_back(op()) :: String.t() | nil
+  def puts_back({:insert, uid, _at, %{"block" => block}, _authors}), do: source(block, uid)
+  def puts_back({:insert_child, _parent, uid, _at, block, _authors}), do: source(block, uid)
+  def puts_back(_op), do: nil
+
+  defp source(%{"sync_uid" => name}, uid), do: if(name != uid, do: name)
+  defp source(_block, _uid), do: nil
+
   @doc "The blocks that are there by the `name` (`name/2`)."
   @spec called(t(), String.t()) :: [uid()]
   def called(%__MODULE__{} = state, name), do: for({uid, _status} <- state.statuses, name(state, uid) == name, do: uid)

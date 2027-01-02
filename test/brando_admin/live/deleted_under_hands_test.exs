@@ -612,6 +612,35 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
       assert state(c.article).order == ["one", uid, "three"]
     end
 
+    # Each gives it a name of its own
+    test "is there once when two who heard of it apart put it back at once", c do
+      both_see(c, "two")
+      describe(c.a, "two", "Ann's")
+      await(fn -> description(c.b, "two") == "Ann's" end)
+      hold(c.a)
+      kill_session(c.article)
+      await_joined(c.b, c.article)
+      unlink(c, "two")
+      await(fn -> has_element?(c.b, @notice) end)
+      type(c.b, "one", "<p>Bob in one</p>")
+      settle(c.b)
+      release(c.a)
+      await(fn -> has_element?(c.a, @notice) end)
+      for who <- [c.ann, c.bob], do: Brando.endpoint().subscribe("user:#{who.id}")
+      session = EditSession.whereis(EditSession.ref_for(c.article))
+      :sys.suspend(session)
+      for view <- [c.a, c.b], do: put_it_back(view)
+      :sys.resume(session)
+
+      uid = back(c)
+      for view <- [c.a, c.b], do: await(fn -> of_both?(view, uid) end)
+      assert state(c.article).order == ["one", uid, "three"]
+      flush_all()
+      for view <- [c.a, c.b], do: settle(view)
+      for view <- [c.a, c.b], do: refute(has_element?(view, "#{@notice}, #{@before}"))
+      refute_received %Phoenix.Socket.Broadcast{event: "toast"}
+    end
+
     test "leaves what was typed in it after it went on offer, when somebody else puts it back", c do
       both_see(c, "two")
       page = settle(c.b)

@@ -1146,6 +1146,7 @@ defmodule Brando.EditSession do
       cond do
         read_only?(session, pid) -> {:error, :read_only}
         Flush.taken?(session, field, op, client, stamp) -> {:error, :taken}
+        put_back?(session, field, op) -> {:error, {:duplicate_uid, hd(Ops.op_uids(op))}}
         true -> Data.apply_op(session.data, field, op, {pid, seq}, by)
       end
 
@@ -1987,6 +1988,17 @@ defmodule Brando.EditSession do
   end
 
   defp seen(data, field), do: [{data.epoch, Data.rev(data, field)} | Data.began(data, field).seen]
+
+  # One that somebody puts back is there once, whatever its new uid: two who were told of it
+  # apart have each their own. It can be there itself by then, or have been put back. Another
+  # that is stored by its name was beside it. A working copy has its own beside the entry's.
+  defp put_back?(session, field, op) do
+    state = Data.state(session.data, field)
+    name = Ops.puts_back(op)
+
+    name != nil and state != nil and not state.synced? and not copy?(elem(session.key, 2)) and
+      Enum.any?(Ops.called(state, name), &(&1 == name or state.statuses[&1] == :inserted))
+  end
 
   # Everybody's work is for a field nobody has begun on, on the rows it was made
   # on: a session that went on without the joiner can have newer from the others. A

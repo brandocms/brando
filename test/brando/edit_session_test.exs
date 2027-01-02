@@ -856,6 +856,24 @@ defmodule Brando.EditSessionTest do
       assert Data.gone(:sys.get_state(session).data, @field) == []
     end
 
+    # They were told of it apart, and each page gives it a name
+    test "a block that is put back is there once, and a copy of it is another" do
+      without_b = Ops.from_entry_blocks([entry_block("a", 1, 10, [child("a1", 11)])])
+      ref = new_ref()
+      {:ok, %{session: session}} = EditSession.join(ref, @field, {without_b, without_b}, user_id: :ann)
+      block = &%{"block" => %{"uid" => &1, "sync_uid" => "b"}}
+      authors = &%{&1 => %{inserted: [Authors.operation(:ann, :default, "ann:#{&1}")]}}
+
+      for {uid, n} <- [{"one", 1}, {"two", 2}],
+          do: EditSession.submit(session, @field, {:insert, uid, :end, block.(uid), authors.(uid)}, n)
+
+      assert_receive {:edit_session, @field, %{kind: :rejected, seq: 2, reason: {:duplicate_uid, "two"}}}
+      assert {:ok, %{state: %{order: ["a", "one"]}}} = EditSession.fetch(session, @field)
+
+      EditSession.submit(session, @field, {:insert, "three", :end, block.("three")}, 3)
+      assert {:ok, %{state: %{order: ["a", "one", "three"]}}} = EditSession.fetch(session, @field)
+    end
+
     # Follow-up: a save slower than the mark's 30 seconds rebased as a carry,
     # which showed what it had saved as unsaved changes.
     test "a slow save keeps its mark until it is done, and its saved changes are not unsaved" do
