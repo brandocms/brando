@@ -341,6 +341,63 @@ test.describe('A page that is back from a server that stopped', () => {
     }
   }
 
+  const sharing = async (page, run) => {
+    const flag = async is => expect((await page.request.post(`/e2e/collaborative-text/${is}`)).ok()).toBe(true)
+    await flag('on')
+    try { await run() } finally { await flag('off') }
+  }
+  // `write` does something while the page waits for the message that has `from`
+  const whileItWaitsFor = async (from, page, entry, write) => {
+    const waits = entry.lines[0].holdFrom(from)
+    await page.clock.runFor(15000)
+    allowConnection(page)
+    await waits
+    await write()
+    entry.lines[0].release()
+  }
+
+  // No block has a part in this save, which would wait for it
+  test('a save that is asked for before the shared text is there has what was written by then', async ({ page }) => {
+    await sharing(page, async () => {
+      const text = fields['a rich text in a row']
+      const entry = await openArticle(page)
+      await write(page, text, ' [before]')
+      await workStored(page)
+      await stop(entry, page)
+      await whileItWaitsFor('"snapshot"', page, entry, async () => {
+        await page.keyboard.type(' [waiting]')
+        await page.keyboard.press('ControlOrMeta+Shift+s')
+      })
+      await expect(page).toHaveURL(/\/admin\/sync_test\/articles$/)
+      await page.goto(entry.url)
+      await syncLV(page)
+      await expect.poll(() => textOf(text.of(page))).toBe('Second [before] [waiting]')
+    })
+  })
+
+  test('where both have written over the same before the shared text is there, hers is offered', async ({ page: ann, secondUserPage: bo }) => {
+    await sharing(ann, async () => {
+      const text = fields['a rich text in a block']
+      const entry = await openPage(ann, bo)
+      await write(ann, text, ' [before]')
+      await workStored(ann)
+      await goTo(bo, text)
+      await stop(entry, ann)
+      await ann.keyboard.type(' [in the gap]')
+      // She asks for the text after that, and it has his
+      await whileItWaitsFor('b:recovery', ann, entry, async () => {
+        for (let i = 0; i < 5; i++) await ann.keyboard.press('ArrowLeft')
+        await ann.keyboard.type('Ann')
+        await bo.keyboard.press('ControlOrMeta+a')
+        await bo.keyboard.type('All by Bo')
+        await workStored(bo)
+      })
+      for (const page of [ann, bo]) await expect(text.of(page)).toContainText('All by Bo')
+      await expect(ann.getByTestId('draft-notice')).toBeVisible()
+      await expect(text.of(ann)).not.toContainText('Ann')
+    })
+  })
+
   for (const shared of ['off', 'on']) {
     test(`two who write see all of both, with shared typing ${shared}`, async ({ page: ann, secondUserPage: bo }) => {
       const flag = async is => expect((await ann.request.post(`/e2e/collaborative-text/${is}`)).ok()).toBe(true)

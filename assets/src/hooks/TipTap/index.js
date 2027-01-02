@@ -221,7 +221,7 @@ export default app => ({
         onEditorCreated: editor => {
           this._editor = editor
           const restored = this._restoreSelection
-          const at = collaboration && last?.before != null ? this.carryOver(last) : pos => pos
+          const { at, carried } = collaboration && last?.before != null ? this.carryOver(last) : { at: pos => pos, carried: true }
           if (restored) { editor.commands.setTextSelection({ from: at(restored.from), to: at(restored.to) }); this._restoreSelection = null }
           editor.on('transaction', ({ transaction }) => {
             this._linkRange = mapRange(this._linkRange, transaction)
@@ -229,7 +229,7 @@ export default app => ({
             this._noteRanges.forEach((range, token) => this._noteRanges.set(token, mapRange(range, transaction)))
           })
           this.updateEditable()
-          onReady?.()
+          onReady?.(carried)
           queueMicrotask(() => {
             if (this._destroyed || this._editor !== editor) return
             this.updateFootnoteNumbers()
@@ -261,9 +261,9 @@ export default app => ({
   carryOver({ before, doc }) {
     const { schema, state, options, view } = this._editor
     const { tr } = state
-    const at = carryOver(createDocument(before, schema, options.parseOptions), schema.nodeFromJSON(doc), tr)
+    const carry = carryOver(createDocument(before, schema, options.parseOptions), schema.nodeFromJSON(doc), tr)
     if (tr.docChanged) view.dispatch(tr)
-    return at
+    return carry
   },
 
   // A nested RenderVar is a presentation component. Editor actions belong to

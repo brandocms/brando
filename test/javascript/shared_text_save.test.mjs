@@ -164,6 +164,56 @@ const textOf = value => {
 }
 const bound = (name, value) => [{ status: 'fulfilled', value: { reply: { name, kind: 'plain', snapshot: textOf(value) } } }]
 
+// A rich text's editor is there some time after the answer, and has what was typed in the
+// one before it. `ready` is when it is, with whether that could go in the shared text.
+const richAnswer = [{ status: 'fulfilled', value: { reply: { name: 'body', kind: 'rich', snapshot: textOf(''), value: '<p></p>', cursors: [], user: { id: 1, name: 'Ann' } } } }]
+async function richText(t) {
+  globalThis.getComputedStyle = () => ({ getPropertyValue: () => '' })
+  t.after(() => { delete globalThis.getComputedStyle })
+  const back = []
+  const page = setup(t)({ draftRecovery: { number: () => 1, sent() {}, takenBack: () => back.push('taken back'), sentBack: (_input, number) => back.push(number) } })
+  document.querySelectorAll = () => []
+  const tiptap = { whenComposed: action => action(), startEditor: t.mock.fn(), clearEditor: t.mock.fn(() => true) }
+  const field = page.open('body', tiptap)
+  await page.session.ready
+  const ready = carried => tiptap.startEditor.mock.calls.at(-1).arguments[2](carried)
+  return { ...page, back, tiptap, field, ready }
+}
+
+test('a save waits for what was typed until the editor of the shared text has it', async t => {
+  const { field, save, sent, back, ready } = await richText(t)
+  field.type('<p>Ann</p>')
+  await save({ stay: true })
+  field.answer(richAnswer)
+  await Promise.resolve()
+  assert.deepEqual([sent, back], [[], []], 'the editor is not there yet')
+  ready(true)
+  assert.deepEqual([sent, back], [[{ form: 'title=Original', stay: true }], ['taken back']])
+})
+
+test('what was typed where a colleague has changed the same goes as typing', async t => {
+  const { field, back, ready } = await richText(t)
+  field.type('<p>aXc</p>')
+  field.answer(richAnswer)
+  await Promise.resolve()
+  ready(false)
+  assert.deepEqual(back, [null])
+})
+
+test('a text that turns out not to be shared holds no save back, and what was typed in it goes as typing', async t => {
+  const { field, save, sent, notices, back, tiptap } = await richText(t)
+  field.type('<p>Ann</p>')
+  await save({ stay: true })
+  const reply = { name: 'body', unsupported: 'It has a table', value: '<table></table>' }
+  field.answer([{ status: 'fulfilled', value: { reply } }])
+  await Promise.resolve()
+  assert.deepEqual([sent, notices, back], [[], ['retry'], [null]])
+  assert.equal(field.input.value, '<table></table>')
+  assert.deepEqual(tiptap.startEditor.mock.calls.at(-1).arguments, [null, 'It has a table'])
+  await save({ stay: true })
+  assert.deepEqual(sent, [{ form: 'title=Original', stay: true }])
+})
+
 test('letters that were sent go as typing when the text is replaced, before one types on in the new one', async t => {
   const { again, draftRecovery } = holding()
   const { open, session, told, answers } = setup(t)({ draftRecovery })

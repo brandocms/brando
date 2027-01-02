@@ -46,7 +46,8 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
     })
   }
 
-  const unsent = field => (!field.binding && field.changed) || field.pendingClear
+  // Until it is joined, what is typed in a text is in nobody's but the page's
+  const unsent = field => (!field.joined && field.changed) || field.pendingClear
   const waiting = () => composing || selections.size || (epoch && (!library ||
     [...bindings.values()].some(field => unsent(field) && field.reconcile())))
   function resume() {
@@ -186,11 +187,14 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
         if (reply?.unsupported && reply.name) {
           // The saved patch arrived while the old binding owned the input.
           // Keep only the replacement's identity to follow its next reset.
-          input.value = reply.value
-          if (field.pendingClear) {
+          if (unsent(field)) {
+            field.changed = false
             field.pendingClear = null
             cancel()
+            // It goes as typing, and is on offer where the text has another
+            hook.draftRecovery?.sentBack(input, null)
           }
+          input.value = reply.value
           if (tiptap) {
             field.name = reply.name
             tiptap.startEditor(null, reply.unsupported)
@@ -201,12 +205,16 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
           return
         }
         if (!reply?.snapshot || !reply.name || reply.kind !== (tiptap ? 'rich' : 'plain')) return fallback(reply?.unsupported)
-        // What was typed before this is in the text, or was taken back
-        const joined = () => {
-          if (field.changed && !field.pushed && composing?.target !== input) hook.draftRecovery?.takenBack(input)
+        // What was typed before this is in the text, or was taken back. Where a colleague has
+        // changed the same of it (`carried`), it goes as typing.
+        const joined = (carried = true) => {
+          if (bindings.get(input) !== field) return
+          field.joined = true
+          if (!carried) hook.draftRecovery?.sentBack(input, null)
+          else if (field.changed && !field.pushed && composing?.target !== input) hook.draftRecovery?.takenBack(input)
+          resume()
         }
         if (!library.attach(field, reply, push, () => resetField(field), joined)) return fallback()
-        resume()
       })
     }
     field.connect()
@@ -298,7 +306,7 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
       field.connect()
       // Reset to default can clear a caption before its editor exists.
       // Apply that command to the bound document before releasing Save.
-      if (field.tiptap && !field.binding && e.target.value === '') {
+      if (field.tiptap && !field.joined && e.target.value === '') {
         field.pendingClear = () => {
           if (bindings.get(field.input) !== field || !field.reconcile()) return
           field.pendingClear = null

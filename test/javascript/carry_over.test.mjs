@@ -11,7 +11,7 @@ const doc = text => schema.node('doc', null, text.split('|').map(line => schema.
 const textOf = ({ content }) => content.content.map(({ textContent }) => textContent).join('|')
 
 const cases = [
-  // what both had, what was typed, what the shared one has, both
+  // what both had, what was typed, what the shared one has, both, or nothing where theirs stays
   ['nothing typed', 'one', 'one', 'one', 'one'],
   ['nothing typed, and a colleague has', 'one', 'one', 'one by Bo', 'one by Bo'],
   ['typed at the end', 'one', 'one more', 'one', 'one more'],
@@ -23,15 +23,17 @@ const cases = [
   ['a new paragraph by each', 'one|two', 'one|mine|two', 'one|two|Bo', 'one|mine|two|Bo'],
   ['taken out, and a colleague after it', 'one two', 'one', 'one two Bo', 'one Bo'],
   ['both at the same place', 'one', 'one mine', 'one Bo', 'one mine Bo'],
-  ['a colleague in what was taken out', 'one two six', 'one six', 'one twBBo six', 'one BBsix'],
-  ['both wrote over the same', 'one two six', 'one mine six', 'one BB six', 'one BBmine six'],
+  ['a colleague in what was taken out', 'one two six', 'one six', 'one twBBo six', null],
+  ['both wrote over the same', 'one two six', 'one mine six', 'one BB six', null],
+  ['typed within what a colleague wrote over', 'abc', 'aXc', 'YabcZ', null],
 ]
 
 for (const [what, before, typed, shared, both] of cases) {
   test(what, () => {
     const tr = new Transform(doc(shared))
-    const at = carryOver(doc(before), doc(typed), tr)
-    assert.equal(textOf(tr.doc), both)
+    const { at, carried } = carryOver(doc(before), doc(typed), tr)
+    assert.equal(textOf(tr.doc), both ?? shared)
+    assert.equal(carried, both !== null)
     tr.doc.check()
     if (what === 'typed at the end' || what === 'a colleague before it') {
       assert.equal(at(doc(typed).content.size - 1), tr.doc.content.size - 1, 'the cursor is after what was typed')

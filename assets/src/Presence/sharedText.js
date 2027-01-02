@@ -33,8 +33,10 @@ export function attach(field, reply, push, reset, joined = () => {}) {
     tiptap.whenComposed(() => {
       if (input.brandoText !== field) return
       input.value = reply.value
-      tiptap.startEditor(field.binding, false, field.pendingClear)
-      joined()
+      tiptap.startEditor(field.binding, false, carried => {
+        field.pendingClear?.()
+        joined(carried)
+      })
     })
   } else {
     if (field.waiting) {
