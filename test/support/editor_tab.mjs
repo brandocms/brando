@@ -64,6 +64,7 @@ function drawForm(form, { attrs, inputs }) {
     dataset: {},
     getAttribute: () => null,
     setAttribute() {},
+    removeAttribute() {},
     matches: () => TEXTS.includes(input.type),
     classList: { contains: name => name === 'tiptap-text' && input.rich },
     hasAttribute: name => name === 'phx-change' && input.own,
@@ -186,7 +187,7 @@ const commands = {
   // LiveView sends an input once more as its editor leaves it, when another has changed
   // since, unless the page stops that
   change() {
-    const sends = changed && focused?.isConnected && !recovery.apart(focused)
+    const sends = changed && focused?.isConnected && !recovery.settled(focused)
     changed = false
     return { input: sends ? { form: focused.form.attrs.id, name: focused.name, value: focused.value } : null }
   },
