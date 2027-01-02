@@ -176,7 +176,7 @@ test.describe('What is typed in a row stays in it', () => {
       await ann.getByLabel('Title', { exact: true }).focus()
       answers.release()
       await expect(rows(ann)).toHaveCount(1)
-      await ann.getByRole('button', { name: 'Review recovery copy' }).click()
+      await ann.getByRole('button', { name: 'Have a look' }).click()
       await expect(ann.getByTestId('draft-panel')).toContainText(typed)
     }
 
