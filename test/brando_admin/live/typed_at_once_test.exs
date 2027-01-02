@@ -261,6 +261,36 @@ defmodule BrandoAdmin.TypedAtOnceTest do
     end
   end
 
+  # It sets a flag beside it, or makes the caption it is in, which both of them make
+  for {titles, picture} <- [true: "with a title", false: "without a caption"] do
+    @tag titles: titles
+    test "the first alt text that two write for a picture #{picture} is the first one's", c do
+      {a, b} = editors(c)
+      alts = a.html |> Floki.parse_document!() |> Floki.attribute("#block-album [name$='[alt]']", "name")
+      [one, two | _] = for name <- alts, do: String.split(name, ["[", "]"], trim: true)
+      type = &EditorTab.type(&1, "entry_block_form-album", &2, &3, &4)
+
+      {a, b} =
+        EditorTab.late(b, fn ->
+          a = type.(a, one, "Ann 1", [])
+          EditorTab.settle(a)
+          {a, type.(b, one, "Bob 1", behind: true)}
+        end)
+
+      {a, b} = {heard(a), heard(b)}
+      await(fn -> asked?(b) end)
+      refute asked?(a)
+      assert [_kept] = kept(c, :bob) |> Enum.filter(&(&1 =~ "Bob 1"))
+
+      # One that she has written nothing for is his
+      {a, b} = {heard(a), EditorTab.late(b, fn -> type.(b, two, "Bob 2", behind: true) end) |> heard()}
+
+      for %{view: view} <- [heard(a), b],
+          text <- ["Ann 1", "Bob 2"],
+          do: await(fn -> has_element?(view, "[name$='[alt]'][value='#{text}']") end)
+    end
+  end
+
   defp use_mine(%{view: view} = tab) do
     view |> element("[data-testid=typed-over] button[data-action=use]") |> render_click()
     heard(tab)

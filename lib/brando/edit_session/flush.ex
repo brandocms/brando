@@ -31,7 +31,6 @@ defmodule Brando.EditSession.Flush do
   alias Brando.EditSession.Recovery
   alias Brando.Tenant
   alias BrandoAdmin.Components.Form.BlockField
-  alias BrandoAdmin.Components.Form.BlockField.Authors
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.TypedInput
 
@@ -337,12 +336,10 @@ defmodule Brando.EditSession.Flush do
   an editor who hasn't seen that, `{:ok, value}`. Nil when they have, or when nobody is known
   to have changed it.
   """
-  def unseen(session, field, {:set_fields, uid, [{path, value}], _}, client, stamp),
-    do: unseen(session, field, {:set_field, uid, path, value, nil}, client, stamp)
-
-  def unseen(session, field, {:set_field, uid, path, value, _rev}, %{author_id: id}, %{typed: %{"inputs" => [typed]}}) do
-    with {operation, there} when there != value <- Data.last(session.data, field, uid, Authors.address(path)),
-         [input] <- TypedInput.read(typed, nil, nil),
+  def unseen(session, field, op, %{author_id: id}, %{typed: %{"inputs" => [typed]}}) do
+    with [input] <- TypedInput.read(typed, nil, nil),
+         {uid, address, value} <- BlockField.PageInput.in_op(op, input),
+         {operation, there} when there != value <- Data.last(session.data, field, uid, address),
          held = %{value: there, operation: operation, pending?: true},
          {:by, author, _value} when author != nil <-
            Entry.changed_since(held, id, TypedInput.shown(input, nil), &TypedInput.shows?(there, &1)) do
