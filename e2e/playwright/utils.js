@@ -208,6 +208,17 @@ const caretTo = process.platform === 'darwin'
   ? { lineStart: 'Meta+ArrowLeft', lineEnd: 'Meta+ArrowRight', start: 'Meta+ArrowUp', end: 'Meta+ArrowDown' }
   : { lineStart: 'Home', lineEnd: 'End', start: 'ControlOrMeta+Home', end: 'ControlOrMeta+End' }
 
+// Presses `key` in a rich text that may not have the focus. ProseMirror puts its own caret
+// back 20 ms after it gets that, over a key it hasn't heard of by then. Nobody is so quick,
+// but a test is. Of two such timers the first is set by the focus.
+const putCaret = async (editor, key) => {
+  await editor.evaluate(el => new Promise(settled => {
+    el.focus()
+    setTimeout(settled, 20)
+  }))
+  await editor.press(key)
+}
+
 export async function dragAndDrop(page, dragLocator, dropLocator, targetPosition) {
   const dragBoundingBox = await dragLocator.boundingBox()
   const dropBoundingBox = await dropLocator.boundingBox()
@@ -458,6 +469,7 @@ const withRealMotion = page =>
 module.exports = {
   syncLV,
   caretTo,
+  putCaret,
   withRealMotion,
   awaitFieldDebounce,
   awaitBlockDebounce: awaitFieldDebounce,

@@ -2,7 +2,7 @@
 **  Toast.css
 **
 **  One stack in the bottom right corner (assets/src/Toast/index.js). It sits
-**  above the upload manager's launcher, which shares that corner.
+**  above the upload manager when that is there, as they share the corner.
 **/
 
 .toast-stack {
@@ -12,7 +12,7 @@
 
   position: fixed;
   right: 15px;
-  bottom: 64px;
+  bottom: calc(anchor(--upload-manager top, 56px) + 8px);
   z-index: 1200;
   display: flex;
   flex-direction: column;

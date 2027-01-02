@@ -26,9 +26,16 @@ export default class RichTextPreview {
       if (this.button.disabled) return
       const note = event.target.closest('.tiptap-footnote')
       if (note) openFootnote(note.dataset.footnoteUid, note.dataset.number)
-      else activate(this.content.contains(event.target) ? event : null)
+      else activate(this.isInText(event) ? event : null)
     })
     target.append(this.el)
+  }
+
+  // Not under its last line, and not on the button
+  isInText(event) {
+    const text = document.createRange()
+    text.selectNodeContents(this.content)
+    return !this.button.contains(event.target) && event.clientY <= text.getBoundingClientRect().bottom
   }
 
   update(html, labels, a11y) {

@@ -422,6 +422,11 @@ links, Back and Forward (`phx:before-navigate`), `JS.navigate` and what the serv
 that isn't stored is asked about, and a yes lets go of it. A no to the server makes the page
 connect again, as its process is gone by then.
 
+Nobody is asked on a good line: `goes` has the server store now (`brando:store`, the form's
+`store` event), and the page goes where it was last told to once the form has heard that it is
+stored. It asks at once without a line or about what is stored nowhere, as a secret, and after
+two seconds. The browser's own ways and where the server sends the page can't wait.
+
 - A server that leads the page on with what is typed in it says so first (`leads_to` in
   `b:recovery`, `lead_on/2`, `lead_to/3`): nobody is asked then. One that leaves after a
   save says that too (`Drafts.leaves/1`), and the page lets go of all that it held when it

@@ -1,5 +1,5 @@
 import { test, expect } from '../../test-support/setupAuth'
-import { caretTo, entrySaved, getPreviewFrame, syncLV, routeLiveSocket, dropConnection, restoreConnection, waitForPreviewDocument } from '../../utils'
+import { caretTo, entrySaved, getPreviewFrame, syncLV, putCaret, routeLiveSocket, dropConnection, restoreConnection, waitForPreviewDocument } from '../../utils'
 import { replies } from '../../test-support/latency'
 import { drag, quoteRows, editorOf, inputOf } from '../../test-support/richTextRows'
 import { recordFormPatches } from '../../test-support/formPatches'
@@ -249,7 +249,7 @@ test.describe('Ordered entry fields', () => {
       }
       if (phase === 'offline') await disconnect()
       await rich.focus()
-      await rich.press(caretTo.end)
+      await putCaret(rich, caretTo.end)
       if (phase === 'interrupted') socket.hold()
       await page.keyboard.insertText(' e')
       await page.keyboard.insertText('dit')
@@ -278,7 +278,7 @@ test.describe('Ordered entry fields', () => {
       await expect(rich).toHaveText(restored)
       await expect(rich).toBeFocused()
       expect(await submitted()).toBe(`<p>${restored}</p>`)
-      await rich.press(caretTo.end)
+      await putCaret(rich, caretTo.end)
       await page.keyboard.insertText('!')
       await save(page)
       expect((await storedProject(page, url)).introduction).toBe(`<p>${restored}!</p>`)
@@ -297,7 +297,7 @@ test.describe('Ordered entry fields', () => {
       const input = intro(page).locator('.tiptap-text')
       const submitted = () => input.evaluate(el => new FormData(el.form).get(el.name))
       await rich.focus()
-      await rich.press(caretTo.end)
+      await putCaret(rich, caretTo.end)
       await page.evaluate(() => {
         window.replaced = new Promise(resolve => window.addEventListener('phx:b:tiptap:update', e => resolve(e.detail.html), { once: true }))
       })
@@ -359,7 +359,7 @@ test.describe('Ordered entry fields', () => {
         await plain.input.blur()
         await expect(rich).toHaveAttribute('contenteditable', 'true')
         await rich.click()
-        await rich.press(caretTo.end)
+        await putCaret(rich, caretTo.end)
         await peer.keyboard.insertText(' edited')
         await expect(rich).toHaveText('Local text edited')
         source = '<p>Local text edited</p>'
@@ -541,7 +541,7 @@ test.describe('Shared text', () => {
     await expect.poll(() => input.evaluate(el => el === window.firstInput &&
       el.brandoText !== window.firstBinding && !!el.brandoText?.binding)).toBe(true)
     await expect(editor(page)).toHaveText('Through the garden')
-    await editor(page).press(caretTo.end)
+    await putCaret(editor(page), caretTo.end)
     await page.keyboard.insertText(' by the sea')
     await save(page)
     await page.goto(url)
@@ -555,8 +555,8 @@ test.describe('Shared text', () => {
       await expect(editor(user)).toHaveText('Walk through the gardens and down to the sea.')
       await expect.poll(() => intro(user).locator('.tiptap-text').evaluate(el => !!el.brandoText?.binding)).toBe(true)
     }
-    await editor(page).press(caretTo.start)
-    await editor(other).press(caretTo.end)
+    await putCaret(editor(page), caretTo.start)
+    await putCaret(editor(other), caretTo.end)
     await Promise.all([page.keyboard.insertText('🌿 '), other.keyboard.insertText(' Stay for sunset.')])
     const text = '🌿 Walk through the gardens and down to the sea. Stay for sunset.'
     for (const user of [page, other]) {
@@ -564,7 +564,7 @@ test.describe('Shared text', () => {
       await expect(editor(user)).toContainText('🌿')
     }
     await expect(editor(page).locator('.collaboration-carets__caret')).toBeVisible()
-    await editor(other).press(caretTo.end)
+    await putCaret(editor(other), caretTo.end)
     await other.keyboard.press('ArrowLeft')
     for (let i = 0; i < 6; i++) await other.keyboard.press('Shift+ArrowLeft')
     expect(await other.evaluate(() => getSelection().toString())).toBe('sunset')
@@ -600,8 +600,8 @@ test.describe('Shared text', () => {
       await expect(body(user)).toContainText('HEEx body')
       await expect.poll(() => field(user).locator('.tiptap-text').evaluate(el => !!el.brandoText?.binding)).toBe(true)
     }
-    await body(page).press(caretTo.start)
-    await body(other).press(caretTo.end)
+    await putCaret(body(page), caretTo.start)
+    await putCaret(body(other), caretTo.end)
     await Promise.all([page.keyboard.insertText('Our '), other.keyboard.insertText(' 🌱')])
     for (const user of [page, other]) await expect(field(user).locator('.tiptap-text')).toHaveValue('<p>Our HEEx body 🌱</p>')
     await save(other)
@@ -787,7 +787,7 @@ test.describe('Shared text', () => {
     await expect(drawer.locator('#preview-revision-1')).toBeVisible()
     await drawer.getByRole('button', { name: 'Close' }).click()
     await field.locator('.tiptap-activate').click()
-    await field.locator('.ProseMirror').press(caretTo.end)
+    await putCaret(field.locator('.ProseMirror'), caretTo.end)
     await page.keyboard.insertText(' discarded')
     await expect(field.locator('.tiptap-text')).toHaveValue('<p>HEEx body discarded</p>')
     await ready(title(page))
@@ -846,7 +846,7 @@ test.describe('Shared text', () => {
       await field(user).locator('.tiptap-activate').click()
       await expect(field(user).locator('.tiptap[contenteditable=true]')).toBeFocused()
     }
-    await field(other).locator('.ProseMirror').press(caretTo.end)
+    await putCaret(field(other).locator('.ProseMirror'), caretTo.end)
     await other.keyboard.insertText(' discarded')
     await expect(field(page).locator('.tiptap-text')).toHaveValue('<p>HEEx body discarded</p>')
     // The reset comes to a page that waits for nothing
@@ -1040,7 +1040,7 @@ test.describe('Shared text', () => {
     const url = await project(page, first + '\n<p>End</p>')
     await page.goto(url)
     await expect(editor(page)).toContainText('End')
-    await editor(page).press(caretTo.end)
+    await putCaret(editor(page), caretTo.end)
     await page.keyboard.type('!')
     await save(page)
     await flag(page, 'off')
@@ -1057,7 +1057,7 @@ test.describe('Shared text', () => {
     const url = await project(page, first + '<p>End</p>')
     await page.goto(url)
     await expect(editor(page)).toContainText('End')
-    await editor(page).press(caretTo.end)
+    await putCaret(editor(page), caretTo.end)
     await page.keyboard.type('!')
     await save(page)
     await flag(page, 'off')
@@ -1077,7 +1077,7 @@ test.describe('Shared text', () => {
       await expect(editor(page)).toContainText('End')
       await expect(editor(page).locator('a.action-button')).toHaveCount(1)
       await expect(editor(page).locator('[data-type="jump-anchor"]')).toHaveCount(1)
-      await editor(page).press(caretTo.end)
+      await putCaret(editor(page), caretTo.end)
       await page.keyboard.type('!')
       await save(page)
       await flag(page, 'off')
@@ -1094,7 +1094,7 @@ test.describe('Shared text', () => {
     const field = user => user.locator('[data-tiptap-type="block"]').first()
     const body = user => field(user).locator('.ProseMirror')
     for (const user of [page, other]) await field(user).locator('.tiptap-activate').click()
-    await body(page).press(caretTo.end)
+    await putCaret(body(page), caretTo.end)
     await page.keyboard.insertText(' online')
     await expect(body(other)).toContainText('online')
     await ready(headline(page))
@@ -1105,11 +1105,11 @@ test.describe('Shared text', () => {
     await expect(title(other)).toHaveValue('Online title')
     await dropConnection(page)
     await headline(page).fill('Offline heading')
-    await body(page).press(caretTo.end)
+    await putCaret(body(page), caretTo.end)
     await page.keyboard.insertText(' offline')
     await expect(field(page).locator('.tiptap-text')).toHaveValue(/online offline/)
     await title(page).fill('Offline title')
-    await body(other).press(caretTo.end)
+    await putCaret(body(other), caretTo.end)
     await other.keyboard.insertText(' peer')
     await restoreConnection(page)
     await expect.poll(async () => {
@@ -1123,7 +1123,7 @@ test.describe('Shared text', () => {
     await expect(body(other)).toContainText('online peer')
     await expect.poll(() => field(page).locator('.tiptap-text').evaluate(el => !!el.brandoText?.binding)).toBe(true)
     await expect(body(page)).toContainText('online peer')
-    await body(page).press(caretTo.end)
+    await putCaret(body(page), caretTo.end)
     await page.keyboard.insertText(' again')
     await expect(body(other)).toContainText('online peer again')
     await save(other)
@@ -1236,7 +1236,7 @@ test.describe('Shared text', () => {
     await expect(input).toHaveValue('<p>New garden</p>')
     await expect(locked).toHaveText('New garden')
     await expect(locked).toHaveJSProperty('isContentEditable', false)
-    await editor(page).press(caretTo.end)
+    await putCaret(editor(page), caretTo.end)
     await page.keyboard.insertText(' in bloom')
     await save(page)
     await page.goto(url)
@@ -1309,7 +1309,7 @@ test.describe('Shared text', () => {
     const rich = intro(page).locator('.tiptap-text')
     await expect.poll(() => rich.evaluate(el => !!el.brandoText?.binding)).toBe(true)
     await expect(rich).toHaveValue(original)
-    await editor(page).press(caretTo.end)
+    await putCaret(editor(page), caretTo.end)
     await page.keyboard.insertText(' in bloom')
     await other.waitForFunction(() => window.peerArrived)
     await other.evaluate(() => { window.sendBind() })
