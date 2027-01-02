@@ -435,8 +435,7 @@ defmodule BrandoAdmin.Components.Form.Drafts do
   What a block field says of the blocks a colleague has deleted under this editor's hands:
   that there is one, that it is back, or that the deletions are saved.
   """
-  def deleted(%{assigns: %{draft: nil}} = socket, deleted),
-    do: if(FrontendEditor.frontend?(socket), do: FrontendEditor.deleted(socket, deleted), else: socket)
+  def deleted(%{assigns: %{draft: nil}} = socket, deleted), do: FrontendEditor.deleted(socket, deleted)
 
   # What was in it isn't taken out any more: the session says so once it has stored that
   def deleted(%{assigns: %{draft: draft}} = socket, {:over, field, uids}) do
