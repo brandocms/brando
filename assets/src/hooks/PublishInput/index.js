@@ -1,3 +1,5 @@
+import { flushFocused } from '../Form/saveForm.js'
+
 export default app => ({
   // On a page without `Brando.Form` (Globals) nobody else puts what was picked in its
   // input. The patch that has it can wait for the form, which a change meanwhile locks.
@@ -38,6 +40,9 @@ export default app => ({
       // is told that it is nobody's.
       const picked = this.el.dataset.published === undefined
       if (!block && !picked) return
+      // The form goes whole. What is typed beside it goes first, by itself: in here it
+      // would say nothing of what a colleague has there.
+      if (picked) flushFocused(form)
       if (block) form.setAttribute('phx-value-_publish_input', picked ? 'true' : 'nobody')
       try {
         this.el.dispatchEvent(new Event('input', { bubbles: true }))
