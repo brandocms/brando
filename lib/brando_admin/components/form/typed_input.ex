@@ -156,7 +156,7 @@ defmodule BrandoAdmin.Components.Form.TypedInput do
   defp part_of(value, []), do: value
 
   defp part_of(items, [step | rest]) when is_list(items),
-    do: items |> Enum.at(String.to_integer(step)) |> part_of(rest)
+    do: if(index?(step), do: items |> Enum.at(String.to_integer(step)) |> part_of(rest))
 
   defp part_of(%{} = value, [step | rest]) when not is_struct(value), do: part_of(value[step], rest)
   defp part_of(_none, _part), do: nil

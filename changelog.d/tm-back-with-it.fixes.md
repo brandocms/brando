@@ -1,1 +1,3 @@
 - When the server restarts while somebody writes, as with a deploy, their page goes on showing what they wrote, also when two write in the same entry.
+- With shared typing on, what is typed in a rich text while the page gets the text again after a lost connection is kept.
+- When a colleague has changed a number, a choice, a date or a colour while an editor was without a connection, the editor's page shows that once it is back.

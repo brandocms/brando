@@ -319,8 +319,14 @@ its changes reach the session as registers or block ops.
    number (`__entry_push`); `b:recovery` says up to which one everything is
    stored. A page that is back is drawn with what was saved first, so until the server
    has answered about an input the page keeps what it has in it, whatever is drawn
-   (`unheard`, asked by `pendingInputs.js`), and a shared text isn't bound before
-   that (`brando:heard`). Don't decide by the time that has gone since the typing.
+   (`unheard`, asked by `pendingInputs.js` and by the widgets with a face of their own), and
+   a shared text isn't asked for before that (`brando:heard`). Don't decide by the time that
+   has gone since the typing. That something is stored is no answer: a colleague can have
+   changed it since. Whoever takes the inputs answers in the same diff as taking them
+   (`TypedInput.answers/3`), for each what the field has now when that is something else, and
+   of no field that the form doesn't show its editor (`SharedText.there/2`). What is typed
+   until a shared text is there goes in it then (`plainText.js`, `TipTap/carryOver.js`): keep
+   the old editor in the page for so long.
    After a change that a push brought, send the form `push_received` with
    its number, after the messages the change itself goes by, or the page holds it
    forever, or lets go of it before the session has it: a hook that sends typing in an event of its own

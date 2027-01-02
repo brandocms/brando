@@ -120,7 +120,7 @@ export default app => ({
         const session = this._sessionRoot.brandoSession
         if (this._destroyed || (this._instance && !this._goes) || this._input.brandoText?.tiptap === this) return
         this._session = session
-        if (this._goes) this._before ??= this._editor.getHTML()
+        if (this._goes) this._before ??= this._editor?.getHTML()
         if (!session?.bind(this._input, this)) this.startEditor()
       })
     } else this.startEditor()
