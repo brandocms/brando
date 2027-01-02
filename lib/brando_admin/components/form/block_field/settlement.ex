@@ -72,16 +72,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
     written = Enum.reject(save.changesets, &(&1.action in [:replace, :delete]))
     returned = if whole?(save.returned), do: in_sequence(save.returned)
     uids = MapSet.new(Map.keys(collected.authors))
-    was = blocks(saved, uids)
-    written_as = &(&1 |> blocks(uids) |> name_twins(was))
-    asked = written_as.(written)
+    asked = blocks(written, uids)
 
     trees = %{
-      before: was,
+      before: blocks(saved, uids),
       asked: asked,
-      meant: save[:unguarded] && written_as.(save.unguarded),
-      returned: if(returned, do: written_as.(returned), else: asked),
-      stored: written_as.(rows)
+      meant: save[:unguarded] && blocks(save.unguarded, uids),
+      returned: if(returned, do: blocks(returned, uids), else: asked),
+      stored: blocks(rows, uids)
     }
 
     before = Ops.from_entry_blocks(saved)
@@ -818,23 +816,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
         block.uid in uids,
         into: %{},
         do: {block.uid, block |> Ops.block_params() |> with_gallery_id()}
-  end
-
-  # A block that moved is written with new rows. Of two variables with one key each is named
-  # here as it was in `was`
-  defp name_twins(blocks, was) do
-    Map.new(blocks, fn {uid, block} -> {uid, twins_as_in(block, was[uid] || %{})} end)
-  end
-
-  defp twins_as_in(%{} = params, was) do
-    rows =
-      &Enum.map(&1, fn row ->
-        twins_as_in(row, Enum.find(was["table_rows"] || [], %{}, fn one -> Ops.same_row?(one, row, "table_rows") end))
-      end)
-
-    params
-    |> Map.replace_lazy("vars", &Ops.twins_by_place(&1, was["vars"] || []))
-    |> Map.replace_lazy("table_rows", rows)
   end
 
   # A row with its gallery loaded has the gallery's id there alone

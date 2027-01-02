@@ -325,21 +325,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp put_twin(_row, _key), do: nil
 
   @doc """
-  The variables `vars`, or the cells of a row, with each of two that share a key named as
-  in `was`. In a block that has moved they are new ones, and only their places tell which
-  is which.
-  """
-  @spec twins_by_place([params()], [params()]) :: [params()]
-  def twins_by_place(vars, was) do
-    for {key, [%{"twin_id" => _} | _] = twins} <- Enum.group_by(was, & &1["key"]),
-        places = for({%{"key" => ^key}, place} <- Enum.with_index(vars), do: place),
-        length(places) == length(twins) and not Enum.any?(twins, &find_item(vars, identity(&1, "vars"))),
-        {place, twin} <- Enum.zip(places, twins),
-        reduce: vars,
-        do: (vars -> List.update_at(vars, place, &Map.merge(&1, Map.take(twin, ~w(id twin_id)))))
-  end
-
-  @doc """
   Keep what names the saved rows (`row_order`) of `uids` only.
 
   Only a block whose rows another write has changed needs them: an op from an editor
@@ -967,12 +952,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   def with_saved_ids(params, block) do
     Enum.reduce(@row_lists, params, fn {key, _field}, params ->
       with [_ | _] = rows <- params[key],
-           [_ | _] = saved <- Map.get(block, String.to_existing_atom(key)) do
-        rows = with_twins(rows, saved, key)
-        %{params | key => rows |> Enum.zip(saved_rows(rows, saved, key)) |> Enum.flat_map(&saved_under(&1, key))}
-      else
-        _ -> params
-      end
+           [_ | _] = saved <- Map.get(block, String.to_existing_atom(key)),
+           do: %{params | key => rows |> Enum.zip(saved_rows(rows, saved, key)) |> Enum.flat_map(&saved_under(&1, key))},
+           else: (_ -> params)
     end)
   end
 
@@ -982,23 +964,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   """
   @spec with_ids_of(op(), struct()) :: op()
   def with_ids_of({:set_field, uid, path, value, rev}, block) do
-    case {path, value} |> ids_of(block) |> told_apart() do
-      [{path, value}] -> {:set_field, uid, path, value, rev}
-      changes -> {:set_fields, uid, changes, rev}
-    end
+    {path, value} = ids_of({path, value}, block)
+    {:set_field, uid, path, value, rev}
   end
 
   def with_ids_of({:set_fields, uid, changes, rev}, block),
-    do: {:set_fields, uid, Enum.flat_map(changes, &(&1 |> ids_of(block) |> told_apart())), rev}
+    do: {:set_fields, uid, Enum.map(changes, &ids_of(&1, block)), rev}
 
   def with_ids_of(op, _block), do: op
-
-  defp ids_of({[{:at, "table_rows", identity, names}, "vars"], {:list, _, _} = cells}, block) do
-    names = put_ids(names, block, "table_rows")
-    row = Enum.find(block.table_rows, &(to_string(&1.id) == to_string(find_item(names, identity)["id"])))
-    {["vars"], cells} = if row, do: ids_of({["vars"], cells}, row), else: {["vars"], cells}
-    {[{:at, "table_rows", identity, names}, "vars"], cells}
-  end
 
   defp ids_of({[{:at, key, identity, names} | rest], value}, block) when key in ~w(refs vars table_rows),
     do: {[{:at, key, identity, put_ids(names, block, key)} | rest], value}
@@ -1008,32 +981,10 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   defp ids_of(change, _block), do: change
 
-  # What was changed in the variables, once two with one key have a name each
-  defp told_apart({path, {:list, before, vars}} = change) do
-    {key, above} = List.pop_at(path, -1)
-    [was, names] = for rows <- [before, vars], do: Enum.map(rows, &identity(&1, key))
-
-    if key == "vars" and was == names and not repeated?(names),
-      do:
-        for(
-          {_raw, path, value} <- list_item_changes(key, before, vars, names, [], Enum.reverse(above)),
-          do: {path, value}
-        ),
-      else: [change]
-  end
-
-  defp told_apart(change), do: [change]
-
   defp put_ids(rows, block, key) do
-    saved = Map.get(block, String.to_existing_atom(key))
-    rows = with_twins(rows, saved, key)
-
-    for {row, saved} <- Enum.zip(rows, saved_rows(rows, saved, key)),
+    for {row, saved} <- Enum.zip(rows, saved_rows(rows, Map.get(block, String.to_existing_atom(key)), key)),
         do: if(saved, do: row |> Map.put("id", saved.id) |> with_saved_ids(saved), else: row)
   end
-
-  defp with_twins(rows, saved, "vars"), do: twins_by_place(rows, saved_names(saved, "vars"))
-  defp with_twins(rows, _saved, _key), do: rows
 
   @doc """
   Which of `saved` each of `rows`, the params of the list `key`, is, or nil: the one with
@@ -2232,13 +2183,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     cond do
       # items without identities, or two named alike: the list, as this editor
       # has it
-      :none in identities or :none in old_identities or (alike? and key != "vars") ->
+      :none in identities or :none in old_identities or alike? ->
         [{raw ++ [key], Enum.reverse([key | acc]), new}]
 
-      # items added, removed or moved: what changed, to merge with others'. So are two
-      # variables with one key, which a block that has moved can have names for
-      # (`with_ids_of/2`)
-      identities != old_identities or alike? ->
+      # items added, removed or moved: what changed, to merge with others'
+      identities != old_identities ->
         [{raw ++ [key], Enum.reverse([key | acc]), {:list, old, new}}]
 
       true ->
@@ -2385,7 +2334,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
       {{diff, removed}, marks} =
         Enum.reduce(changes, {{was, removed}, had}, fn change, {before, marks} ->
-          {path, value} = change |> as_there(elem(before, 0), root?, saved) |> whole_when_alike()
+          {path, value} = as_there(change, elem(before, 0), root?, saved)
           path = follow_ref(path, elem(before, 0), root?)
           now = put_there(before, path, value, root?, saved)
           # a change to a row that is gone, or to what is there already, is none
@@ -2421,14 +2370,6 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   end
 
   defp as_there(change, _diff, _root?, _saved), do: change
-
-  # Two that can't be told apart can't be merged with what others have either
-  defp whole_when_alike({path, {:list, before, rows}} = change) do
-    key = List.last(path)
-    if repeated_keys?(before, key) or repeated_keys?(rows, key), do: {path, rows}, else: change
-  end
-
-  defp whole_when_alike(change), do: change
 
   # `rows` by the names they have in `there`. Of two alike each has its ID for a name
   # (`mark_twins/2`), and one that is left has the one they shared.
@@ -2529,13 +2470,24 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     end
   end
 
-  @doc "The same for the rows at the addresses `gone` in the block `uid`, with `marks` in them."
+  @doc """
+  The same for the rows at the addresses `gone` in the block `uid`, with `marks` in them. One
+  that `was` doesn't have either, as its list has been set whole since, has nothing to keep: what
+  there was in it is in the list as it is.
+  """
   @spec put_rows_out(t(), t(), uid(), [[Authors.step()]], Authors.marks()) :: t()
   def put_rows_out(state, was, uid, gone, marks) do
     had = Authors.from_block(marks)
     before = Map.get(state.row_bins, uid, %{})
-    gone = for address <- gone, had_in(had, address, false) != %{}, do: {address, false}
-    bins = Enum.reduce(gone, before, &bin_row(&2, &1, own_diff(was, uid), had, %{author_id: nil}))
+    was = own_diff(was, uid)
+
+    gone =
+      for address <- gone,
+          had_in(had, address, false) != %{},
+          {:ok, _} <- [fetch_part(was, address)],
+          do: {address, false}
+
+    bins = Enum.reduce(gone, before, &bin_row(&2, &1, was, had, %{author_id: nil}))
     # What another operation of theirs had in the same row
     had = fn {key, bin} ->
       {key, if(old = before[key], do: %{bin | marks: Map.merge(old.marks, bin.marks)}, else: bin)}
@@ -2643,15 +2595,15 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   # A value that is set in a row that is gone is set nowhere
   defp put_there({diff, removed} = before, path, value, root?, saved) do
     own = if root?, do: as_map(diff["block"]), else: diff
-    address = if path != :gone, do: List.delete(Authors.address(path), "block")
+    address = if path == :gone, do: [], else: List.delete(Authors.address(path), "block")
     if in_gone_row?(address, own, removed, saved), do: before, else: put_field(before, path, value, root?, saved)
   end
 
   # Whether what is at an address is in a row of a table that is gone, or for a picture or a
   # picked entry
-  defp in_gone_row?([{"table_rows", name}, _in_row | _below], diff, removed, saved) do
+  defp in_gone_row?([{"table_rows", name}, _in_row | _below] = address, diff, removed, saved) do
     rows = diff["table_rows"] || saved["table_rows"]
-    name in (removed || []) or (rows != nil and find_item(rows, name) == nil)
+    name in (removed || []) or (rows != nil and find_item(rows, name) == nil) or unnamed?(address, diff)
   end
 
   defp in_gone_row?([{"refs", _}, "data", "data", {"gallery_object_overrides", name}, _in_row | _] = address, diff, _, _) do
@@ -2665,7 +2617,18 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   defp in_gone_row?(["identifier_metas", entry, _field | _], diff, _removed, _saved),
     do: match?({:merge, %{^entry => change}} when change == :removed, diff["identifier_metas"])
 
-  defp in_gone_row?(_address, _diff, _removed, _saved), do: false
+  defp in_gone_row?(address, diff, _removed, _saved), do: unnamed?(address, diff)
+
+  # One of two variables with one key, in a list that has been set whole since their block
+  # moved: none there has its name
+  defp unnamed?(address, diff) do
+    with {above, [var, _in_var | _]} <- Enum.split_while(address, &(not match?({"vars", {"twin_id", _id}}, &1))),
+         {:ok, [_ | _]} <- fetch_part(diff, above ++ ["vars"]) do
+      fetch_part(diff, above ++ [var]) == :error
+    else
+      _ -> false
+    end
+  end
 
   # The entry that a change takes out of a selection, by its identifier
   defp unpicked(changes) do

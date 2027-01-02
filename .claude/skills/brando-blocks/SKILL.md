@@ -944,8 +944,8 @@ store** (`BlockField.Ops` — a pure, unit-tested reducer over
   are. A context that gives the entry back without its blocks says nothing: what the write asked
   for stands in for them. What stays pending is made
   again as the ops an editor sends. Variables of one block, or cells of one row, can share a key:
-  they go by their ids. In a block that has moved they have none in the form and new ones once it
-  is stored, so there each is told by its place among them (`Ops.twins_by_place/2`).
+  they go by their ids alone, and without ids they are one value. Once the block's move is stored,
+  a change to one of them that the save left out can't be placed, and is not made again.
   Whatever casts the state, a recovery copy too, fills a moved block from its saved row first
   (`BlockField.fill_moved/3`, `Settlement.snapshot/4`). A copy that failed to take some of the work
   (`Settlement.complete/1`) is stored beside the one there was, never over it, and the form says

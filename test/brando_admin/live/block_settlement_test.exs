@@ -337,9 +337,10 @@ defmodule BrandoAdmin.BlockSettlementTest do
     end
 
     # Dragged to another row, a block has new variables in its form, without an ID to tell
-    # the two apart
-    test "what a colleague picked before a drag is saved with what is picked after it", %{images: images} = c do
-      [first, second] = images
+    # the two apart: they are one value there. The change to one of them from before has no
+    # place once that is set, and a save must not end the session over it
+    test "the session goes on after a save when a colleague picked before a drag, and somebody after it", c do
+      [first, second] = c.images
       rows_with_photos(c)
       pick_in_row(c.b, 0, first)
       await(fn -> photos_in_row(c.a) == [first, nil] end)
@@ -347,15 +348,36 @@ defmodule BrandoAdmin.BlockSettlementTest do
       await(fn -> photos_in_row(c.a) == [first, nil] and state(c.article).parents["pair"] == "to" end)
       pick_in_row(c.a, 1, second)
       await(fn -> photos_in_row(c.b) == [first, second] end)
+      saved_by_both(c, [first, second])
+    end
+
+    test "what is picked in the block where it was, as somebody drags it and picks, is on offer", c do
+      [first, second] = c.images
+      rows_with_photos(c)
+      session = EditSession.whereis(EditSession.ref_for(c.article))
+      :sys.suspend(session)
+      drag(c.a, "pair", {"from", 0}, {"to", 0})
+      pick_in_row(c.a, 1, second)
+      pick_in_row(c.b, 0, first)
+      :sys.resume(session)
+      await(fn -> photos_in_row(c.b) == [nil, second] end)
+      saved_by_both(c, [nil, second])
+      assert inspect(edits(c.bob |> drafts() |> hd())) =~ "#{first}"
+    end
+
+    defp saved_by_both(c, photos) do
       session = EditSession.whereis(EditSession.ref_for(c.article))
 
-      save(c.a)
-      assert %{vars: vars, parent_id: parent} = Block |> Repo.get_by!(uid: "pair") |> Repo.preload(:vars)
-      assert {Enum.map(vars, & &1.image_id), parent} == {[first, second], Repo.get_by!(Block, uid: "to").id}
-      assert EditSession.whereis(EditSession.ref_for(c.article)) == session
-      assert {state(c.article).authors, Ops.rows_out(state(c.article))} == {%{}, []}
+      for view <- [c.a, c.b] do
+        save(view)
+        assert %{vars: vars, parent_id: parent} = Block |> Repo.get_by!(uid: "pair") |> Repo.preload(:vars)
+        assert {Enum.map(vars, & &1.image_id), parent} == {photos, Repo.get_by!(Block, uid: "to").id}
+        assert EditSession.whereis(EditSession.ref_for(c.article)) == session
+        assert state(c.article).authors == %{}
+      end
+
       flush_all()
-      assert {drafts(c.ann), drafts(c.bob)} == {[], []}
+      assert drafts(c.ann) == []
     end
 
     defp rows_with_photos(c) do
