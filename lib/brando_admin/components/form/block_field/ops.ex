@@ -1932,13 +1932,24 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
 
   @doc """
   Resolve a text input on the server's form to its field op and its stable
-  name. The index only looks up the current row. The name survives a save
-  giving new rows database ids and a move changing all their indices.
+  name. The name survives a save giving new rows database ids and a move
+  changing all their indices.
+
+  `rows` has the names the page has for each row the input is in
+  (`page_names/1`), by which the row is found: others can have moved it since
+  the page was drawn. Without them it is the one at the index.
   """
-  def text_field(changeset, raw) do
+  def text_field(changeset, raw, rows \\ []) do
     snapshot = fields_snapshot(changeset)
-    text_path(snapshot, raw, [], [])
+    text_path(snapshot, by_names(raw, List.wrap(rows)), [], [])
   end
+
+  # Each index as the names of its row
+  defp by_names([key, _index | rest], [%{} = names | rows]) when key in ~w(refs vars table_rows),
+    do: [key, names | by_names(rest, rows)]
+
+  defp by_names([step | rest], rows), do: [step | by_names(rest, rows)]
+  defp by_names([], _rows), do: []
 
   defp text_path(%{"block" => block}, ["block" | rest], [], []) do
     text_path(block, rest, ["block"], [])
@@ -1948,10 +1959,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     {:ok, [key], :plain, block[key], path ++ [key]}
   end
 
-  defp text_path(map, [key, index | rest], path, stable) when key in ~w(refs vars table_rows) and is_binary(index) do
+  defp text_path(map, [key, at | rest], path, stable) when key in ~w(refs vars table_rows) do
     with rows when is_list(rows) <- map[key],
-         {i, ""} when i >= 0 <- Integer.parse(index),
-         %{} = row <- Enum.at(rows, i),
+         %{} = row <- row_at(rows, at),
          false <- row["placement"] in [:hidden, "hidden"],
          {_, field} <- List.keyfind(@row_lists, key, 0),
          name when name not in [nil, ""] <- row[to_string(field)],
@@ -1981,6 +1991,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   end
 
   defp text_path(_, _, _, _), do: :error
+
+  defp row_at(rows, %{} = names), do: named_by_page(rows, names)
+  defp row_at(rows, index), do: with({i, ""} when i >= 0 <- Integer.parse(index), do: Enum.at(rows, i))
 
   # Only rendered, editable leaves. In particular, HTML templates and
   # Markdown are code fields, even though the stored attribute is :text.
@@ -2047,27 +2060,44 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     end)
   end
 
-  def text_value(state, uid, stable) do
+  @doc """
+  What `state` has at `stable` (`text_field/3`) in the block `uid`: `{:ok, value}`, or
+  `:error` when it has no change to it.
+
+  `:removed` is for a text whose row isn't there. The diff says which rows there are, and
+  where it has nothing of the list, as after a save, the rows as they are stored do: `base`
+  has their names for every block (`keep_rows/2`). When neither says anything it is `:error`.
+  """
+  @spec text_value(t(), uid(), [term()], t()) :: {:ok, term()} | :error | :removed
+  def text_value(state, uid, stable, base \\ %__MODULE__{}) do
     if known?(state, uid) do
       diff = Map.get(state.diffs, uid, %{})
-      read_leaf(Map.get(diff, "block", diff), stable)
+      stored = Map.merge(saved_row_lists(base, uid), saved_row_lists(state, uid))
+      read_leaf(Map.get(diff, "block", diff), stable, stored)
     else
       :removed
     end
   end
 
-  defp read_leaf(map, [{key, name} | rest]) when is_map_key(map, key) do
-    {_, field} = List.keyfind(@row_lists, key, 0)
-
-    case Enum.find(List.wrap(map[key]), &(&1[to_string(field)] == name)) do
+  defp read_leaf(map, [{key, name} | rest], _stored) when is_map_key(map, key) do
+    case find_named(List.wrap(map[key]), key, name) do
       nil -> :removed
-      row -> read_leaf(row, rest)
+      # The names are of the block's own lists, and not of the cells in a row
+      row -> read_leaf(row, rest, %{})
     end
   end
 
-  defp read_leaf(%{"data" => %{"data" => data}}, [key]), do: Map.fetch(data, key)
-  defp read_leaf(map, [key]), do: Map.fetch(map, key)
-  defp read_leaf(_, _), do: :error
+  defp read_leaf(_map, [{key, name} | _], stored) when is_map_key(stored, key),
+    do: if(find_named(stored[key], key, name), do: :error, else: :removed)
+
+  defp read_leaf(%{"data" => %{"data" => data}}, [key], _stored), do: Map.fetch(data, key)
+  defp read_leaf(map, [key], _stored), do: Map.fetch(map, key)
+  defp read_leaf(_, _, _stored), do: :error
+
+  defp find_named(rows, key, name) do
+    {_, field} = List.keyfind(@row_lists, key, 0)
+    Enum.find(rows, &(&1[to_string(field)] == name))
+  end
 
   @doc "Keep a delayed whole-block validate from writing an older text value over a merged edit."
   def overlay_text(params, edits, source \\ nil) do
@@ -3476,6 +3506,39 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
   @doc "The first of the rows `named/2`, nil when there is none."
   @spec find_item([term()], {String.t(), term()} | :none) :: term() | nil
   def find_item(rows, identity), do: rows |> named(identity) |> List.first()
+
+  @doc "What a page has for a row (`blockItems` in `unstored.js`), the names that are never another's first."
+  @spec page_names(term()) :: [{String.t(), String.t() | number()}]
+  def page_names(%{} = names) do
+    for name <- ~w(uid sync_uid id key),
+        value = names[name],
+        (is_binary(value) and value != "") or is_number(value),
+        do: {name, value}
+  end
+
+  def page_names(_none), do: []
+
+  @doc """
+  The one of `rows` that a page has `names` for; nil when it is gone. Another can have its
+  key, or its sync uid in old data: what has another ID isn't it, nor what has another
+  lasting name, where one side has no ID yet.
+  """
+  @spec named_by_page([params()], term()) :: map() | nil
+  def named_by_page(rows, names) do
+    names = page_names(names)
+    rows = Enum.reject(rows, &another?(&1, names))
+    Enum.find_value(names, &only_one(named(rows, &1)))
+  end
+
+  # Of two alike in a table each has its ID for a sync uid here (`mark_twins/2`), and not on
+  # the page: an ID says it alone
+  defp another?(row, names) do
+    same = for {name, _} = its <- names, row[name] not in [nil, ""], into: %{}, do: {name, same_item?(row, its)}
+    if is_map_key(same, "id"), do: not same["id"], else: false in Map.values(Map.delete(same, "key"))
+  end
+
+  defp only_one([row]), do: row
+  defp only_one(_none_or_more), do: nil
 
   @doc "Where in `rows` that is."
   @spec item_index([term()], {String.t(), term()} | :none) :: non_neg_integer() | nil

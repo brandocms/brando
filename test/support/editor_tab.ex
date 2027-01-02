@@ -19,12 +19,15 @@ defmodule Brando.Test.EditorTab do
   alias Brando.Test.FormRows
   alias BrandoAdmin.Components.Form.WorkingCopy
   alias Phoenix.LiveViewTest.View
+  alias Yex.Doc
+  alias Yex.Text
 
   @endpoint Brando.endpoint()
   @script Path.expand("editor_tab.mjs", __DIR__)
 
-  # `told`: the alerts its editor has got
-  defstruct [:conn, :name, :form, :path, :view, :port, :html] ++
+  # `told`: the alerts its editor has got. `text`: the shared text they type in
+  # (`come_to/3`), and `answer` what it waits for, of what was typed there (`late/2`)
+  defstruct [:conn, :name, :form, :path, :view, :port, :html, :text, :answer] ++
               [online?: true, waiting?: false, in_turn?: false, sent: [], told: []]
 
   @type t :: %__MODULE__{}
@@ -85,7 +88,7 @@ defmodule Brando.Test.EditorTab do
   def lose(tab, server) do
     tab = tab |> draw() |> script(:offline)
     if server == :noticed, do: kill_live(tab.view)
-    %{tab | online?: false}
+    %{tab | online?: false, text: nil}
   end
 
   @doc "The page is back, with the inputs `typed`, `%{path => value}`, that it has been given meanwhile."
@@ -187,10 +190,12 @@ defmodule Brando.Test.EditorTab do
   @doc """
   Types `value` in the input at `path` (as the form's params have it) of the form with
   the ID `form`. LiveView sends the form, as it is drawn with the one value changed.
-  With `behind: true` the page hasn't drawn what came since `hear/1` (`late/2`).
+  With `behind: true` the page hasn't drawn what came since `hear/1` (`late/2`). With
+  `shared: true` it is the text that its editor came to (`come_to/3`).
   """
   def type(tab, form, path, value, opts \\ []) do
     input = [form: form, name: name(path)]
+    tab = if opts[:shared], do: tab, else: %{tab | text: nil}
     tab = if tab.port && tab.online? && !opts[:behind], do: draw(tab), else: tab
     document = if tab.online? && !opts[:behind], do: parsed(tab), else: tab.html
     typed(tab, input, path, value, document, opts[:behind])
@@ -209,12 +214,26 @@ defmodule Brando.Test.EditorTab do
       value =
         if String.ends_with?(value, "</p>"), do: String.replace_suffix(value, "</p>", more <> "</p>"), else: value <> more
 
-      {value, type(tab, form, String.split(name, ["[", "]"], trim: true), value)}
+      {value, type(tab, form, String.split(name, ["[", "]"], trim: true), value, shared: tab.text != nil)}
     end
   end
 
   defp typed(%{online?: false} = tab, input, _path, value, _document, _behind?),
     do: script(tab, :type, [value: value] ++ input)
+
+  defp typed(%{text: %{} = text} = tab, [form: form, name: _name] = input, path, value, _document, behind?) do
+    {%{"push" => push}, tab} = tab |> script(:type, [value: value] ++ input) |> command(:share, input)
+    shared = Doc.get_text(text.doc, text.name)
+    Text.delete(shared, 0, Text.length(shared))
+    Text.insert(shared, 0, value)
+    update = Base.encode64(Yex.encode_state_as_update!(text.doc))
+    params = %{"path" => path, "rows" => text.rows, "name" => text.name, "update" => update, "push" => push}
+
+    # The page hears whether the server had a place for it
+    target = with_target(tab.view, cid(tab, "##{form}"))
+    send = fn -> render_hook(target, "shared_text", params) end
+    if behind?, do: %{tab | answer: Task.async(send)}, else: tap(tab, fn _ -> send.() end)
+  end
 
   defp typed(tab, [form: form, name: _name] = input, path, value, document, behind?) do
     params = document |> form_params("##{form}") |> put_in(path, value)
@@ -255,19 +274,43 @@ defmodule Brando.Test.EditorTab do
 
   @doc "Its editor clicks somewhere, and is out of the input they typed in."
   @spec blur(t()) :: t()
-  def blur(tab), do: if(tab.port, do: script(tab, :blur), else: tab)
+  def blur(tab), do: if(tab.port, do: script(%{tab | text: nil}, :blur), else: tab)
+
+  @doc """
+  Its editor comes to the text at `path` in the block with the form `form`, which they share
+  with whoever else is in it (`Presence/textSession.js`): what they type there goes as a
+  change of it. A text that can't be shared is as any other input.
+  """
+  @spec come_to(t(), String.t(), [String.t()]) :: t()
+  def come_to(%{view: %View{proxy: {ref, _topic, _pid}}} = tab, form, path) do
+    {%{"rows" => rows}, tab} = tab |> draw() |> command(:rows, form: form, name: name(path))
+    push(tab, "shared_text", %{"path" => path, "rows" => rows, "bind" => true}, "##{form}")
+
+    receive do
+      {^ref, {:reply, %{name: name, snapshot: snapshot}}} ->
+        doc = Doc.new()
+        :ok = Yex.apply_update(doc, Base.decode64!(snapshot))
+        %{tab | text: %{rows: rows, name: name, doc: doc}}
+
+      {^ref, {:reply, %{error: true}}} ->
+        %{tab | text: nil}
+    after
+      1_000 -> raise "the server didn't answer who came to a text"
+    end
+  end
 
   defp name([root | path]), do: root <> Enum.map_join(path, &"[#{&1}]")
 
   @doc "Pushes an event to the component with `selector`, the form's own without one."
   def push(tab, event, params, selector \\ nil) do
-    selector = selector || "##{tab.form}-el"
-    key = {__MODULE__, tab.view.pid, selector}
-    cid = Process.get(key) || cid_of(tab.view, selector)
-    Process.put(key, cid)
-    answer = tab.view |> with_target(cid) |> render_hook(event, params)
+    answer = tab.view |> with_target(cid(tab, selector || "##{tab.form}-el")) |> render_hook(event, params)
     sent_on(tab, answer)
     answer
+  end
+
+  defp cid(%{view: view}, selector) do
+    key = {__MODULE__, view.pid, selector}
+    Process.get(key) || tap(cid_of(view, selector), &Process.put(key, &1))
   end
 
   @doc """
@@ -276,6 +319,11 @@ defmodule Brando.Test.EditorTab do
   """
   @spec hear(t()) :: {boolean(), t()}
   def hear(%{online?: false} = tab), do: {false, tab}
+
+  def hear(%{answer: %Task{} = answer} = tab) do
+    Task.await(answer)
+    hear(%{tab | answer: nil})
+  end
 
   def hear(tab) do
     # Where it has been sent first: its process is gone then
@@ -291,6 +339,14 @@ defmodule Brando.Test.EditorTab do
     receive do
       {^ref, {:push_event, "b:recovery", event}} when tab.port != nil ->
         tab |> script(:tell, event: event) |> listen(true)
+
+      {^ref, {:push_event, "b:text", %{name: name, update: update}}} when tab.text.name == name ->
+        :ok = Yex.apply_update(tab.text.doc, Base.decode64!(update))
+        value = tab.text.doc |> Doc.get_text(name) |> Text.to_string()
+        tab |> script(:merged, value: value) |> listen(true)
+
+      {^ref, {:reply, %{error: true}}} when tab.text != nil ->
+        %{tab | text: nil} |> script(:sentBack) |> listen(true)
 
       {^ref, {:push_event, "b:alert", %{message: message}}} ->
         listen(%{tab | told: [message | tab.told]}, true)

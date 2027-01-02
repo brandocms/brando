@@ -1326,6 +1326,55 @@ defmodule BrandoAdmin.Components.Form.BlockField.OpsTest do
     end
   end
 
+  test "text_field/3: a page's input is in the row that it has the names of, whatever its number is now" do
+    vars = for key <- ~w(intro lead), do: %Var{key: key, type: :text, value: "The #{key}"}
+
+    body = %Ref{
+      id: 7,
+      uid: "body",
+      name: "body",
+      data: %Blocks.TextBlock{type: "text", data: %Blocks.TextBlock.Data{text: "<p>A</p>"}}
+    }
+
+    block = Changeset.change(%Block{vars: vars, refs: [body], table_rows: []})
+
+    # There was one before them when the page was drawn
+    assert {:ok, [{"vars", "lead"}, "value"], :plain, "The lead", _path} =
+             Ops.text_field(block, ~w(vars 2 value), [%{"key" => "lead"}])
+
+    assert {:ok, [{"refs", "body"}, "text"], :rich, "<p>A</p>", _path} =
+             Ops.text_field(block, ~w(refs 1 data data text), [%{"id" => "7"}])
+
+    assert Ops.text_field(block, ~w(vars 0 value), [%{"key" => "title"}]) == :error
+    assert {:ok, [{"vars", "intro"}, "value"], :plain, "The intro", _path} = Ops.text_field(block, ~w(vars 0 value))
+  end
+
+  test "named_by_page/2: a row that an ID or a lasting name tells from it is another" do
+    find = fn rows, names -> if row = Ops.named_by_page(rows, names), do: row["value"] end
+    one = %{"id" => 5, "sync_uid" => "same", "value" => "one"}
+    other = %{"id" => 6, "sync_uid" => "same", "value" => "other"}
+    names = %{"id" => "5", "sync_uid" => "same"}
+
+    assert find.([one, other], names) == "one"
+    assert find.([other], names) == nil
+    # Two alike are each named by their ID, until the other one is gone (`mark_twins/2`)
+    assert find.([%{one | "sync_uid" => "r5"}, %{other | "sync_uid" => "r6"}], names) == "one"
+    # One that was saved since has an ID that the page hasn't heard of, and the other way
+    assert find.([other], %{"sync_uid" => "same"}) == "other"
+    assert find.([Map.delete(other, "id")], names) == "other"
+    assert find.([%{"id" => 1, "key" => "photo", "value" => "photo"}], %{"id" => "2", "key" => "photo"}) == nil
+    assert find.([%{"uid" => "a", "name" => "body", "value" => "a"}], %{"uid" => "b"}) == nil
+  end
+
+  test "named_by_page/2: a name is a text or a number" do
+    rows = [%{"id" => 5, "key" => "lead"}]
+    assert Ops.named_by_page(rows, %{"id" => 5}) == hd(rows)
+    assert Ops.named_by_page(rows, %{"id" => %{"5" => "5"}, "key" => "lead"}) == hd(rows)
+
+    for none <- [%{"key" => ["lead"]}, %{"id" => nil, "key" => ""}, %{}, "lead", nil],
+        do: refute(Ops.named_by_page(rows, none))
+  end
+
   describe "with_saved_ids/2" do
     test "gives rows the ids of the saved ones of their names, and leaves out one that is gone" do
       vars = for {id, key} <- [{1, "one"}, {2, "two"}, {3, "two"}], do: %Var{id: id, key: key}
