@@ -19,7 +19,9 @@ defmodule Brando.Content.BlockIdentity do
       the restore sets back to the revision's takes the revision's module
       version, so a block from before a module change shows as needing an
       upgrade. A block the entry no longer has comes back with the
-      revision's sync uid. A revision stored before blocks had either holds
+      revision's sync uid, and so does one that the editor brings back under
+      another uid, as another write took it out (`sources` in the block
+      field's `Ops`). A revision stored before blocks had either holds
       no identity for them: the blocks keep their own.
 
   A table row's sync uid comes with its params instead: the row is named by

@@ -152,7 +152,7 @@ defmodule Brando.EditSession.Data do
 
     {state, conflicts} =
       cond do
-        nothing?(held, held_base) -> {clean, []}
+        nothing?(held, held_base) -> {%{clean | synced?: held.synced?}, []}
         held_base in [base, clean] -> {held, []}
         true -> Ops.carry(held, held_base, base)
       end

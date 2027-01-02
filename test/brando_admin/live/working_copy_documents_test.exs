@@ -35,8 +35,6 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   #     edited the copy: a tab only showed it, or the process of a page that was left had
   #     it. Nobody can bring the block back then, and its editor is told. One that the
   #     revision only has in another place can be there again when the copy is opened anew;
-  #   * a block of its own that a copy brings back to a translation, where the source's was
-  #     stored anew meanwhile, isn't the source's: the next version is without it;
   #   * after a write, an order somebody had not saved can be any. So can a copy's, once
   #     a colleague has saved another;
   #
@@ -81,7 +79,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   # others are drawn when it is looked at, and have waited until then.
 
   # How many of each kind a run plays when it isn't asked for more
-  @played %{article: 3, long: 1, note: 3, translation: 3}
+  @played %{article: 3, boxes: 3, long: 1, note: 3, translation: 3}
   @runs Sequences.runs(1..3)
   @steps 25
   @claim ~s([data-testid="tab-notice"] button[phx-click="brando_tab_claim"])
@@ -162,6 +160,12 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
      [{:ann, :type_back, 1}, {:ann, :type_back, "title"}, {:bob, :activate, 2}]},
     {:article, "it is a copy's that is saved",
      [{:ann, :revision, 2}, {:bob, :type_back, 1}, {:bob, :type_back, "title"}, {:ann, :save}]},
+    {:boxes, "a container that comes back for one of its blocks has the others of the stored one",
+     [{:ann, :save}, {:ann, :revision, 3}, {:ann, :type, 5, :heard}, {:bob, :open}, {:bob, :activate, 1}] ++
+       [{:bob, :save}, {:ann, :save}]},
+    {:boxes, "what such a container has from the stored one is shown as it was saved last",
+     [{:bob, :save, {:ann, :save, 1}}, {:ann, :activate, 1}, {:ann, :revision, 4}, {:source, :grows}] ++
+       [{:bob, :type_on, {7, :grows}, :save}, {:bob, :save}]},
     {:article, "a copy a revision was activated from doesn't open again",
      [{:ann, :revision, 1}, {:ann, :activate, 2}, {:ann, :restore}, {:ann, :type, 1, :heard}]},
     {:article, "a block two copies have brought back is each copy's own, also when one is saved",
@@ -406,6 +410,12 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
        {:ann, :save},
        {:bob, :save}
      ]},
+    {"a block of the source's that a copy has its own of is there once when the entry gets it again",
+     [{:server, :answers}, {:ann, :activate, 2}, {:ann, :revision, 3}, {:ann, :type, 3, :heard}, {:bob, :save}] ++
+       [{:ann, :save}, {:source, :renames}, {:bob, :save}]},
+    {"a block that is translated in a copy is the source's still when a colleague's save took it out",
+     [{:ann, :revision, 1}, {:bob, :save}, {:ann, :type, 3, :heard}, {:bob, :follow}, {:bob, :save}] ++
+       [{:ann, :save}, {:bob, :save}]},
     {"a copy from before a stored block of the source's can be saved",
      [{:ann, :save}, {:ann, :revision, 1}, {:ann, :save}, {:bob, :save}]},
     {"what somebody types in a block during the save that takes it out is in their draft",
@@ -453,7 +463,15 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
      [{:ann, :save}, {:source, :renames}, {:ann, :type, "title", :heard}, {:ann, :revision, 3}, {:ann, :save}]},
     {"what somebody has typed and taken back is the source's when that changes it",
      [{:ann, :type_back, 1}, {:ann, :type_back, "title"}, {:ann, :type_back, "quote1"}] ++
-       [{:source, :changes}, {:source, :renames}, {:source, :quotes}]}
+       [{:source, :changes}, {:source, :renames}, {:source, :quotes}]},
+    {"a text in a block that a colleague's copy has taken out is its translation when it is back and saved",
+     [{:ann, :revision, 3}, {:bob, :save}, {:ann, :type, 3, :heard}, {:bob, :follow}, {:bob, :save}, {:ann, :save}]},
+    {"it is also when the page was loaded again and the session has begun again meanwhile",
+     [{:ann, :revision, 3}, {:bob, :save}, {:ann, :type, 3, :heard}, {:bob, :follow}, {:bob, :save}] ++
+       [{:ann, :reload, :noticed}, {:crash, :ann}, {:ann, :save}]},
+    {"it is also when something is typed in it once the page was loaded again",
+     [{:ann, :revision, 3}, {:bob, :save}, {:ann, :type, 3, :heard}, {:bob, :follow}, {:bob, :save}] ++
+       [{:ann, :reload, :noticed}, {:ann, :type, 3, :heard}, {:ann, :save}]}
   ]
 
   for {name, steps} <- @translated do
@@ -480,7 +498,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
   # Plays the steps, or so many that are drawn, and gives the first problem
   defp play(c, steps) do
-    for {key, value} <- [steps: [], told: [], names: [], blocks: %{}, texts: MapSet.new(), tabs: []],
+    for {key, value} <- [steps: [], told: [], names: [], blocks: %{}, in_box: [], texts: MapSet.new(), tabs: []],
         do: Process.put(key, value)
 
     w = c |> entry(c.kind) |> world()
@@ -561,14 +579,16 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     do: [{3, {:bob, :open}}, {1, {:bob, :follow}}, {1, {:server, :notices}}, {1, {:server, :waits}}]
 
   defp others(w, n) do
+    changes = if w.c[:box], do: [:adds, :changes, :takes, :takes, :grows], else: @source
+
     source =
       if w.c.kind == :translation,
         do: [
           {1, {:server, :answers}},
-          {1, {Enum.random([:ann, :ann2, :bob]), :save, {:source, Enum.random(@source)}}},
+          {1, {Enum.random([:ann, :ann2, :bob]), :save, {:source, Enum.random(changes)}}},
           {2,
-           {Enum.random([:ann, :ann2, :bob]), :type_on, {part(w), Enum.random(@source)}, Enum.random([:save, :crash])}},
-          {1, {:source, Enum.random(@source), :unheard}} | for(what <- @source, do: {1, {:source, what}})
+           {Enum.random([:ann, :ann2, :bob]), :type_on, {part(w), Enum.random(changes)}, Enum.random([:save, :crash])}},
+          {1, {:source, Enum.random(changes), :unheard}} | for(what <- changes, do: {1, {:source, what}})
         ],
         else: []
 
@@ -596,6 +616,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
   # A field, or a block by its place on the page
   defp part(%{c: %{kind: :note}}), do: Enum.random(["title", "subtitle"])
+
+  defp part(%{c: %{box: true}}), do: Enum.random(["title" | Enum.to_list(1..7)])
 
   defp part(%{c: %{kind: :translation}}),
     do: Enum.random(["title", "subtitle", 1, 2, 3, 3] ++ @cells ++ @shots ++ @named ++ @quotes)
@@ -656,6 +678,33 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     block!(c, source, "new", 2)
     {:ok, _} = SyncTest.update_article(source.id, %{year: 2024}, c.ann)
     Map.put(c, :source, source.id)
+  end
+
+  # One whose source has got a container too, with three blocks in it. They count as the
+  # others: a document has the blocks with a text, in the order they are on the page.
+  defp entry(c, :boxes) do
+    %{fixtures: %{text_module: module}} = c = entry(c, :translation)
+    names = ~w(in1 in2 in3)
+    Process.put(:names, Process.get(:names) ++ names)
+    children = for {name, n} <- Enum.with_index(names), do: child(module, c.source, name, n)
+    params = %{"uid" => "box-#{c.source}", "type" => "container", "source" => to_string(Article.Blocks)}
+    box = %Block{} |> Block.recursive_block_changeset(Map.put(params, "children", children), c.ann) |> Repo.insert!()
+    Repo.insert!(%Article.Blocks{entry_id: c.source, block_id: box.id, sequence: 3})
+    Translations.source_saved(%Article{id: c.source})
+    Map.merge(c, %{kind: :translation, box: true})
+  end
+
+  defp child(module, entry, name, n) do
+    data = %{"type" => "text", "data" => %{"text" => "<p>#{name}</p>"}}
+
+    %{
+      "uid" => "#{name}-#{entry}",
+      "type" => "module",
+      "module_id" => module.id,
+      "source" => to_string(Article.Blocks),
+      "refs" => [%{"uid" => "#{name}-ref-#{entry}", "name" => "body", "data" => data}],
+      "sequence" => n
+    }
   end
 
   defp set_text(%{block: %{refs: [ref | _]}} = join, text) do
@@ -851,7 +900,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     for %{revision: number} <- revisions, not is_map_key(w.revisions, number), reduce: w do
       w ->
         {:ok, {_, {_, entry}}} = Revisions.get_revision(c.schema, c.id, number)
-        put_in(w.revisions[number], as_document(c, entry))
+        uids = for %{uid: uid} <- texts_in(Map.get(entry, :entry_blocks)), do: uid
+        put_in(w.revisions[number], c |> as_document(entry) |> Map.put(:uids, uids))
     end
   end
 
@@ -869,7 +919,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
       version = Translations.pending_content(pending, entry)
 
       # A block of the source's is called what it is there
-      for %{block: %{uid: uid, sync_uid: source}} <- version.entry_blocks, is_nil(name(uid)) do
+      for %{uid: uid, sync_uid: source} <- texts_in(version.entry_blocks), is_nil(name(uid)) do
         [name | _] = String.split(source, "-")
         Process.put(:blocks, Map.put(Process.get(:blocks), uid, name))
       end
@@ -881,11 +931,20 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   defp version(_c), do: nil
 
   defp saved_uids(%{kind: :note}), do: MapSet.new()
-  defp saved_uids(c), do: MapSet.new(EditSession.saved_rows(Article, c.id).blocks, & &1.block.uid)
+  defp saved_uids(c), do: MapSet.new(texts_in(EditSession.saved_rows(Article, c.id).blocks), & &1.uid)
+
+  # The blocks with a text: those in a container, in place of that
+  defp texts_in(nil), do: []
+  defp texts_in(rows), do: Enum.flat_map(rows, &with_text(&1.block))
+
+  defp with_text(%{type: :container, children: children}),
+    do: children |> Enum.sort_by(& &1.sequence) |> Enum.flat_map(&with_text/1)
+
+  defp with_text(block), do: [block]
 
   defp as_document(c, entry) do
     fields = Map.new(c.fields, &{&1, to_string(Map.get(entry, String.to_existing_atom(&1)))})
-    blocks = for %{block: block} <- Map.get(entry, :entry_blocks) || [], do: block
+    blocks = texts_in(Map.get(entry, :entry_blocks))
     quotes = for row <- Map.get(entry, :quotes) || [], do: row.text
     texts = for block <- blocks, do: {block.uid, hd(block.refs).data.data.text}
     fields |> with_places(c, in_blocks(c, blocks) ++ [quotes]) |> named_document(texts)
@@ -927,7 +986,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     html = EditorTab.document(w.tabs[who])
     entry = html |> form_params("##{w.c.form}_form") |> Map.fetch!(w.c.singular)
     uids = uids || uids(w, who)
-    blocks = for uid <- uids, do: {uid, form_params(html, "#entry_block_form-#{uid}")}
+    blocks = for uid <- uids, do: {uid, block_params(html, uid)}
 
     cells =
       for {_uid, params} <- blocks,
@@ -963,8 +1022,21 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   defp twice(names), do: names -- Enum.uniq(names)
 
   defp uids(w, who) do
-    forms = w.tabs[who] |> EditorTab.document() |> Floki.find("form[id^='entry_block_form-']")
-    for "entry_block_form-" <> uid <- Floki.attribute(forms, "id"), do: uid
+    html = EditorTab.document(w.tabs[who])
+    forms = Floki.find(html, "form[id^='entry_block_form-'], form[id^='child_block_form-']")
+
+    for id <- Floki.attribute(forms, "id"),
+        [_form, uid] = String.split(id, "_form-"),
+        # A container has no text
+        w.c[:box] == nil or get_in(block_params(html, uid), text_path()) != nil,
+        do: uid
+  end
+
+  # As those of a block that is in no other
+  defp block_params(html, uid) do
+    if Floki.find(html, "#child_block_form-#{uid}") == [],
+      do: form_params(html, "#entry_block_form-#{uid}"),
+      else: %{"entry_block" => %{"block" => form_params(html, "#child_block_form-#{uid}")["child_block"]}}
   end
 
   # A block is called what it was at first. One that was taken out comes back under
@@ -1471,6 +1543,15 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   end
 
   defp change_source(:adds, w, blocks), do: block!(w.c, %{id: w.c.source}, "more#{w.n}", length(blocks))
+
+  defp change_source(:grows, %{n: n, c: c}, blocks) do
+    with %{block: box} <- Enum.find(blocks, &(&1.block.type == :container)) do
+      Process.put(:in_box, ["more#{n}" | Process.get(:in_box)])
+      params = child(c.fixtures.text_module, c.source, "more#{n}", length(box.children))
+      %Block{} |> Block.recursive_block_changeset(Map.put(params, "parent_id", box.id), c.ann) |> Repo.insert!()
+    end
+  end
+
   defp change_source(:takes, _w, blocks), do: blocks |> List.last() |> Repo.delete!()
   defp change_source(:changes, w, blocks), do: blocks |> Enum.at(1) |> set_text("<p>source #{w.n}</p>")
   defp change_source(:shots, w, blocks), do: blocks |> hd() |> change_shots("Bilde #{w.n}")
@@ -1494,8 +1575,13 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     Map.merge(copy, %{own: own(w, number), before: w.saved, moved?: false, same: [], perhaps: []})
   end
 
-  # What a revision has otherwise than the entry
-  defp own(w, number), do: diff(w.saved, w.revisions[number])
+  # What a revision has otherwise than the entry. A block that the
+  # entry of a translation has lost, or has got again since, is its own.
+  defp own(w, number) do
+    %{uids: uids} = revision = w.revisions[number]
+    back = if w.c.kind == :translation, do: for(uid <- uids, uid not in w.saved_uids, do: {:text, name(uid)}), else: []
+    w.saved |> diff(revision) |> Map.merge(Map.new(back, &{&1, value(revision, &1)}))
+  end
 
   defp edited(w, who, part, value) do
     case w.shows[who] do
@@ -1532,7 +1618,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   defp stored_now(w, document) do
     ever = document.fields |> Map.values() |> Enum.concat(document.all) |> Enum.into(w.ever)
     uids = saved_uids(w.c)
-    gone = if w.c.kind == :translation, do: for(uid <- w.saved_uids, uid not in uids, do: {:text, name(uid)}), else: []
+    {gone, again} = gone_and_again(w, uids)
 
     copies =
       Map.new(w.copies, fn {of, copy} ->
@@ -1541,19 +1627,36 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
           | typed?: copy.typed? or back?(w, copy, document),
             # Though it is what it was by now
             moved?: copy.moved? or copy.before.order != document.order,
-            perhaps: copy.perhaps ++ perhaps(w, of, document, gone)
+            perhaps: copy.perhaps ++ perhaps(w, of, document, gone) ++ beside(copy, again)
         }
 
         # A row that is taken out doesn't come back, as a block does. What was typed in it is
         # in the draft.
         cut? = fn {part, _} -> match?({:field, cell} when cell in @cells, part) and value(w.saved, part) != nil end
-        own = Map.reject(copy.own, &(cut?.(&1) and is_nil(value(document, elem(&1, 0)))))
+        own = again(w, copy.own, again) |> Map.reject(&(cut?.(&1) and is_nil(value(document, elem(&1, 0)))))
         follows = for {part, _text} <- back(w, own, document, gone), do: part
         {of, %{copy | own: own, same: copy.same ++ same(own, document) ++ follows}}
       end)
 
     w = %{w | saved: document, saved_uids: uids, ever: ever, unsure: [], copies: copies, ops: Map.drop(w.ops, gone)}
     w |> versioned() |> know_revisions()
+  end
+
+  # The blocks of its source that a translation has no more, and those it has got since. A
+  # copy without one of these gets it when the entry does.
+  defp gone_and_again(%{c: %{kind: :translation}} = w, uids) do
+    gone = for uid <- w.saved_uids, uid not in uids, do: {:text, name(uid)}
+    {gone, for(uid <- uids, uid not in w.saved_uids, do: {:gone, name(uid)})}
+  end
+
+  defp gone_and_again(_w, _uids), do: {[], []}
+
+  # A copy that lacks the container has no place for what the source has added in it
+  defp again(w, own, again) do
+    box = for name <- w.saved.order || [], String.starts_with?(name, "in"), do: {:gone, name}
+    lacks? = box != [] and Enum.all?(box, &is_map_key(own, &1))
+    {in_box, others} = Enum.split_with(again, fn {:gone, name} -> lacks? and name in Process.get(:in_box) end)
+    own |> Map.drop(others) |> Map.merge(Map.new(in_box, &{&1, true}))
   end
 
   # A translation has what its source has got by now. What somebody has in a block that is
@@ -1572,9 +1675,9 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   # if nobody had translated it.
   defp translations_stay(w, now) do
     source =
-      for %{block: %{uid: uid}} <- EditSession.saved_rows(Article, w.c.source).blocks, do: hd(String.split(uid, "-"))
+      for %{uid: uid} <- texts_in(EditSession.saved_rows(Article, w.c.source).blocks), do: hd(String.split(uid, "-"))
 
-    texts = for name <- source, name not in twice(w.saved.order), do: {:text, name}
+    texts = for name <- source, do: {:text, name}
     fields = for name <- ["title", "subtitle"] ++ @cells ++ @shots ++ @named ++ @quotes, do: {:field, name}
 
     for part <- texts ++ fields,
@@ -1588,6 +1691,10 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   defp back?(w, copy, document) do
     not copy.closed? and Enum.any?(gone(w, document), &is_map_key(copy.own, &1))
   end
+
+  # The copy's own stays where it is there when the entry gets that one again
+  defp beside(%{own: own}, again),
+    do: if(Enum.any?(again, fn {:gone, name} -> is_map_key(own, {:text, name}) end), do: [{:order, nil}], else: [])
 
   # What a copy can have or not, now that `document` is stored
   defp perhaps(w, of, document, others) do
@@ -1625,8 +1732,9 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
   # From the entry it leaves what is unsaved there. What was typed in a copy is discarded.
   defp activated(%{unsure: unsure} = w, :entry, revision) do
-    w = stored_now(w, revision)
-    %{w | ops: any_order(w.ops), unsure: unsure}
+    {others, ops} = Enum.split_with(w.ops, &copied?(w, revision, &1))
+    w = stored_now(%{w | ops: Map.new(ops)}, revision)
+    %{w | ops: any_order(w.ops), unsure: for({part, op} <- others, do: {part, op.value}) ++ unsure}
   end
 
   defp activated(w, copy, revision), do: w |> let_go(fn _value, typed -> typed.of == copy end) |> written(copy, revision)
@@ -1660,7 +1768,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
     put_in(%{w | unsure: List.keydelete(unsure, :order, 0) ++ still}.copies[copy].over?, true)
   end
 
-  # A block of the source's that isn't stored yet, where the copy has its own
+  # A block of the source's that isn't stored yet, where the copy or the revision has its own
   defp copied?(w, document, {{:text, _name} = part, _op}),
     do: is_nil(value(w.saved, part)) and value(document, part) != nil
 
@@ -2089,7 +2197,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
       [root | path] = path
       EditorTab.push(tab, in_entry, %{"field" => root <> Enum.map_join(path, &"[#{&1}]")})
     else
-      "entry_block_form-" <> uid = form
+      [_form, uid] = String.split(form, "_form-")
       render_hook(view, in_block, %{"uid" => uid, "field" => Enum.join(path, "-"), "label" => "Text"})
     end
   end
@@ -2140,8 +2248,11 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
   defp input(w, _who, field) when is_binary(field), do: {{:field, field}, "#{w.c.form}_form", [w.c.singular, field]}
 
   defp input(w, who, n) do
-    with uid when uid != nil <- Enum.at(own_uids(w, who), n - 1),
-         do: {{:text, name(uid)}, "entry_block_form-#{uid}", text_path()}
+    with uid when uid != nil <- Enum.at(own_uids(w, who), n - 1) do
+      if w.tabs[who] |> EditorTab.document() |> Floki.find("#child_block_form-#{uid}") == [],
+        do: {{:text, name(uid)}, "entry_block_form-#{uid}", text_path()},
+        else: {{:text, name(uid)}, "child_block_form-#{uid}", ["child_block" | Enum.drop(text_path(), 2)]}
+    end
   end
 
   # The title of a picture, and what its inputs are named by

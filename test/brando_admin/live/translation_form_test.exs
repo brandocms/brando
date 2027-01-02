@@ -8,6 +8,7 @@ defmodule BrandoAdmin.TranslationFormTest do
   use Brando.LiveCase, async: true, group: :shared_locks
 
   alias Brando.Content.Block
+  alias Brando.EditSession
   alias Brando.Galleries.GalleryObject
   alias Brando.Pages.Page
   alias Brando.ProposalFixtures, as: Fixtures
@@ -1063,6 +1064,136 @@ defmodule BrandoAdmin.TranslationFormTest do
       assert %{entry_blocks: [_ | back]} = saved = load(c.target.id)
       assert block_ids(saved) == block_ids(translation)
       assert Enum.map(back, & &1.block.uid) -- Enum.map(gone, & &1.block.uid) == Enum.map(back, & &1.block.uid)
+    end
+
+    # A translation has each of its source's blocks once, and nobody can take one out of it
+    test "what a working copy brings back stays its own when the entry gets the source's again", %{conn: conn} = c do
+      c =
+        pair(c, fn source ->
+          TranslationFixtures.add_block(source, c.module, c.current_user, "Andre avsnitt", 1)
+          add_container(c, source, ["Første barn"], 2)
+        end)
+
+      %{entry_blocks: [_ | gone]} = translation = load(c.target.id)
+      {:ok, %{revision: number}} = Brando.Revisions.create_revision(translation, c.current_user, false)
+      Enum.each(gone, &drop_block/1)
+      # The source has a second child by now
+      [_, _, %{block: box}] = load(c.source.id).entry_blocks
+      add_child(c, box, "Andre barn", 1)
+      resync(c)
+
+      address = copy_address(c, number)
+      {copy, _html} = live_form(conn, address, "article_form")
+      [_, own, container] = shown = shown_uids(copy)
+      Brando.EditSessionEditors.type(copy, own, "Second paragraph")
+      # It comes from its draft
+      end_session(copy)
+      {copy, _html} = live_form(conn, address, "article_form")
+      assert shown_uids(copy) == shown
+
+      {_other, other_conn} = other_conn()
+      other_conn |> open(c.target.id) |> save_and_stay()
+      assert [_, second, _] = anew = Enum.map(load(c.target.id).entry_blocks, & &1.block.uid)
+      assert second != own
+      settle(copy)
+      assert shown_uids(copy) == shown
+      save(copy)
+
+      saved = load(c.target.id)
+      assert [_, ^own, ^container] = Enum.map(saved.entry_blocks, & &1.block.uid)
+      assert {block_ids(saved), length(anew)} == {block_ids(load(c.source.id)), 3}
+      assert child_texts(saved) == ["Første barn", "Andre barn"]
+      assert Enum.at(texts(%{entry_blocks: Enum.take(saved.entry_blocks, 2)}), 1) == "Second paragraph"
+
+      # And it is a translation still
+      change_year(c, 2031)
+      version = Translations.get_pending_version(Article, c.target.id)
+      assert version |> Translations.pending_content(saved) |> block_ids() == block_ids(saved)
+    end
+
+    # Only the child with somebody's work in it comes back, in a shell of its container
+    test "a container that comes back in a working copy has what the stored one has beside", %{conn: conn} = c do
+      c = pair(c, &add_container(c, &1, ["Første barn", "Andre barn", "Tredje barn"]))
+      %{entry_blocks: [_, %{block: %{children: [_, second, _]}} = container]} = translation = load(c.target.id)
+      {:ok, %{revision: number}} = Brando.Revisions.create_revision(translation, c.current_user, false)
+      {copy, _html} = live_form(conn, copy_address(c, number), "article_form")
+      type_in_child(copy, second.uid, "Second child")
+
+      drop_block(container)
+      c.target.id |> load() |> Brando.EditSession.sync_saved()
+      settle(copy)
+      resync(c)
+      {_other, other_conn} = other_conn()
+      bob = open(other_conn, c.target.id)
+      save_and_stay(bob)
+      assert [_, %{block: %{children: [first, _, third]}}] = load(c.target.id).entry_blocks
+      type_in_child(bob, first.uid, "First child")
+      type_in_child(bob, third.uid, "Third child")
+      save_and_stay(bob)
+      settle(copy)
+      shown = copy |> render() |> form_params("#child_block_form-#{first.uid}")
+      assert get_in(shown, ~w(child_block refs 0 data data text)) == "First child"
+      save(copy)
+
+      saved = load(c.target.id)
+      assert child_texts(saved) == ["First child", "Second child", "Third child"]
+      assert block_ids(saved) == block_ids(translation)
+    end
+
+    defp copy_address(c, number),
+      do: "/admin/articles/update/#{c.target.id}?revision=#{number}&copy=#{Ecto.UUID.generate()}"
+
+    defp end_session(copy) do
+      %{private_session: name} = Brando.TransformerForms.form_assigns(copy, "article_form")
+      session = Article |> EditSession.ref(name) |> EditSession.whereis()
+      EditSession.flush(session)
+      kill_live(copy)
+      ended = Process.monitor(session)
+      Process.exit(session, :kill)
+      assert_receive {:DOWN, ^ended, _, _, _}
+    end
+
+    defp resync(c) do
+      %{id: member, group_id: group} = Translations.get_member(Article, c.target.id)
+      {:ok, _} = Translations.resync_target(group, member)
+    end
+
+    defp type_in_child(view, uid, text) do
+      form = "#child_block_form-#{uid}"
+      path = ~w(child_block refs 0 data data text)
+      params = view |> render() |> form_params(form) |> put_in(path, text) |> Map.put("_target", path)
+      view |> element(form) |> render_change(params)
+      settle(view)
+    end
+
+    # Its translations know a block by its name
+    test "a block of the source that is brought back is the one it is translated from", %{conn: conn} = c do
+      c = pair(c, &TranslationFixtures.add_block(&1, c.module, c.current_user, "Andre avsnitt", 1))
+      translate(c.target, ["First paragraph", "Second paragraph"])
+      view = open(conn, c.source.id)
+      [_first, second] = load(c.source.id).entry_blocks
+      Brando.EditSessionEditors.type(view, second.block.uid, "Andre avsnitt, rettet")
+
+      # Somebody saves a working copy that lacks it, say
+      drop_block(second)
+      c.source.id |> load() |> Brando.EditSession.sync_saved()
+      settle(view)
+      kept = second.block.uid <> "-kept"
+      assert [_, ^kept] = shown_uids(view)
+      save_and_stay(view)
+
+      assert texts(load(c.source.id)) == ["Første avsnitt", "Andre avsnitt, rettet"]
+      version = Translations.get_pending_version(Article, c.target.id)
+
+      assert version |> Translations.pending_content(load(c.target.id)) |> texts() == [
+               "First paragraph",
+               "Second paragraph"
+             ]
+    end
+
+    defp shown_uids(view) do
+      for "entry_block_form-" <> uid <- view |> render() |> Floki.parse_document!() |> Floki.attribute("form", "id"),
+          do: uid
     end
 
     test "a container whose only child the source moved out shows as empty to a second editor", %{conn: conn} = c do
