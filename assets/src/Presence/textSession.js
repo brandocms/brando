@@ -136,7 +136,7 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
         const number = hook.draftRecovery?.number()
         if (number) {
           payload = { ...payload, push: number }
-          field.pushed = number
+          field.pushed = field.last = number
           hook.draftRecovery.sent(input, number)
           queueMicrotask(() => queueMicrotask(() => { if (field.pushed === number) field.pushed = null }))
         }
@@ -144,11 +144,7 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
       // A colleague can have moved the row, or taken out one before it, and the page
       // has yet to hear: the server finds it by its names
       const target = { path: path(), rows: form === hook.$form ? rows(input) : blockItems(input) }
-      const answered = payload.push ? answer => {
-        if (answer?.error) hook.draftRecovery.sentBack(input, payload.push)
-        reply(answer)
-      } : reply
-      return beside(hook).pushEventTo(form.getAttribute('phx-target') || form, 'shared_text', { ...target, ...payload }, answered)
+      return beside(hook).pushEventTo(form.getAttribute('phx-target') || form, 'shared_text', { ...target, ...payload }, reply)
     }
 
     // Release cancels a collection waiting on this edit. Return the input to
@@ -199,8 +195,11 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
     return true
   }
 
+  // The text is another one by now, or its row is gone, and has nothing of what was sent
+  // and isn't stored: that goes as typing. What is typed from here on has another push.
   function resetField(field) {
     const { input, tiptap } = field
+    if (field.last) hook.draftRecovery.sentBack(input, field.last)
     if (bindings.get(input) !== field || !field.reconcile()) return
     release(input)
     if (tiptap) tiptap.restartEditor()

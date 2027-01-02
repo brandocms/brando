@@ -345,8 +345,8 @@ export default function unstored(main, number = counter()) {
       return carry([...entries])
     },
 
-    // What `push` carried of `input`, which the server couldn't take in that way, by
-    // itself. Null when a later one has it.
+    // What `push` carried of `input`, by itself and as typing. Null when a later one has
+    // it, or it is stored.
     sentBack(input, push) {
       const held = [...entries].filter(([, entry]) => entry.input === input && entry.sent === push)
       return held.length ? { ...carry(held), part: true } : null

@@ -272,8 +272,8 @@ export default function draftRecovery(hook) {
       if (number) buffer.sent(number, { input })
       push = null
     },
-    // The server couldn't take a change of a shared text: the row it is in is gone, or
-    // the text is another one by now. What was typed goes as it does without one.
+    // What that push had of the input, a change of a shared text, isn't in the text that
+    // there is now (`textSession.js`)
     sentBack(input, number) {
       const typed = away ? null : buffer.sentBack(input, number)
       if (typed) send(typed)
