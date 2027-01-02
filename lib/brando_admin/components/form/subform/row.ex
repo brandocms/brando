@@ -6,7 +6,6 @@ defmodule BrandoAdmin.Components.Form.Subform.Row do
   use BrandoAdmin, :live_component
   use Gettext, backend: Brando.Gettext
 
-  alias BrandoAdmin.Components.Form.FieldState
   alias BrandoAdmin.Components.Form.Input.SubformHelpers
   alias BrandoAdmin.Components.Form.Subform
   alias Ecto.Changeset
@@ -54,7 +53,7 @@ defmodule BrandoAdmin.Components.Form.Subform.Row do
       identity: Subform.identity(row),
       open?: not listing? or Subform.entry_open?(row, open_entries),
       summary: listing? && Changeset.apply_changes(row.source),
-      cells: FieldState.inputs(row, subform.sub_fields, content(row))
+      cells: Subform.Field.chain(subform.sub_fields, row, content(row))
     }
   end
 
@@ -134,9 +133,9 @@ defmodule BrandoAdmin.Components.Form.Subform.Row do
   defp fields(assigns) do
     ~H"""
     <div id={@id} class="subform-fields" hidden={!@open?}>
-      <Subform.Field.list
+      <Subform.Field.cells
+        :if={@cells}
         cells={@cells}
-        cardinality={:many}
         table={@table?}
         sub_form={@form}
         path={@path}

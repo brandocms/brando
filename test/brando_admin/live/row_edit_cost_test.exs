@@ -12,6 +12,7 @@ defmodule BrandoAdmin.RowEditCostTest do
   alias Brando.Test.FormRows
   alias Brando.Test.Users
   alias BrandoAdmin.Components.Form.DraftRecoveryComponent
+  alias BrandoAdmin.Components.Form.Subform
   alias Phoenix.Socket.Message
   alias Phoenix.Socket.Reply
 
@@ -138,6 +139,35 @@ defmodule BrandoAdmin.RowEditCostTest do
       end
     end
   end
+
+  # The browser has the templates of a row from the rows before it. LiveView sends
+  # those of a loop with each component that has one.
+  test "a row that comes has no templates with it" do
+    [a, b] = views = edited(3)
+    there = for view <- views, do: view |> rows() |> Map.keys()
+
+    for {view, there, patches} <- Enum.zip([[a, b], there, patches(:insert, views)]) do
+      assert [cid] = Map.keys(rows(view)) -- there
+      assert [row] = for(%{c: %{^cid => row}} <- patches, do: row)
+      # That of the input for each language, in a loop of its own
+      assert bytes(templates(row)) < 200
+    end
+  end
+
+  defp rows(view) do
+    {:ok, components} = Phoenix.LiveView.Debug.live_components(view.pid)
+    for %{module: Subform.Row, cid: cid} = row <- components, into: %{}, do: {cid, row}
+  end
+
+  defp templates(%{} = diff) do
+    Enum.flat_map(diff, fn
+      {:p, templates} -> Map.values(templates)
+      {:s, [_ | _] = template} -> [template]
+      {_, part} -> templates(part)
+    end)
+  end
+
+  defp templates(_), do: []
 
   # Without what says that an edit is being stored, and has been. It is the same
   # for any list, and comes when it does, one edit's in the next one's time too.
