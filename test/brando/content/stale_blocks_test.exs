@@ -407,6 +407,21 @@ defmodule Brando.Content.StaleBlocksTest do
       assert block |> vars() |> Enum.map(& &1.key) |> Enum.sort() == ~w(caption cta label size subtitle)
     end
 
+    # Only one of them prints, so the text has to be under the key there is now
+    test "restoring a revision from before the new key existed leaves the text where it prints", c do
+      subtitle = %{"type" => "string", "key" => "subtitle", "label" => "Subtitle", "value" => "Hello"}
+      {page, block} = page_with_block(c, [subtitle], [])
+      block |> var("caption") |> Repo.delete!()
+      {:ok, before} = Brando.Revisions.create_revision(page, c.user)
+
+      assert {:ok, %{stamped: [_]}} = StaleBlocks.apply(c.module, %{{:var, "subtitle"} => {:map, "caption"}}, c.user)
+      block |> var("caption") |> Ecto.Changeset.change(value: "Since then") |> Repo.update!()
+      assert {:ok, _} = Brando.Revisions.set_entry_to_revision(Page, page.id, before.revision, c.user)
+
+      assert %{type: :text, value: "Hello"} = var(block, "caption")
+      refute var(block, "subtitle")
+    end
+
     test "maps a var onto a renamed one of the same type, moving its value", c do
       {_page, block} = page_with_block(c, [link_var()], [])
 

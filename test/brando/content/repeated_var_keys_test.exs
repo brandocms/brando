@@ -38,11 +38,11 @@ defmodule Brando.Content.RepeatedVarKeysTest do
   defp insert!(c, extra \\ %{}),
     do: %Block{} |> Block.recursive_block_changeset(params(c, extra), c.user) |> Repo.insert!()
 
-  defp update!(%{id: id}, params, user) do
+  defp update!(%{id: id}, params, user, opts \\ []) do
     Block
     |> Repo.get!(id)
     |> Repo.preload([:children, :refs, :vars, :block_identifiers, table_rows: :vars])
-    |> Block.recursive_block_changeset(params, user)
+    |> Block.recursive_block_changeset(params, user, opts)
     |> Repo.update!()
   end
 
@@ -146,6 +146,24 @@ defmodule Brando.Content.RepeatedVarKeysTest do
     block = Repo.preload(Repo.get!(Block, block.id), [:children, :refs, :vars, :block_identifiers, table_rows: :vars])
     copy = block |> Changeset.change() |> Blocks.duplicate_block(user_id: c.user.id) |> Changeset.apply_changes()
     for %{vars: vars} <- [copy | copy.table_rows], do: assert(Enum.map(vars, &{&1.key, &1.value}) == @named)
+  end
+
+  # It prints under the key the module has for it now. A revision with both is told apart
+  test "a revision from before a variable was renamed leaves the text where it prints", c do
+    %{table_rows: [row]} = block = insert!(c, %{"vars" => [var("Now")], "table_rows" => [%{"vars" => [var("Now")]}]})
+    for {field, id} <- [block_id: block.id, table_row_id: row.id], do: rename!(field, id, "heading")
+
+    old = fn [%{id: id}] -> [%{var("Hello") | "key" => "title"} |> Map.put("id", id)] end
+    params = %{"vars" => old.(block.vars), "table_rows" => [%{"id" => row.id, "vars" => old.(row.vars)}]}
+    update!(block, params, c.user, restore: true)
+    assert vars(:block_id, block.id) == [{"heading", "Hello"}]
+    assert vars(:table_row_id, row.id) == [{"heading", "Hello"}]
+
+    both = &(old.(&1) ++ [%{var("Its own") | "key" => "heading"}])
+    params = %{"vars" => both.(block.vars), "table_rows" => [%{"id" => row.id, "vars" => both.(row.vars)}]}
+    update!(block, params, c.user, restore: true)
+    assert vars(:block_id, block.id) == [{"title", "Hello"}, {"heading", "Its own"}]
+    assert vars(:table_row_id, row.id) == [{"title", "Hello"}, {"heading", "Its own"}]
   end
 
   describe "an import from before the upgrade" do

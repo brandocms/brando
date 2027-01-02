@@ -344,6 +344,8 @@ defmodule Brando.Content.Block do
   end
 
   defp cast_vars(changeset, user, definitions) do
+    definitions = VarGuard.among(definitions, changeset.params["vars"])
+
     changeset
     |> cast_assoc(:vars,
       with: &block_var_changeset(&1, &2, &3, user, definitions),

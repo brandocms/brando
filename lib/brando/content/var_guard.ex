@@ -95,7 +95,11 @@ defmodule Brando.Content.VarGuard do
   end
 
   @doc "What a table row is held to when no block gave it definitions: no new var is taken."
-  def no_definitions, do: %{by_key: %{}, restore?: false, copy?: false}
+  def no_definitions, do: %{by_key: %{}, sent: [], restore?: false, copy?: false}
+
+  @doc "`definitions` for the vars in `params`, of one block or table row, with the keys they have there."
+  @spec among(map(), term()) :: map()
+  def among(definitions, params), do: Map.put(definitions, :sent, params |> rows() |> Enum.map(&param(&1, "key")))
 
   @doc """
   `var` as it may be cast from `attrs`, and the fields to leave out of the cast.
@@ -107,8 +111,9 @@ defmodule Brando.Content.VarGuard do
   an editor sent), or is `:refused` without one. Restoring a revision (`restore?`) brings a var the module no longer
   defines back as it was: History is how a leftover dropped by
   `Brando.Content.StaleBlocks` returns, it renders nowhere, and revisions only
-  hold what a guarded save or the server wrote. A saved var it has under another key, which
-  `StaleBlocks` has moved since, is as new under that one. With `definitions` `nil`, for a
+  hold what a guarded save or the server wrote. A saved var that has another key by now
+  (`StaleBlocks`, a rename in the module) keeps it, or its value would print no more. Only where
+  the revision has another var under that one (`among/2`) does it go back to its own. With `definitions` `nil`, for a
   caller that has none to give, a new var is cast as it comes.
   """
   @spec hold(term(), map(), map() | nil) :: {term(), [atom()]} | :refused
@@ -134,12 +139,12 @@ defmodule Brando.Content.VarGuard do
   @held [:type, :key, :options]
 
   defp hold_saved(var, attrs, definitions) do
-    %{by_key: by_key, restore?: restore?} = definitions || no_definitions()
+    %{by_key: by_key, sent: sent, restore?: restore?} = definitions || no_definitions()
     var = Changeset.change(var)
     key = param(attrs, "key")
 
     cond do
-      restore? and key not in [nil, var.data.key] -> rename(var, by_key[key])
+      restore? and key not in [nil, var.data.key] and var.data.key in sent -> rename(var, by_key[key])
       definition = reset?(attrs) && by_key[var.data.key] -> reset(var, attrs, definition)
       true -> {var, @held}
     end
@@ -437,7 +442,7 @@ defmodule Brando.Content.VarGuard do
   # An id the owner does not have (a restored revision's row, since deleted)
   # is a new row as well. An unsaved var the owner already holds (a child block
   # casts over its applied state) has no id to compare with. One that is reset is as new,
-  # and so is one that a revision has under another key.
+  # and so can one be that a revision has under another key.
   defp new_var?(vars, saved, restore?) do
     saved = for %{id: id} = var when not is_nil(id) <- saved, into: MapSet.new(), do: {to_string(id), restore? && var.key}
     vars |> rows() |> Enum.any?(&(reset?(&1) or {to_string(param(&1, "id")), restore? && param(&1, "key")} not in saved))
