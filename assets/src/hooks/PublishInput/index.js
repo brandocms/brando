@@ -1,4 +1,15 @@
 export default app => ({
+  // On a page without `Brando.Form` (Globals) nobody else puts what was picked in its
+  // input. The patch that has it can wait for the form, which a change meanwhile locks.
+  mounted() {
+    if (this.el.closest('[phx-hook="Brando.Form"]')) return
+    this.handleEvent('b:validate', ({ target, value }) => {
+      if (target !== this.el.name || value === undefined || this.el.value === String(value)) return
+      this.el.value = value
+      this.el.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  },
+
   // A select can set and publish its input locally before the reply arrives.
   // Only publish a value the patch itself changed.
   beforeUpdate() {

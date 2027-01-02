@@ -274,8 +274,8 @@ importers:
         specifier: 1.8.18
         version: 1.8.18
       phoenix_live_view:
-        specifier: 1.2.16
-        version: 1.2.16
+        specifier: 1.2.18
+        version: 1.2.18
       slugify:
         specifier: 1.6.9
         version: 1.6.9
@@ -1012,8 +1012,8 @@ packages:
   phoenix@1.8.18:
     resolution: {integrity: sha512-/6ytANQFgtKGlJk4xPPNd4f8vk8Er8lCyXi3HGCNARn8gi59oSNY+VjKBX0urmPUxPuImPX2b0ShkAcM+DK90A==}
 
-  phoenix_live_view@1.2.16:
-    resolution: {integrity: sha512-EwHFvUpQ9c2Q8XfuvTBdQFST86DCXlZvV4wtOkRyIO86zrSZmj58mFZDyLZCG9G+hSeVU19FloyKG7cicpYA3w==}
+  phoenix_live_view@1.2.18:
+    resolution: {integrity: sha512-22BeFFEOZLZFWb2Hg42RVbqXy2DFMRqL0UeRriFSlO8opVncOQ53ko2hqitHObQZEhT+GHOZ5597PzHTm8CrKg==}
 
   picocolors@1.1.1:
     resolution: {integrity: sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA==}
@@ -1869,7 +1869,7 @@ snapshots:
 
   phoenix@1.8.18: {}
 
-  phoenix_live_view@1.2.16: {}
+  phoenix_live_view@1.2.18: {}
 
   picocolors@1.1.1: {}
 

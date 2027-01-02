@@ -71,7 +71,7 @@
     "lodash.debounce": "^4.0.8",
     "morphdom": "^2.7.8",
     "phoenix": "1.8.18",
-    "phoenix_live_view": "1.2.16",
+    "phoenix_live_view": "1.2.18",
     "slugify": "1.6.9",
     "sortablejs": "^1.15.7",
     "tippy.js": "^6.3.7",
