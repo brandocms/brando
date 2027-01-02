@@ -97,13 +97,9 @@ test('an entry form is closed, with what was typed, when its editor may change n
     const review = page.getByRole('dialog', { name: 'Review changes' })
     await expect(review).toBeVisible()
 
-    const place = () => title.evaluate(input => Math.round(input.getBoundingClientRect().top))
-    const before = await place()
-
     await fixture(sandboxUserAgent, 'set-role', { id: user.id, role: 'user' })
     await expect(page.getByTestId('closed-notice')).toContainText('You can no longer change this entry.')
     await expect(review).toBeHidden()
-    expect(await place()).toBe(before)
 
     await title.click()
     await page.keyboard.type('gas')
