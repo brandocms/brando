@@ -297,7 +297,8 @@ defmodule Brando.EditSessionTextTest do
   end
 
   defp rows_session(list, rows) do
-    base = fn rows -> Ops.from_entry_blocks([%{id: 1, block: %{:id => 2, :uid => "a", String.to_atom(list) => rows}}]) end
+    block = %{id: 2, uid: "a", vars: [var(7, "title")], refs: [], table_rows: []}
+    base = fn rows -> Ops.from_entry_blocks([%{id: 1, block: Map.put(block, String.to_atom(list), rows)}]) end
     ref = EditSession.ref(Brando.Pages.Page, Ecto.UUID.generate(), :en)
     {:ok, %{session: pid}} = EditSession.join(ref, :blocks, {base.(rows), base.(rows)})
     {:ok, ^pid, _, _} = EditSession.join_text(ref, [])
@@ -333,6 +334,20 @@ defmodule Brando.EditSessionTextTest do
 
   defp names(rows),
     do: for(row <- rows, do: row |> Map.take(~w(id uid key sync_uid)a) |> Map.new(fn {k, v} -> {"#{k}", v} end))
+
+  # The list is among the unsaved changes then, with no more than the names of the other rows.
+  # The block has variables of its own.
+  test "a cell in another row than the one that was changed is bound" do
+    rows = [row("table_rows", 1, "one"), row("table_rows", 2, "two")]
+    {pid, _base} = rows_session("table_rows", rows)
+    {_key, _kind, _value, path} = in_row("table_rows", rows, 0)
+    EditSession.submit(pid, :blocks, {:set_field, "a", path, "Changed", 0}, 1)
+    {key, kind, value, path} = in_row("table_rows", rows, 1)
+    {:ok, field} = EditSession.text(pid, {:bind, key, kind, value, path})
+    update = edit(%{field | snapshot: Base.decode64!(field.snapshot)}, 0, "Late ")
+    assert EditSession.text(pid, {:update, key, field.name, update, path}) == :ok
+    assert {:ok, %{value: "Late In role"}} = EditSession.text(pid, {:bind, key, kind, value, path})
+  end
 
   test "a text that a change finds no place for isn't taken" do
     rows = [row("table_rows", 1, "one"), row("table_rows", 2, "two")]

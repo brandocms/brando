@@ -2079,10 +2079,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     end
   end
 
-  defp read_leaf(map, [{key, name} | rest], stored) when is_map_key(map, key) do
+  defp read_leaf(map, [{key, name} | rest], _stored) when is_map_key(map, key) do
     case find_named(List.wrap(map[key]), key, name) do
       nil -> :removed
-      row -> read_leaf(row, rest, stored)
+      # The names are of the block's own lists, and not of the cells in a row
+      row -> read_leaf(row, rest, %{})
     end
   end
 
