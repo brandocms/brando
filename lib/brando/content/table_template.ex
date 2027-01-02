@@ -23,6 +23,7 @@ defmodule Brando.Content.TableTemplate do
   trait :creator
   trait :timestamped
   trait :ensure_uid
+  trait :validate_var_keys
 
   identifier "{{ entry.name }}"
   persist_identifier false

@@ -603,6 +603,39 @@ sender first, before the first compile.
   all applications before starting the new release. It adds an empty column to
   the galleries of every environment. Rolling it back is refused while a
   recovery copy holds unsaved work, as with `brando_261`.
+- **Variables with the same key.** `brando_262_name_gallery_pictures` also gives
+  every variable of a block, a table row, a module and a table template a key of
+  its own. Where several have the key `photo`, the last one prints, and keeps
+  it. The others become `photo__2`, `photo__3` and so on, or the next number
+  that is free, and keep their place and value. So do two that come in later,
+  with an old revision, import or recovery copy. Pages print the same, but a
+  template that prints or compares a variable's own key in a loop
+  (`{{ var.key }}`) shows the new one. The editor's preview in the block list
+  showed the first of two, and shows the one that prints from now on. The
+  migration logs how many it has renamed, and in which modules and table
+  templates. To see beforehand in how many places there are any, run this in the
+  schema of each environment:
+
+  ```sql
+  SELECT count(*) FROM (
+    SELECT 1 FROM content_vars
+    WHERE num_nonnulls(block_id, table_row_id, module_id, table_template_id) > 0
+    GROUP BY block_id, table_row_id, module_id, table_template_id, key
+    HAVING count(key) > 1
+  ) repeated;
+  ```
+
+  If it finds any, finish imports before you upgrade. An export from before is
+  refused where its table template had two of them, and an import that brought in
+  a block with two can't be undone.
+
+  Code of your own that takes the first of them, as
+  `Enum.find(block.vars, &(&1.key == "photo"))` does, gets the one that prints
+  from then on. Delete the renamed variables from the module if nothing reads
+  them, or give them a key that says what they are for. A module or a table
+  template with two variables of one key is refused from now on, also when it is
+  pasted in. A block can have had two where its module has one: it keeps the
+  other as a variable its module no longer defines.
 - **Your own controls in a form.** What a page types is stored, and sent again
   after a lost connection, from the `input` event of its fields. A script or
   hook of yours that sets a field's value must dispatch it, as it must for the
@@ -989,6 +1022,18 @@ as above (Brando's site template allows no build scripts and declines
 yarn or its own build; without it the task installs and builds both with pnpm.
 Commit the `assets/backend/pnpm-lock.yaml` it writes: the Docker build installs
 from it.
+
+The site's own lock files decide which Vite and Terser build it. Brando's
+templates ask for Vite 8.3.8 and Terser 5.51.4, or newer. Bring both folders
+there, build, and commit the lock files:
+
+```shell
+cd assets/backend && pnpm update vite@^8.3.8 && pnpm build
+cd ../frontend && pnpm update vite@^8.3.8 terser@^5.51.4 && pnpm build
+```
+
+A frontend on Vite 6 or 7 can stay on it: `pnpm update vite` takes the newest
+release of that major.
 
 When the first task's notice says `assets/backend/pnpm-lock.yaml` holds more
 than one version of a CodeMirror package, dedupe the lockfile after the install,
@@ -1598,7 +1643,7 @@ By hand, change every one of these the application declares before fetching
 ```elixir
 # mix.exs
 {:phoenix, "~> 1.8.18"},
-{:phoenix_live_view, "~> 1.2.16"},
+{:phoenix_live_view, "~> 1.2.18"},
 {:phoenix_html, "~> 4.4"},
 {:ecto, "~> 3.14"},
 {:ecto_sql, "~> 3.14"},
@@ -1609,7 +1654,7 @@ By hand, change every one of these the application declares before fetching
 {:igniter, "~> 0.8", only: [:dev, :test]},
 ```
 
-Brando pins `phoenix` 1.8.18 and `phoenix_live_view` 1.2.16 exactly. If the
+Brando pins `phoenix` 1.8.18 and `phoenix_live_view` 1.2.18 exactly. If the
 application also declares `sentry` (`~> 14.0`), `oban` (`~> 2.23`), `cachex`
 (`~> 4.0`), `image`, `req` or another of Brando's dependencies, compare it with
 Brando's `mix.exs` as well. In particular:

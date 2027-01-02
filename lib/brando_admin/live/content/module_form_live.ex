@@ -12,12 +12,15 @@ defmodule BrandoAdmin.Content.ModuleFormLive do
   alias Brando.Content.Var
   alias Brando.Villain.Blocks.TextBlock
   alias BrandoAdmin.Components.Content
+  alias BrandoAdmin.Components.FilePicker
   alias BrandoAdmin.Components.Form.Block.LiquidPreview
   alias BrandoAdmin.Components.Form.Input
   alias BrandoAdmin.Components.Form.Input.Blocks.TipTapLinkDialog
   alias BrandoAdmin.Components.Form.ModuleProps
   alias BrandoAdmin.Components.Form.Primitives
   alias BrandoAdmin.Components.Form.TabNotice
+  alias BrandoAdmin.Components.ImagePicker
+  alias BrandoAdmin.Components.VideoPicker
   alias Ecto.Changeset
 
   import Ecto.Query, only: [from: 2]
@@ -144,6 +147,9 @@ defmodule BrandoAdmin.Content.ModuleFormLive do
           />
         </div>
       </.form>
+      <.live_component module={FilePicker} id="file-picker" current_user={@current_user} />
+      <.live_component module={ImagePicker} id="image-picker" current_user={@current_user} />
+      <.live_component module={VideoPicker} id="video-picker" current_user={@current_user} />
       <.live_component module={TipTapLinkDialog} id="tiptap-link-dialog" />
     </div>
 
@@ -587,7 +593,7 @@ defmodule BrandoAdmin.Content.ModuleFormLive do
         Logger.error(inspect(changeset, pretty: true))
         Logger.error(inspect(changeset.errors, pretty: true))
         Logger.error(inspect(traversed_errors, pretty: true))
-        send(self(), {:toast, gettext("Could not save module. Check the highlighted fields.")})
+        send(self(), {:toast, refusal(changeset)})
 
         form = to_form(changeset, [])
 
@@ -596,6 +602,12 @@ defmodule BrandoAdmin.Content.ModuleFormLive do
         |> assign_stripped_refs()
         |> then(&{:noreply, &1})
     end
+  end
+
+  # The input of a variable's key is in a closed dialog
+  defp refusal(changeset) do
+    Brando.Content.Module.repeated_key_problem(Changeset.get_field(changeset, :vars) || []) ||
+      gettext("Could not save module. Check the highlighted fields.")
   end
 
   # Applies a layout change composed in the variable layout canvas. The canvas

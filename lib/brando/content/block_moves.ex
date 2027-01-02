@@ -64,6 +64,21 @@ defmodule Brando.Content.BlockMoves do
   defp trash_url(url), do: String.replace(url, ~r{/update/\d+$}, "") <> "?status=deleted"
 
   @doc """
+  Locks the entries that own `block_ids`, those in the trash too. It goes before the
+  blocks' own locks, as a save takes them: in the other order the two wait for each other.
+  """
+  def lock_entries(block_ids) do
+    block_ids
+    |> BlockReferences.list_entries_for_block_ids(include_deleted: true)
+    |> Enum.flat_map(&elem(&1, 1))
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.sort()
+    |> Enum.each(fn {schema, ids} ->
+      Repo.all(from(e in schema, where: e.id in ^ids, order_by: e.id, select: e.id, lock: "FOR UPDATE"))
+    end)
+  end
+
+  @doc """
   Runs `change` on the blocks of `entries` (as `entries/1` gives them), as
   `user`: a revision of each entry described `opts[:before]` first, and
   after it one more and an Activity record with `opts[:details]`. Returns

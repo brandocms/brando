@@ -1738,13 +1738,14 @@ defmodule Brando.Villain.Parser do
     Map.new(vars, &(&1 |> unload_moved_relations() |> process_var(escape?)))
   end
 
-  # The key says which entry, image or file the var holds; the loaded struct
-  # is a cache of it, which a change of the key does not replace (a save cast
-  # onto the saved row, a translation relinked). One that no longer matches,
-  # or was empty when the key was set, is read again by its key, as a video
-  # is (`process_var/1`).
+  # The key says which entry, image, video, gallery or file the var holds; the
+  # loaded struct is a cache of it, which a change of the key does not replace
+  # (a save cast onto the saved row, a translation relinked). One that no longer
+  # matches, or was empty when the key was set, is read again by its key.
+  @relations [identifier: :identifier_id, image: :image_id, video: :video_id, gallery: :gallery_id, file: :file_id]
+
   defp unload_moved_relations(%Brando.Content.Var{} = var) do
-    Enum.reduce([identifier: :identifier_id, image: :image_id, file: :file_id], var, fn {name, key}, var ->
+    Enum.reduce(@relations, var, fn {name, key}, var ->
       case {Map.get(var, name), Map.get(var, key)} do
         {%{id: id}, id} -> var
         {%{id: _}, nil} -> Map.put(var, name, nil)
@@ -1908,17 +1909,9 @@ defmodule Brando.Villain.Parser do
     {key, video}
   end
 
-  # `video_id` says which video the var shows. The struct is a cache of it:
-  # the one the editor loaded, which a pick in the editor does not replace
-  # (as for refs, `resolve_ref_assoc/2`) and the provider may have finished
-  # since (`with_provider?/1`). Then the video is read again by id.
-  defp process_var(%Brando.Content.Var{type: :video, key: key, video: video, video_id: id}) when is_integer(id) do
-    if match?(%{id: ^id}, video) and not with_provider?(video),
-      do: {key, video},
-      else: {key, fetch_video_assoc(id)}
-  end
-
-  defp process_var(%Brando.Content.Var{type: :video, key: key, video: video}), do: {key, video}
+  # The provider may have finished one since it was loaded (`with_provider?/1`)
+  defp process_var(%Brando.Content.Var{type: :video, key: key, video: video}),
+    do: {key, if(with_provider?(video), do: fetch_video_assoc(video.id), else: video)}
 
   defp process_var(%Brando.Content.Var{type: :gallery, key: key, gallery: %Ecto.Association.NotLoaded{}} = var) do
     %{gallery: gallery} =

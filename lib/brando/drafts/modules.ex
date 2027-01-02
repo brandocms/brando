@@ -144,13 +144,12 @@ defmodule Brando.Drafts.Modules do
   defp add_defaults(block, nil), do: block
 
   defp add_defaults(block, module) do
+    vars = Enum.map(module.vars || [], &(&1 |> Brando.Color.clear_invalid_var() |> FollowLinkDefault.put()))
+
     block
+    |> Map.put("vars", Brando.Content.VarGuard.defined_keys(block["vars"] || [], vars))
     |> add_missing("refs", "name", module.refs || [])
-    |> add_missing(
-      "vars",
-      "key",
-      Enum.map(module.vars || [], &(&1 |> Brando.Color.clear_invalid_var() |> FollowLinkDefault.put()))
-    )
+    |> add_missing("vars", "key", vars)
   end
 
   defp add_missing(block, field, key, definitions) do

@@ -230,12 +230,8 @@ defmodule Brando.Content.Block do
     changeset
     |> cast_table_rows(user, definitions)
     |> cast_block_identifiers(user)
-    |> cast_assoc(:vars,
-      with: &block_var_changeset(&1, &2, &3, user, definitions.vars),
-      sort_param: :sort_var_ids,
-      drop_param: :drop_var_ids
-    )
-    |> VarGuard.drop_refused(:vars)
+    |> cast_vars(user, definitions.vars)
+    |> Ecto.Changeset.prepare_changes(&VarGuard.name_vars/1)
     |> VarGuard.follow_module()
     |> cast_assoc(:refs, with: &ref_changeset(&1, &2, user))
     |> Brando.Content.RefGuard.guard(user)
@@ -343,13 +339,20 @@ defmodule Brando.Content.Block do
     table_row
     |> cast(attrs, [:block_id])
     |> put_table_row_sync_uid()
+    |> cast_vars(user, definitions)
+    |> change(sequence: position)
+  end
+
+  defp cast_vars(changeset, user, definitions) do
+    definitions = VarGuard.among(definitions, changeset.params["vars"])
+
+    changeset
     |> cast_assoc(:vars,
       with: &block_var_changeset(&1, &2, &3, user, definitions),
       sort_param: :sort_var_ids,
       drop_param: :drop_var_ids
     )
     |> VarGuard.drop_refused(:vars)
-    |> change(sequence: position)
   end
 
   # A new row is the one its params name, through every cast from the one

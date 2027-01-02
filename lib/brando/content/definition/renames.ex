@@ -553,6 +553,8 @@ defmodule Brando.Content.Definition.Renames do
   # to a region while it moves. The importer's table lock already holds the
   # refs and vars.
   defp lock!(ids) do
+    BlockMoves.lock_entries(ids)
+
     Repo.all(
       from(b in Block,
         where: b.id in ^ids or (b.parent_id in ^ids and b.type == :slot),
