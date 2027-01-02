@@ -679,10 +679,12 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   @doc "`SharedText.value/2` for a row's input."
   def value(socket, address), do: with({_key, _spec, _leaf, held} <- held(socket, address), do: held[:value])
 
-  @doc "`{:ok, value}` of the input at `address`, a row's that is in the entry now, or `:error`."
+  @doc "`SharedText.there/2` for a row's input. Of a row that is gone there is nothing."
   def there(socket, address) do
-    with {{:leaf, list, row, _name}, _spec, _leaf, held} <- held(socket, address),
-         true <- Recovery.shown?(context(socket), list, row),
+    ctx = context(socket)
+
+    with {{:leaf, list, row, _name} = key, _spec, _leaf, held} <- held(socket, address),
+         true <- Recovery.shown?(ctx, list, row) and Grants.access(ctx.grants, key) == :write,
          do: {:ok, held[:value]},
          else: (_ -> :error)
   end

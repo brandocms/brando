@@ -8091,15 +8091,12 @@ defmodule BrandoAdmin.Components.Form do
   defp there(socket, input) do
     placed = placed(socket, input)
 
-    if placed.named? and placed.column? and not typed_in?(socket, placed) do
-      case placed.address do
-        ["rows" | _] = address ->
-          with {:ok, value} <- EntryRows.there(socket, address), do: TypedInput.another(placed, value), else: (_ -> nil)
+    module = if match?(["rows" | _], placed.address), do: EntryRows, else: SharedText
 
-        address ->
-          TypedInput.another(placed, SharedText.value(socket, address))
-      end
-    end
+    with true <- placed.named? and placed.column? and not typed_in?(socket, placed),
+         {:ok, value} <- module.there(socket, placed.address),
+         do: TypedInput.another(placed, value),
+         else: (_ -> nil)
   end
 
   # With what a colleague has in its part of a value with several, as hours or the labels

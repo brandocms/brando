@@ -110,6 +110,16 @@ defmodule BrandoAdmin.UnheardTypingTest do
     refute told?(a)
   end
 
+  # It can send any name, and a value that isn't taken
+  @tag at: :field
+  test "a page is told of no field that its form doesn't show", c do
+    html = gone(c.a)
+    a = open(c.conn, c.article)
+    others = for name <- ~w(status creator_id), do: typed_input("article[#{name}]", ["not", "one"])
+    page_returns(a, html, "article_form", others)
+    assert_push_event(a, "b:recovery", %{answers: [[_, _, nil, _], [_, _, nil, _]]})
+  end
+
   for {at, _place} <- @places do
     describe "in a #{at}" do
       @describetag at: at
