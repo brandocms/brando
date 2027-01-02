@@ -1,7 +1,6 @@
 defmodule BrandoAdmin.FrontendEditWithoutBlocksTest do
   # The editor of the published page (`BrandoAdmin.FrontendEdit.EditorLive`) on a field of an
-  # entry without blocks, whose save is another than the one with blocks
-  # (`frontend_edit_live_test.exs`)
+  # entry without blocks. One with blocks: `frontend_edit_live_test.exs`
   use Brando.LiveCase, async: true
 
   alias Brando.FrontendEdit

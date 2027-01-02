@@ -123,38 +123,37 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
   def field_changed(%{assigns: %{frontend_edit: %{}}}), do: notify(:dirty)
   def field_changed(_socket), do: :ok
 
-  @doc "Tells the editor's LiveView a save has started. Returns the socket."
-  def saving(socket), do: tap(socket, fn _ -> notify(:saving) end)
+  # What the form tells of its saves, to the editor's LiveView. Each returns the socket, and
+  # says nothing outside frontend edit mode.
 
-  @doc "Tells the editor's LiveView the save of `entry` succeeded. Returns the socket."
-  def saved(socket, entry), do: tap(socket, fn _ -> notify({:saved, entry}) end)
+  @doc "A save has started."
+  def saving(socket), do: tell(socket, :saving)
 
-  @doc """
-  Tells the editor's LiveView the save stored the entry but not its HTML: a
-  block template failed. `lines` name each block and its error. Returns the socket.
-  """
-  def render_failed(socket, lines), do: tap(socket, fn _ -> notify({:render_failed, lines}) end)
-
-  @doc "Tells the editor's LiveView the save failed with `reason`. Returns the socket."
-  def save_failed(socket, reason), do: tap(socket, fn _ -> notify({:save_failed, reason}) end)
-
-  @doc "Tells the editor's LiveView how a save went, by the context's answer to it. Returns the socket."
-  def stored(socket, {:ok, entry}), do: saved(socket, entry)
-  def stored(socket, {:error, {:source_controlled, _paths}}), do: save_failed(socket, :source_controlled)
+  @doc "How a save went, by the context's answer to it."
+  def stored(socket, {:ok, entry}), do: tell(socket, {:saved, entry})
+  def stored(socket, {:error, {:source_controlled, _paths}}), do: tell(socket, {:save_failed, :source_controlled})
 
   def stored(socket, {:error, %Ecto.Changeset{} = changeset}),
-    do: save_failed(socket, {:invalid, changeset |> traverse_errors(& &1) |> Map.keys()})
+    do: tell(socket, {:save_failed, {:invalid, changeset |> traverse_errors(& &1) |> Map.keys()}})
 
-  def stored(socket, {:error, reason}), do: save_failed(socket, reason)
+  def stored(socket, {:error, reason}), do: tell(socket, {:save_failed, reason})
+
+  @doc """
+  The save stored the entry but not its HTML: a block template failed. `lines` name each
+  block and its error.
+  """
+  def render_failed(socket, lines), do: tell(socket, {:render_failed, lines})
 
   @doc """
   A colleague has deleted blocks the sidebar can be about, or one is back. What its editor
   had written is kept where the edit session stores drafts.
   """
   def deleted(socket, %{text?: text?} = block),
-    do: tap(socket, &notify({:deleted, %{block | text?: text? and SharedText.stores?(&1)}}))
+    do: tell(socket, {:deleted, %{block | text?: text? and SharedText.stores?(socket)}})
 
-  def deleted(socket, deleted), do: tap(socket, fn _ -> notify({:deleted, deleted}) end)
+  def deleted(socket, deleted), do: tell(socket, {:deleted, deleted})
+
+  defp tell(socket, message), do: tap(socket, &if(frontend?(&1), do: notify(message)))
 
   defp notify(message), do: send(self(), {:frontend_edit, message})
 

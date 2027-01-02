@@ -1,0 +1,1 @@
+- A new entry you save for the first time no longer shows a colleague who opened the form of another new entry while yours was being saved. The face stayed until you reloaded the page.

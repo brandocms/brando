@@ -1,0 +1,1 @@
+- **Last editor**: when two editors take turns saving an entry without blocks, the entry names the one who saved last. It went on naming the other one.
