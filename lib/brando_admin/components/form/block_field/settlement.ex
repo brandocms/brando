@@ -17,7 +17,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
   (`Authors`). `Brando.EditSession.rebase/5` applies the ones that are still
   pending by then, under what was typed while the save ran.
 
-  `unsaved/4` is the same for any other write, which settles nothing by itself. A
+  `unsaved/5` is the same for any other write, which settles nothing by itself. A
   revision's working copy replaced the operations there were when it was opened, and
   its save settles those.
 

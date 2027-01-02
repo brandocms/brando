@@ -444,13 +444,13 @@ defmodule Brando.EditSession.Data do
     rows. What was there before is in them now, but for `left`: what the save did
     not store (`BlockField.Settlement`). Of that, what is still pending is made
     again on the rows first.
-  * `:carry` — someone wrote the rows outside the session. All unsaved work
-    is carried over with `Ops.carry/3`.
+  * `:carry` — a page that joined has read other rows than the session has. All
+    unsaved work is carried over with `Ops.carry/3`.
 
   A translation's field goes on with the pending version there is now (`over`).
   Nothing of an earlier one may stay, so it is never carried: `{:error, :unmarked}`
   says that there is no record of what the save read, and what is unsaved has to be
-  told anew (`Settlement.unsaved/4`). Without `over` the entry has none any more, and
+  told anew (`Settlement.unsaved/5`). Without `over` the entry has none any more, and
   what the last one had is carried as any unsaved change.
 
   The rebase counts as one revision. Returns the data and the blocks whose

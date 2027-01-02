@@ -66,9 +66,9 @@ defmodule Brando.EditSession do
   refreshes its rows. Nothing is saved because its value is equal to a stored
   one: a save settles what it asked for, was given back and finds stored.
   Writes from outside the editor (an applied Assistant proposal, an
-  activated revision) arrive through `sync_saved/2`, which carries everyone's
-  unsaved work onto the new rows as ordinary ops (`Ops.carry/4`), like
-  Livebook's `DataSync`.
+  activated revision) arrive through `sync_saved/2`, which makes each change that
+  somebody has unsaved again on the new rows, as an ordinary op
+  (`BlockField.Settlement`).
 
   ## Tenancy
 
@@ -627,7 +627,7 @@ defmodule Brando.EditSession do
   end
 
   # What editors have unsaved is made again on what there is now, but for the operations
-  # that are `settled`, by id (`Settlement.unsaved/4`). `:outside` says that the rows were
+  # that are `settled`, by id (`Settlement.unsaved/5`). `:outside` says that the rows were
   # written outside the session.
   defp settle(session, field, ground, settled, opts) do
     with {:ok, %{state: state, base: base, saved: saved}} <- fetch(session, field, purpose: :settle) do
@@ -697,9 +697,9 @@ defmodule Brando.EditSession do
 
   @doc """
   The entry was written outside the editor. If a session is running for
-  it, its block fields are rebased onto the rows as they are now, carrying
-  every editor's unsaved work over (`Ops.carry/4`). The open editors receive
-  the change like any other and do not reload.
+  it, its block fields are rebased onto the rows as they are now, with
+  every editor's unsaved work made again on those (`Settlement.unsaved/5`). The
+  open editors receive the change like any other and do not reload.
 
   Call it in the process that wrote the entry, after the write, with the
   tenant prefix the entry belongs to. Inside a `Brando.Repo.transaction/2`
