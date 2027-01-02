@@ -14,8 +14,11 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
 
   attr :part, :atom,
     default: :all,
-    values: [:all, :status, :toolbar, :details, :panels],
-    doc: "`:toolbar` is compact with `:details` below it; `:status` is the full save-bar state; `:panels` is recovery"
+    values: [:all, :status, :toolbar, :details, :panels, :over],
+    doc: """
+    `:toolbar` is compact with `:details` below it; `:status` is the full save-bar state; `:panels` is
+    recovery, and `:over` what comes of it while its editor works, for the place over the page
+    """
 
   attr :saved_at, :any, default: nil, doc: "When the entry was last saved, for \"Saved 23:20\""
 
@@ -34,6 +37,15 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
       <p class="draft-save-message draft-offline-status" role="status">
         <.offline_message />
       </p>
+    </div>
+    """
+  end
+
+  def render(%{part: :over} = assigns) do
+    ~H"""
+    <div :if={@state && !@state.open?} id={@id} class="draft-recovery">
+      <.typed_over :if={@state[:notice]} notice={@state.notice} target={@target} />
+      <.taken_out :if={@state[:taken_out]} out={@state.taken_out} target={@target} />
     </div>
     """
   end
@@ -295,13 +307,6 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
             </button>
           </div>
         </footer>
-      </div>
-
-      <%!-- What comes while its editor works stands over the page, and what they can come back to
-            stays where it is. --%>
-      <div :if={@state && !@state.open?} class="form-over">
-        <.typed_over :if={@state[:notice]} notice={@state.notice} target={@target} />
-        <.taken_out :if={@state[:taken_out]} out={@state.taken_out} target={@target} />
       </div>
     </section>
     """

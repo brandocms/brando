@@ -807,18 +807,17 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   # What `tell_deleted/3` told of
   def update(%{event: "put_back", uid: uid}, socket) do
-    {here, rest} = Enum.split_with(socket.assigns.deleted_here, &(hd(&1.uids) == uid))
-    socket = assign(socket, :deleted_here, rest)
-
-    with [snapshot] <- here, {:ok, socket} <- restore_from_snapshot(socket, snapshot) do
+    with %{location: _} = snapshot <- Enum.find(socket.assigns.deleted_here, &(hd(&1.uids) == uid)),
+         {:ok, socket} <- restore_from_snapshot(socket, snapshot) do
       {:ok, push_event(socket, "b:visit_block", %{uid: uid})}
     else
-      {:error, reason} when elem(reason, 0) != :duplicate_uid ->
+      {:error, reason} ->
         send(self(), {:toast, restore_failed(reason)})
-        {:ok, socket}
+        # What it was in is gone too, and can come back
+        {:ok, if(elem(reason, 0) == :unknown_parent, do: socket, else: over(socket, &(hd(&1.uids) == uid)))}
 
-      # Somebody else has put it back
-      _there ->
+      # It is there, or the deletion is saved
+      _ ->
         {:ok, socket}
     end
   end
@@ -1596,16 +1595,24 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
     if Ops.known?(before, uid) and by[:author_id] != me and (mine? or in?) do
       say_deleted(socket, %{field: assigns.block_field, uids: uids, by: by[:author_id], text?: mine?})
-      assign(socket, :deleted_here, [Ops.bin_snapshot(before, uid) | assigns.deleted_here])
+      earlier = Enum.reject(assigns.deleted_here, &(hd(&1.uids) == uid))
+      assign(socket, :deleted_here, [Ops.bin_snapshot(before, uid) | earlier])
     else
       socket
     end
   end
 
-  # It is back already
-  defp tell_deleted(%{assigns: %{deleted_here: deleted, block_ops: ops}} = socket, _message, _before) do
-    {back, deleted} = Enum.split_with(deleted, &Ops.known?(ops, hd(&1.uids)))
-    for %{uids: [uid | _]} <- back, do: say_deleted(socket, {:back, uid})
+  defp tell_deleted(socket, _message, _before), do: socket
+
+  # Whoever brought it back, and however (`assign_ops/2`): there is nothing more to ask
+  defp tell_back(%{assigns: %{deleted_here: [_ | _], block_ops: ops}} = socket),
+    do: over(socket, &Ops.known?(ops, hd(&1.uids)))
+
+  defp tell_back(socket), do: socket
+
+  defp over(%{assigns: %{deleted_here: deleted, block_field: field}} = socket, over?) do
+    {over, deleted} = Enum.split_with(deleted, over?)
+    for %{uids: uids} <- over, do: say_deleted(socket, {:over, field, uids})
     assign(socket, :deleted_here, deleted)
   end
 
@@ -3645,6 +3652,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     |> assign(:block_ops, ops_state)
     |> assign(:root_order, ops_state.order)
     |> assign(:typed_in_gone, for(uid <- socket.assigns[:typed_in_gone] || [], not Ops.known?(ops_state, uid), do: uid))
+    |> tell_back()
     |> maybe_assign_starting_modules()
     |> notify_note_observers()
     |> tell_typed_over()
@@ -3993,10 +4001,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
 
   defp clear_undo(socket), do: socket |> assign(:block_bin, []) |> drop_history() |> let_deleted_go()
 
-  # Saved away, it can't be put back (`tell_deleted/3`)
-  defp let_deleted_go(%{assigns: %{deleted_here: [_ | _], block_field: field}} = socket) do
+  # Saved away, it can't be put back (`tell_deleted/3`). It can still come back from what
+  # its editor has on offer.
+  defp let_deleted_go(%{assigns: %{deleted_here: [_ | _] = deleted, block_field: field}} = socket) do
     say_deleted(socket, {:saved, field})
-    assign(socket, :deleted_here, [])
+    assign(socket, :deleted_here, Enum.map(deleted, &Map.take(&1, [:uids])))
   end
 
   defp let_deleted_go(socket), do: socket

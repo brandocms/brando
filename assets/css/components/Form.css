@@ -954,16 +954,16 @@
   }
 }
 
-/* A notice that comes while its editor works: over the page, under the bar, and nothing
-   moves for it. It stands before the bar in the page and sticks where the bar does, so it
-   is always as far below its own place as the bar is high (the Form hook measures it). */
+/* The notices that come while their editor works: over the page, under the bar, and nothing
+   moves for them. Their place is before the bar in the page and sticks where the bar does, so
+   they are always as far below it as the bar is high (the Form hook measures it). */
 .form-over {
   position: sticky;
   top: 5px;
   z-index: 3;
   height: 0;
 
-  > * {
+  > div {
     position: relative;
     top: calc(var(--form-toolbar-offset, 13px) - 5px);
   }

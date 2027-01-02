@@ -239,7 +239,7 @@ defmodule BrandoAdmin.FrontendEdit.EditorLive do
   defp frontend_edit({:deleted, %{uids: uids} = block}, %{assigns: %{focus: %{target: target}}} = socket),
     do: if(target in uids, do: assign(socket, :gone, block), else: socket)
 
-  defp frontend_edit({:deleted, {:back, uid}}, %{assigns: %{gone: %{uids: [uid | _]}}} = socket),
+  defp frontend_edit({:deleted, {:over, _field, [uid | _]}}, %{assigns: %{gone: %{uids: [uid | _]}}} = socket),
     do: assign(socket, :gone, nil)
 
   defp frontend_edit(_message, socket), do: socket

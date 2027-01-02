@@ -222,7 +222,11 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
             edit_video={@edit_video}
           />
 
-          <LooseRows.notice id={"#{@id}-loose-rows"} rows={@loose_rows} late={@late_text} target={@myself} />
+          <div class="form-over">
+            <div>
+              <LooseRows.notice id={"#{@id}-loose-rows"} rows={@loose_rows} late={@late_text} target={@myself} />
+            </div>
+          </div>
 
           <%!-- The entry's own fields are edited in the full editor. The form
                 is still submitted, as saving runs through it, but with no

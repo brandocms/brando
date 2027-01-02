@@ -4541,7 +4541,21 @@ defmodule BrandoAdmin.Components.Form do
             entry_id={@entry_id}
           />
 
-          <LooseRows.notice id={"#{@id}-loose-rows"} rows={@loose_rows} late={@late_text} target={@myself} />
+          <%!-- What comes while its editor works, one under the other (`.form-over`) --%>
+          <div class="form-over">
+            <div>
+              <.live_component
+                module={DraftRecoveryComponent}
+                id={DraftRecoveryComponent.over_id(@id)}
+                dom_id={"#{@id}-draft-over"}
+                part={:over}
+                seed={@draft_seed}
+                target={@myself}
+                entry_id={@entry_id}
+              />
+              <LooseRows.notice id={"#{@id}-loose-rows"} rows={@loose_rows} late={@late_text} target={@myself} />
+            </div>
+          </div>
 
           <%!-- Leaves the viewport when the toolbar below it sticks; the Form
                 hook then gives the bar its page-coloured band (`is-stuck`). --%>
@@ -5338,11 +5352,12 @@ defmodule BrandoAdmin.Components.Form do
     case Enum.find(deleted, &(hd(&1.uids) == uid)) do
       %{field: field, state: :here} ->
         send_update(BlockField, id: "#{id}-blocks-#{field}", event: "put_back", uid: uid)
-        {:noreply, Drafts.put_back(socket, uid)}
 
       _ ->
-        {:noreply, socket}
+        :ok
     end
+
+    {:noreply, socket}
   end
 
   def handle_event("leave_out", params, socket), do: {:noreply, Drafts.leave_out(socket, params["uid"])}

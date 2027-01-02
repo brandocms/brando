@@ -504,6 +504,22 @@ defmodule BrandoAdmin.BlockSettlementTest do
     await(fn -> EditSession.whereis(EditSession.ref_for(c.article)) == nil end)
   end
 
+  test "a block that came back from the panel can be removed again, and put back", c do
+    uid = insert_own(c)
+    remove(c.b, uid)
+    save(c.b)
+    await(fn -> has_element?(c.a, "[data-testid=taken-out] button", "Have a look") end)
+    c.a |> element("[data-testid=taken-out] button", "Have a look") |> render_click()
+    c.a |> element("[data-testid=draft-panel] button[phx-click=draft_restore]") |> render_click()
+    for view <- [c.a, c.b], do: await(fn -> has_element?(view, "#entry_block_form-#{uid}") end)
+
+    remove(c.b, uid)
+    await(fn -> has_element?(c.a, "[data-testid=taken-out] button", "Put it back") end)
+    c.a |> element("[data-testid=taken-out] button", "Put it back") |> render_click()
+    for view <- [c.a, c.b], do: await(fn -> shown_text(view, uid) == "<p>Written by Ann</p>" end)
+    await(fn -> not has_element?(c.a, "[data-testid=taken-out]") end)
+  end
+
   test "a new block a colleague removes can be restored after its author has gone on in others", c do
     uid = insert_own(c)
     remove(c.b, uid)
@@ -732,6 +748,24 @@ defmodule BrandoAdmin.BlockSettlementTest do
         assert c.a |> element("[data-testid=draft-status]") |> render() =~ "No unsaved changes"
         refute has_element?(c.a, "[data-testid=taken-out]")
       end
+    end
+
+    # Ann has answered for the block as it was then
+    test "is asked about in a block she discarded before, which is back", c do
+      name_row(c.a, 1, "Carol by Ann")
+      flush_all()
+      remove(c.b, "table")
+      await(fn -> has_element?(c.a, "[data-testid=taken-out]") end)
+      c.a |> element("[data-testid=taken-out] button", "Discard") |> render_click()
+      c.b |> with_target(cid_of(c.b, "#block-field-blocks")) |> render_hook("restore_block", %{})
+      await(fn -> has_element?(c.a, "#entry_block_form-table") and length(row_names(c.a)) == 2 end)
+
+      name_row(c.a, 1, "Carol again")
+      flush_all()
+      remove_row(c.b, "table", 1)
+      save(c.b)
+      await(fn -> has_element?(c.a, "[data-testid=taken-out] button", "Have a look") end)
+      assert offered(c.a) =~ "Carol again"
     end
 
     test "isn't put back with a new row unasked", c do

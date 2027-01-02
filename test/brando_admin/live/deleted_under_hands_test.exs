@@ -149,6 +149,48 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
     assert state(c.article).order == ~w(one two three)
   end
 
+  test "one that is put away in the panel is asked about no more", c do
+    both_see(c, "one")
+    saved_away(c, "one")
+    c.b |> element("#{@notice} button", "Have a look") |> render_click()
+    c.b |> element("[data-testid=draft-panel] button[phx-click=draft_dismiss]") |> render_click()
+    refute has_element?(c.b, @notice)
+  end
+
+  test "one that is put back leaves what was saved away before it to be answered", c do
+    both_see(c, "one")
+    saved_away(c, "one")
+    render_hook(c.b, "block_focused", %{"uid" => "two", "field" => "f", "label" => "L"})
+    settle(c.b)
+    blocks(c.a, event: "delete_block", uid: "two")
+    await(fn -> has_element?(c.b, "#{@notice} button", "Put it back") end)
+    c.b |> element("#{@notice} button", "Put it back") |> render_click()
+    await(fn -> there?(c.b, "two") end)
+    await(fn -> has_element?(c.b, "#{@notice} button", "Have a look") end)
+  end
+
+  test "a block whose container is gone too says why it can't come back, and waits for it", c do
+    c = two_rows(c)
+    type_item(c.b, "x", "<p>Bob in x</p>")
+    await(fn -> {"x", "<p>Bob in x</p>"} in shown_row(c.a, "left") end)
+    blocks(c.a, event: "delete_block", uid: "x")
+    await(fn -> has_element?(c.b, @notice) end)
+    blocks(c.a, event: "delete_block", uid: "left")
+    await(fn -> not there?(c.b, "left") end)
+
+    Brando.endpoint().subscribe("user:#{c.bob.id}")
+    c.b |> element("#{@notice} button", "Put it back") |> render_click()
+    settle(c.b)
+    refute there?(c.b, "left")
+    assert has_element?(c.b, "#{@notice} button", "Put it back")
+
+    c.a |> with_target(cid_of(c.a, "#block-field-blocks")) |> render_hook("restore_block", %{})
+    await(fn -> there?(c.b, "left") end)
+    c.b |> element("#{@notice} button", "Put it back") |> render_click()
+    await(fn -> {"x", "<p>Bob in x</p>"} in shown_row(c.a, "left") end)
+    await(fn -> not has_element?(c.b, @notice) end)
+  end
+
   test "to have moved it is not to have written in it", c do
     blocks(c.b, event: "move_block", uid: "one", by: 1)
     await(fn -> state(c.article).order == ~w(two one three) end)
@@ -179,6 +221,14 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
 
     refute_received %Phoenix.Socket.Broadcast{event: "toast"}
     assert state(c.article).order == ~w(one two three)
+  end
+
+  # Ann deletes it and saves, and it is on offer to Bob
+  defp saved_away(c, uid) do
+    blocks(c.a, event: "delete_block", uid: uid)
+    await(fn -> has_element?(c.b, @notice) end)
+    save(c.a)
+    await(fn -> has_element?(c.b, "#{@notice} button", "Have a look") end)
   end
 
   defp both_see(c, uid) do
