@@ -355,13 +355,15 @@ defmodule BrandoAdmin.ShownFromStoreTest do
 
     # An earlier Brando stored that as a value
     test "says why of a value in its HTML that was stored with the page's mark, which goes with the next save", c do
-      roots!(c, [
-        put_in(html(c, "root"), ["refs", Access.at(0), "data", "data", "values"], %{"price" => "1", "_unused_price" => ""})
-      ])
+      roots!(c, [html(c, "root")])
+      mark = ~s|jsonb_set(data, '{data,values}', '{"price": "1", "_unused_price": ""}')|
+      Repo.query!("UPDATE content_refs SET data = #{mark} WHERE uid = 'ref-root'")
 
       view = open(c)
       price = ~w(entry_block block refs 0 data data values price)
       set(view, "root", price, "abc")
+      assert errors(view) == ["root"]
+      refuse_save(view)
       assert errors(view) == ["root"]
       set(view, "root", price, "2")
       save(view)

@@ -2370,13 +2370,14 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   end
 
   # A form reads a field from the changes, then from the params. A list or a map that
-  # is no change is left out, as its params are not what the field holds.
+  # is no change is left out, as its params are not what the field holds. Of a map that
+  # is one they can have more: what was taken out of it, or LiveView's `_unused_price`.
   defp invalid_params(%{errors: [_ | _] = errors, params: %{} = params, changes: changes}) do
     for {field, _error} <- errors,
         {:ok, value} <- [Map.fetch(params, to_string(field))],
         is_map_key(changes, field) or not (is_map(value) or is_list(value)),
         into: %{},
-        do: {to_string(field), value}
+        do: {to_string(field), if(is_non_struct_map(changes[field]), do: changes[field], else: value)}
   end
 
   defp invalid_params(_changeset), do: nil
