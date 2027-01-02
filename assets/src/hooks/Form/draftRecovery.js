@@ -2,6 +2,7 @@ import { draw } from '../../Presence/drawn.js'
 import pendingInputs from '../../Presence/pending.js'
 import { giveBack, own } from '../../Presence/theirs.js'
 import { forget, moved, unstoredOn } from '../../Presence/unstored.js'
+import { lineIsLost } from '../../line.js'
 import { flushChanges } from './saveForm.js'
 
 // The download already contains the full, formatted JSON. Mirror its UTF-8
@@ -83,6 +84,7 @@ export default function draftRecovery(hook) {
     shown = buffer.waiting
     hook.js()[shown ? 'addClass' : 'removeClass'](hook.el, 'draft-pending')
   }
+  const showLine = () => hook.js()[away || lineIsLost() ? 'addClass' : 'removeClass'](hook.el, 'draft-offline')
   // The database can be back though the connection never went. The server's alert
   // about it (`b:alert`) closes when all of it has gone through.
   let told = buffer.refused
@@ -226,6 +228,7 @@ export default function draftRecovery(hook) {
   window.addEventListener('phx:navigate', onNavigate)
   window.addEventListener('phx:page-loading-start', onLoading)
   window.addEventListener('phx:update', onPatch)
+  window.addEventListener('brando:line', showLine)
   hook.handleEvent('b:recovery', event => {
     if (!ours(event)) return
     const { unheardInputs: unheard, inputs: typed } = buffer
@@ -281,6 +284,12 @@ export default function draftRecovery(hook) {
       buffer.takenBack(input)
       showPending()
     },
+    does(key, deed) {
+      const answer = buffer.does(key, deed)
+      showPending()
+      answer.then(showPending)
+      return answer
+    },
     // A push that is not LiveView's own of a form's change: its number
     number: () => buffer.number(),
     sent(input, number = push?.number) {
@@ -299,15 +308,15 @@ export default function draftRecovery(hook) {
       showPending()
     },
     disconnected() {
-      hook.js().addClass(hook.el, 'draft-offline')
       away = true
+      showLine()
       buffer.lost()
       pendingInputs.lost()
       showPending()
     },
     reconnected() {
-      hook.js().removeClass(hook.el, 'draft-offline')
       away = false
+      showLine()
       send()
     },
     destroy() {
@@ -321,6 +330,7 @@ export default function draftRecovery(hook) {
       window.removeEventListener('phx:navigate', onNavigate)
       window.removeEventListener('phx:page-loading-start', onLoading)
       window.removeEventListener('phx:update', onPatch)
+      window.removeEventListener('brando:line', showLine)
     },
   }
 }

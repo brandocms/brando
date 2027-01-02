@@ -5067,11 +5067,6 @@ msgstr "Endringene utføres først når du bekrefter dem."
 msgid "Changes are saved with this entry."
 msgstr "Endringer lagres sammen med dette elementet."
 
-#: lib/brando_admin/components/form/draft_recovery.ex
-#, elixir-autogen, elixir-format
-msgid "Changes are waiting to reach recovery storage. Keep this editor open while reconnecting."
-msgstr "Endringer venter på å bli lagret som gjenopprettingskopi. Hold redigeringen åpen mens forbindelsen gjenopprettes."
-
 #: lib/brando_admin/live/ai/assistant_live.ex
 #, elixir-autogen, elixir-format
 msgid "Changes by entry"
@@ -6208,11 +6203,6 @@ msgstr "Kobler til..."
 #, elixir-autogen, elixir-format
 msgid "Connection"
 msgstr "Tilkobling"
-
-#: lib/brando_admin/components/form/draft_recovery.ex
-#, elixir-autogen, elixir-format
-msgid "Connection interrupted — reconnecting…"
-msgstr "Forbindelsen er brutt — kobler til på nytt…"
 
 #: lib/brando_admin/live/sites/mcp_live.ex
 #, elixir-autogen, elixir-format
@@ -14177,6 +14167,16 @@ msgstr "Ingen blokker ennå"
 #, elixir-autogen, elixir-format
 msgid "No calls in the last hour"
 msgstr "Ingen kall den siste timen"
+
+#: lib/brando_admin/components/layouts/root.html.heex
+#, elixir-autogen, elixir-format
+msgid "No connection."
+msgstr "Ingen forbindelse."
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "No connection. What you write is kept here until it is back."
+msgstr "Ingen forbindelse. Det du skriver, blir tatt vare på her til den er tilbake."
 
 #: lib/brando_admin/live/sites/mcp_live.ex
 #, elixir-autogen, elixir-format

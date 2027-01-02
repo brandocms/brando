@@ -132,6 +132,14 @@ export default class AdminSocket extends Socket {
     if (message.event === 'phx_leave' && timedOut.delete(channel)) {
       if (globalThis.BrandoUploads?._hook?.timeoutEntry?.(message.topic.slice(4))) return
     }
-    return super.push(message, channel)
+    super.push(message, channel)
+    if (this.isConnected()) this.onSent?.()
+  }
+
+  // Gives up a connection that has gone quiet and makes a new one, as Phoenix does when
+  // a heartbeat has no answer.
+  breakOff() {
+    this.pendingHeartbeatRef ||= this.makeRef()
+    this.heartbeatTimeout()
   }
 }

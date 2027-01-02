@@ -246,3 +246,34 @@ test('binary data with many new byte pairs stays whole, a repeated window still 
   channel.push('chunk', bytes.buffer)
   assert.equal(sent.length, 32)
 })
+
+test('a connection that has gone quiet is given up, and its channels join over a new one', t => {
+  const { socket, sent, join, reply } = fixture(t)
+  t.mock.method(socket, 'waitForBufferDone', (_transport, done) => done())
+  t.mock.method(socket, 'waitForSocketClosed', (_transport, done) => done())
+  const channel = join('lv:page')
+  const [quiet, errors] = [socket.conn, []]
+  let closed = 0
+  quiet.close = () => closed++
+  channel.onError(reason => errors.push(reason.reason ?? reason))
+  socket.breakOff()
+  assert.deepEqual([closed, errors.length, socket.isConnected()], [1, 1, false])
+
+  t.mock.timers.tick(50)
+  assert.notEqual(socket.conn, quiet)
+  socket.conn.onopen()
+  const message = sent.findLast(({ event }) => event === 'phx_join')
+  reply(message)
+  assert.equal(channel.isJoined(), true)
+})
+
+test('the page is told of what goes out, and not of what waits for a connection', t => {
+  const { socket } = fixture(t)
+  let out = 0
+  socket.onSent = () => out++
+  socket.push({ topic: 'lv:page', event: 'event', payload: {} })
+  assert.equal(out, 1)
+  socket.conn.readyState = 3
+  socket.push({ topic: 'lv:page', event: 'event', payload: {} })
+  assert.equal(out, 1)
+})

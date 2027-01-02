@@ -60,6 +60,7 @@ defmodule BrandoAdmin.Components.Form do
   alias BrandoAdmin.Components.Form.BlockField.Ground
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.BlockField.Settlement
+  alias BrandoAdmin.Components.Form.DraftRecovery
   alias BrandoAdmin.Components.Form.DraftRecoveryComponent
   alias BrandoAdmin.Components.Form.Drafts
   alias BrandoAdmin.Components.Form.EntryHeader
@@ -4478,6 +4479,7 @@ defmodule BrandoAdmin.Components.Form do
         data-draft-enabled={@holds_typing? && "true"}
         data-draft-form-id={@id}
         data-draft-leave-message={leave_message()}
+        data-line-lost={DraftRecovery.line_lost()}
         data-save-closes={@layout == :entry}
         data-notes={notes?(@layout, @entry_id) && "#{@id}-notes"}
         data-closed={@closed?}

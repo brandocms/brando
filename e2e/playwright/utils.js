@@ -134,11 +134,18 @@ const liveConnection = page => (page.__liveConnection ??= { refused: false, sock
 const routeLiveSocket = async page => {
   const live = liveConnection(page)
   let hold = null
+  let refuses = false
   const held = []
   await page.routeWebSocket(/\/live\/websocket/, ws => {
     if (live.refused) return ws.close({ code: 4001, reason: 'e2e: connection lost' })
     const server = ws.connectToServer()
     live.sockets.add({ ws, server })
+    ws.onMessage(message => {
+      const [joinRef, ref, topic, event] = refuses && typeof message === 'string' ? JSON.parse(message) : []
+      if (event !== 'phx_join') return server.send(message)
+      const response = { reason: 'join crashed' }
+      ws.send(JSON.stringify([joinRef, ref, topic, 'phx_reply', { status: 'error', response }]))
+    })
     server.onMessage(message => {
       if (hold?.waits && String(message).includes(hold.from)) hold.begin()
       if (hold && !hold.waits) held.push({ text: String(message), send: () => ws.send(message) })
@@ -146,6 +153,8 @@ const routeLiveSocket = async page => {
     })
   })
   return {
+    // The server takes no page in, as one that is stopping
+    refuseJoins: is => { refuses = is },
     // From the message that has `from` on, what the server sends waits until `release`.
     // Resolves when that one is there.
     holdFrom: from => new Promise(resolve => {

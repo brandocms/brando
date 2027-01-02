@@ -51,10 +51,12 @@ export default class Toast {
     })
   }
 
-  // The socket dropped: say so until it is back, then confirm it briefly.
-  connection(connected, message) {
+  // There is no connection: said for as long as that is so, and once more when it is asked.
+  // A form that keeps what is written says that too.
+  connection(lost) {
     this.remove(this.connectionToast)
-    this.connectionToast = this.add({ kind: connected ? 'success' : 'error', text: message })
+    const { lineLost } = (document.querySelector('[data-draft-enabled][data-line-lost]:not([data-closed])') || document.body).dataset
+    this.connectionToast = lost ? this.add({ kind: 'error', text: lineLost }) : null
   }
 
   // A report of background work: shows, updates or ends its toast. A work

@@ -1,3 +1,5 @@
+import { lineIsLost } from '../../line.js'
+
 // Saving pushes the main form's fields as an event rather than submitting
 // the form.
 //
@@ -80,6 +82,11 @@ function readyToCollect(form, key, retry) {
   const root = formRoot(form)
   const session = root?.brandoSession
   const epoch = root?.dataset?.textSession
+  // Without a connection there is no save, and it is said that there is none
+  if (lineIsLost()) {
+    window.dispatchEvent(new CustomEvent('brando:line'))
+    return false
+  }
   // Disconnect clears the session even if the rendered epoch stays put.
   if (session === null || (epoch && !session) || form.isConnected === false) return false
   const current = () => !session ||

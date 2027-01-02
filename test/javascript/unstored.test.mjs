@@ -1127,3 +1127,29 @@ test('what was typed in a block is found again after the block has moved, and ha
   assert.equal(buffer.holds(variable(form({ block: 'b1' }), { key: 'role' })), false)
   assert.equal(buffer.holds(variable(form({ block: 'b2' }), { key: 'name' })), false)
 })
+
+// A drag is no typing: there is nothing to send again but to do it once more
+test('what an editor did is done again when the page is back, until it has an answer', async () => {
+  const buffer = unstored(() => form())
+  const tries = []
+  const drag = answers => again => new Promise(resolve => tries.push({ again, answer: status => resolve([{ status }]), ...answers }))
+  const settle = () => new Promise(setImmediate)
+
+  buffer.does('block', drag({ of: 'first' }))
+  buffer.does('block', drag({ of: 'second' }))
+  assert.equal(buffer.waiting, true)
+  tries[0].answer('fulfilled')
+  await settle()
+  assert.equal(buffer.waiting, true, 'the last one counts')
+
+  // Without a connection nothing takes it
+  tries[1].answer('rejected')
+  await settle()
+  assert.equal(buffer.waiting, true)
+  buffer.lost()
+  buffer.again()
+  assert.deepEqual(tries.slice(2).map(({ of, again }) => [of, again]), [['second', true]])
+  tries[2].answer('fulfilled')
+  await settle()
+  assert.equal(buffer.waiting, false)
+})

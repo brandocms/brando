@@ -209,6 +209,8 @@ const counter = () => {
 
 export default function unstored(main, number = counter()) {
   const entries = new Map()
+  // What its editor did that isn't typing, as a drag, until it has an answer
+  const deeds = new Map()
   // Where each input was when it was last asked for
   const places = new WeakMap()
   // The last push the server said is stored
@@ -297,6 +299,13 @@ export default function unstored(main, number = counter()) {
   // The answer has come about the input that was sent as `stamp`
   const heard = (entry, stamp) => { if (entry.unheard?.stamp === stamp) entry.unheard = false }
 
+  const done = (key, deed, answer) => {
+    answer.then(([result]) => {
+      if (result?.status === 'fulfilled' && deeds.get(key) === deed) deeds.delete(key)
+    })
+    return answer
+  }
+
   // `held` in a push of its own
   const carry = held => {
     const push = number()
@@ -311,7 +320,7 @@ export default function unstored(main, number = counter()) {
   }
 
   return {
-    get waiting() { return entries.size > 0 },
+    get waiting() { return entries.size + deeds.size > 0 },
 
     // The server could not keep some of it
     get refused() { return [...entries.values()].some(({ refused }) => refused) },
@@ -400,6 +409,7 @@ export default function unstored(main, number = counter()) {
     again() {
       last = 0
       away = false
+      for (const [key, deed] of deeds) done(key, deed, deed(true))
       return carry([...entries])
     },
 
@@ -408,6 +418,12 @@ export default function unstored(main, number = counter()) {
     sentBack(input, push) {
       const held = [...entries].filter(([, entry]) => entry.input === input && entry.sent === push)
       return held.length ? { ...carry(held), part: true } : null
+    },
+
+    // `deed` does it, once more with `true`, and gives the answer
+    does(key, deed) {
+      deeds.set(key, deed)
+      return done(key, deed, deed(false))
     },
 
     // What no push will carry any more: its input was taken out of the page, or
@@ -525,7 +541,10 @@ export default function unstored(main, number = counter()) {
       }
     },
 
-    clear() { entries.clear() },
+    clear() {
+      entries.clear()
+      deeds.clear()
+    },
   }
 }
 
@@ -548,6 +567,8 @@ export function unstoredOn(page, main) {
 }
 
 const some = asks => [...pages.values()].some(({ buffer }) => asks(buffer))
+// Whether any form on the page does
+export const holdsAny = () => some(buffer => buffer.waiting)
 export const holds = input => some(buffer => buffer.holds(input))
 export const unheard = (input, to) => some(buffer => buffer.unheard(input, to))
 export const keeps = input => some(buffer => buffer.keeps(input))
