@@ -1227,7 +1227,9 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
       Process.put(:names, Enum.uniq((revision.order || []) ++ Process.get(:names)))
       tab = to_revision(tab, number)
       %{"copy" => id} = address(tab)
-      w = put_in(w.copies[{:copy, w.n}], copy(w, owner(who), number, id, seen(w, w.shows[who])))
+      copy = copy(w, owner(who), number, id, seen(w, w.shows[who]))
+      # What the copy they come from has seen can be something new by now, and is for this one
+      w = put_in(w.copies[{:copy, w.n}], %{copy | sure?: w.shows[who] == :entry or w.copies[w.shows[who]].sure?})
       %{w | focus: Map.delete(w.focus, who)} |> put_tab(who, tab) |> put_in([:shows, who], {:copy, w.n})
     end
   end
