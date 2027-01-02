@@ -24,6 +24,7 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
 
   import Ecto.Changeset, only: [apply_changes: 1, get_assoc: 2, traverse_errors: 2]
 
+  alias Brando.Villain.StoredMedia
   alias BrandoAdmin.Components.FilePicker
   alias BrandoAdmin.Components.Form.Agents
   alias BrandoAdmin.Components.Form.BlockField
@@ -86,7 +87,7 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
         [name, :"entry_#{name}", :"rendered_#{name}", :"rendered_#{name}_at"]
       end)
 
-    entry = changeset |> apply_changes() |> Map.drop(block_fields)
+    entry = changeset |> apply_changes() |> Map.drop(block_fields) |> StoredMedia.read()
 
     for {name, _block_module, _entry_blocks, _opts} <- block_map do
       # In edit mode, as the page was rendered: embedded fragments keep their
@@ -96,6 +97,7 @@ defmodule BrandoAdmin.Components.Form.FrontendEditor do
           changeset
           |> get_assoc(:"entry_#{name}")
           |> Brando.Utils.apply_changes_recursively()
+          |> StoredMedia.read()
           |> Brando.Villain.parse(entry, annotate_blocks: true)
           |> IO.iodata_to_binary()
         end)
