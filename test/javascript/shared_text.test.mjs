@@ -104,6 +104,43 @@ test('typing before bind targets only text present at focus', () => {
   assert.equal(input.value, 'Zq')
 })
 
+// For what holds the typing until it is stored, and a slug beside the title
+test('an undo and a redo that change the text are typing, and one that changes nothing is none', () => {
+  const doc = new Y.Doc()
+  doc.getText('title').insert(0, 'ab')
+  const a = editor(doc)
+  const heard = []
+  a.input.addEventListener('input', () => heard.push(a.input.value))
+  const press = shiftKey => a.input.dispatchEvent(Object.assign(new Event('keydown'), { key: 'z', ctrlKey: true, shiftKey }))
+  press(false)
+  a.type('abc')
+  press(false)
+  press(false)
+  press(true)
+  press(true)
+  assert.deepEqual(heard, ['ab', 'abc'])
+})
+
+// A textarea has one kind of line break, and a stored text can have another
+test('a redo is there after the undo of typing in a text with other line breaks', () => {
+  const doc = new Y.Doc()
+  doc.getText('title').insert(0, 'a\r\nb')
+  let value = ''
+  const input = textInput()
+  Object.defineProperty(input, 'value', { get: () => value, set: text => { value = text.replace(/\r\n/g, '\n') } })
+  const field = plainText(input)
+  field.bind(doc, 'title', null, Y)
+  input.addEventListener('input', () => field.input())
+  const press = shiftKey => input.dispatchEvent(Object.assign(new Event('keydown'), { key: 'z', ctrlKey: true, shiftKey }))
+  input.value = 'a\nbc'
+  field.input()
+  press(false)
+  assert.equal(input.value, 'a\nb')
+  press(true)
+  assert.equal(input.value, 'a\nbc')
+  field.destroy()
+})
+
 test('a pending bind uses both deletion ranges and undo only restores the waiting editor’s item', () => {
   for (const [at, peer] of [[0, 3], [3, 0], [0, 0]]) {
     const input = textInput('aaaa')
