@@ -674,8 +674,7 @@ defmodule Brando.Content.Transfer.EntryCodec do
 
   @doc """
   Whether `entry` still has the `fingerprint` recorded when it was imported:
-  a fingerprint from before brando_262 digested two vars with one key as they
-  were, one from before brando_234 its vars' instructions as
+  a fingerprint from before brando_234 digested its vars' instructions as
   text, one from before brando_225 its `rich_text` vars as `html`, and an
   earlier one a page's `breadcrumbs`.
   """

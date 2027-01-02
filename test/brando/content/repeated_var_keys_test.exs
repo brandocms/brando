@@ -207,28 +207,6 @@ defmodule Brando.Content.RepeatedVarKeysTest do
       import!(c)
       assert stored(c.target, c.user) == [@named]
     end
-
-    test "can be undone, and gives back the two that were there", c do
-      old = insert!(c, %{"vars" => [var("Older"), var("Old")]})
-      rename!(:block_id, old.id, "title")
-      Repo.insert!(struct(Page.Blocks, entry_id: c.target.id, block_id: old.id, sequence: 0))
-      receipt = import!(c)
-
-      # As it was stored then, and its digest
-      [%{block: %{id: id}}] = load(c.target, c.user).entry_blocks
-      rename!(:block_id, id, "title")
-      [key] = Map.keys(receipt.after)
-
-      digest =
-        load(c.target, c.user).entry_blocks |> Brando.Drafts.Params.snapshot() |> Brando.Content.Definition.Value.digest()
-
-      receipt |> Changeset.change(after: put_in(receipt.after, [key, "fingerprint"], digest)) |> Repo.update!()
-
-      upgrade!(:module_id, c.module.id)
-      upgrade!(:block_id, id)
-      assert {:ok, _} = Transfer.restore(receipt.id, c.user)
-      assert stored(c.target, c.user) == [[{"title__2", "Older"}, {"title", "Old"}]]
-    end
   end
 
   test "a whole recovery copy from before the upgrade keeps each text where the module has it now", c do

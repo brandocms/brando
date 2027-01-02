@@ -11,4 +11,6 @@
 
 - A block gets a variable that its module has been given once, also when its entry is saved at the same moment, or the shared module is saved twice. It could get the variable twice.
 
-- Activating a revision from before "Resolve blocks" gave a variable another key brings both variables back, each with its own key. The block got two with the same one.
+- Activating a revision from before "Resolve blocks" put a variable in another one's place brings both back, each with its own key. The block got two with the same one.
+
+- "Resolve blocks" and a save of an entry with one of the blocks wait for each other. One of them could fail. The same goes for activating a revision while its module is saved.

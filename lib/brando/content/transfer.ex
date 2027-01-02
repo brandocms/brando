@@ -1081,9 +1081,9 @@ defmodule Brando.Content.Transfer do
 
   @doc """
   Whether `entry` still has `fingerprint`, which `entry_fingerprint/1` may have
-  taken before it left a page's `breadcrumbs` out, before brando_262 gave vars with one key
-  a key each, before brando_234 made var instructions a language map, or before brando_225
-  named `html` vars `rich_text`.
+  taken before it left a page's `breadcrumbs` out, before brando_234 made var
+  instructions a language map, or before brando_225 named `html` vars
+  `rich_text`.
   """
   def entry_fingerprint?(entry, fingerprint),
     do: entry_fingerprint(entry) == fingerprint or fingerprint in earlier_fingerprints(entry)

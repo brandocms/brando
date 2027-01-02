@@ -625,6 +625,10 @@ sender first, before the first compile.
   ) repeated;
   ```
 
+  If it finds any, finish imports before you upgrade. An export from before is
+  refused where its table template had two of them, and an import that brought in
+  a block with two can't be undone.
+
   Code of your own that takes the first of them, as
   `Enum.find(block.vars, &(&1.key == "photo"))` does, gets the one that prints
   from then on. Delete the renamed variables from the module if nothing reads
