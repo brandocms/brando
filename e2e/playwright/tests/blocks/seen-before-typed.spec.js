@@ -40,6 +40,13 @@ const hearing = (...pages) => {
   return (on, text) => expect.poll(() => heard.some(([by, said]) => by === on && said.includes(text))).toBe(true)
 }
 
+// ProseMirror sets its caret once more just after it has got the focus, and End pressed by
+// then can be lost to that
+const toEnd = async text => {
+  await text.focus()
+  if (!await text.evaluate(el => el.editor?.commands.focus('end'))) await text.press(caretTo.end)
+}
+
 const contentOf = async text => (await text.inputValue().catch(() => text.textContent())) ?? ''
 
 for (const [name, { modules, text, shows = (text, value) => expect(text).toHaveValue(value) }] of Object.entries(texts)) {
@@ -55,7 +62,7 @@ for (const [name, { modules, text, shows = (text, value) => expect(text).toHaveV
     const [mine, theirs] = [await text(page), await text(peer)]
     for (const its of [mine, theirs]) {
       await its.click()
-      await its.press(caretTo.end)
+      await toEnd(its)
     }
     let before = await contentOf(mine)
 
@@ -107,7 +114,7 @@ for (const [name, { modules, text, shows = (text, value) => expect(text).toHaveV
     await syncLV(page)
     const mine = await text(page)
     await mine.click()
-    await mine.press(caretTo.end)
+    await toEnd(mine)
     const before = await contentOf(mine)
     await page.keyboard.type(' type')
     await workStored(page)
@@ -269,12 +276,12 @@ for (const [name, text] of [['', 'One, by me'], [', also of one that came after 
     // Their page hasn't drawn mine when they type
     const told = socket.received(message => message.includes('One, by me'))
     socket.hold()
-    await mine.press(caretTo.end)
+    await toEnd(mine)
     await page.keyboard.type(', by me')
     await told
     // The field is mine for as long as I am in it
     await title(page).focus()
-    await theirs.press(caretTo.end)
+    await toEnd(theirs)
     await peer.keyboard.type(', by them')
     socket.release()
     await expect(notice(peer)).toContainText('changed this text while you were writing in it')
