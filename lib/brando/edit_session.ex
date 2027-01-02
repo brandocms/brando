@@ -66,9 +66,9 @@ defmodule Brando.EditSession do
   refreshes its rows. Nothing is saved because its value is equal to a stored
   one: a save settles what it asked for, was given back and finds stored.
   Writes from outside the editor (an applied Assistant proposal, an
-  activated revision) arrive through `sync_saved/2`, which carries everyone's
-  unsaved work onto the new rows as ordinary ops (`Ops.carry/4`), like
-  Livebook's `DataSync`.
+  activated revision) arrive through `sync_saved/2`, which makes each change that
+  somebody has unsaved again on the new rows, as an ordinary op
+  (`BlockField.Settlement`).
 
   ## Tenancy
 
@@ -564,7 +564,7 @@ defmodule Brando.EditSession do
   `purpose: :save` keeps the ops that arrive from now on until this caller
   rebases (or leaves), so the rebase can replay them onto the saved rows.
   `purpose: :settle` does the same and gives the rows the state is built on,
-  as `:base`.
+  as `:base`, and what they have where somebody has changed them, as `:saved`.
   """
   @spec fetch(pid(), term(), keyword()) :: {:ok, map()} | {:error, term()}
   def fetch(session, field, opts \\ []) do
@@ -605,9 +605,12 @@ defmodule Brando.EditSession do
 
   def rebase(session, field, %Ground{} = ground, :version, opts), do: rebase(session, field, ground, :carry, opts)
 
+  def rebase(session, field, %Ground{} = ground, :carry, opts),
+    do: settle(session, field, ground, [], [outside: true] ++ opts)
+
   def rebase(session, field, %Ground{} = ground, mode, opts) do
     case rebase(session, field, ground.base, mode, on_ground(ground, opts)) do
-      {:error, :unmarked} -> settle(session, field, ground, [], [outside: mode == :carry] ++ opts)
+      {:error, :unmarked} -> settle(session, field, ground, [], opts)
       result -> result
     end
   end
@@ -624,11 +627,11 @@ defmodule Brando.EditSession do
   end
 
   # What editors have unsaved is made again on what there is now, but for the operations
-  # that are `settled`, by id (`Settlement.unsaved/4`). `:outside` says that the rows were
+  # that are `settled`, by id (`Settlement.unsaved/5`). `:outside` says that the rows were
   # written outside the session.
   defp settle(session, field, ground, settled, opts) do
-    with {:ok, %{state: state, base: base}} <- fetch(session, field, purpose: :settle) do
-      left = Settlement.unsaved(state, settled, base, ground)
+    with {:ok, %{state: state, base: base, saved: saved}} <- fetch(session, field, purpose: :settle) do
+      left = Settlement.unsaved(state, settled, base, ground, saved)
       rebase(session, field, ground.base, :settle, on_ground(ground, [left: left] ++ opts))
     end
   end
@@ -642,13 +645,16 @@ defmodule Brando.EditSession do
   nothing to go on with.
   """
   @spec on_version(pid(), struct(), [atom()] | :all) :: :ok | {:error, term()}
-  def on_version(session, %schema{id: id}, fields \\ :all) do
+  def on_version(session, %schema{id: id} = entry, fields \\ :all) do
     # A session without a version gets none, and one that doesn't answer can't be told from it
     case version(session) do
       :busy ->
         {:error, :busy}
 
       version ->
+        # Nothing was replaced. What somebody has typed back gives way all the same.
+        sync_outside_text(session, entry, {:working_copy, %{}})
+
         session
         |> rebase_fields(schema, id, :version, %{}, fields, version)
         |> Enum.find(:ok, &(match?({:error, _reason}, &1) and &1 != {:error, :unknown_field}))
@@ -691,9 +697,9 @@ defmodule Brando.EditSession do
 
   @doc """
   The entry was written outside the editor. If a session is running for
-  it, its block fields are rebased onto the rows as they are now, carrying
-  every editor's unsaved work over (`Ops.carry/4`). The open editors receive
-  the change like any other and do not reload.
+  it, its block fields are rebased onto the rows as they are now, with
+  every editor's unsaved work made again on those (`Settlement.unsaved/5`). The
+  open editors receive the change like any other and do not reload.
 
   Call it in the process that wrote the entry, after the write, with the
   tenant prefix the entry belongs to. Inside a `Brando.Repo.transaction/2`
@@ -1005,7 +1011,11 @@ defmodule Brando.EditSession do
         data = marked(session.data, field, pid, purpose)
         session = %{session | data: data}
         info = info(session, field, pid)
-        info = if purpose == :settle, do: Map.put(info, :base, Data.base(data, field)), else: info
+        # In a working copy what the entry has is a change too (`Text.chosen?/1`). So it is when
+        # a save is under way: what the entry has is about to be another.
+        known? = not copy?(elem(session.key, 2)) and not Data.saving?(session.data, field)
+        saved = if known?, do: Map.get(session.recovery.saved, field, %{}), else: %{}
+        info = if purpose == :settle, do: Map.merge(info, %{base: Data.base(data, field), saved: saved}), else: info
         {:reply, {:ok, info}, session}
     end
   end

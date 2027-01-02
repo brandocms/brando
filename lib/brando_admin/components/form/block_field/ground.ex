@@ -7,7 +7,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ground do
   The version's changes are operations by nobody (`Authors`). They are made from the
   version each time, and never carried from what was there before. So a block field
   holds the rows that are stored, the version that is current, and what somebody has
-  unsaved (`Settlement.unsaved/4`), in that order. Whenever one of the three changes,
+  unsaved (`Settlement.unsaved/5`), in that order. Whenever one of the three changes,
   the field is made again from them.
 
   `version` is the pending version's id, `nil` for a translation without one, and

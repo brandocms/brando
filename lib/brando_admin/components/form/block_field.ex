@@ -1975,18 +1975,11 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     uid = block["uid"]
     authors = Map.update!(authors, uid, &Authors.from_entry_block/1)
 
-    form =
-      socket
-      |> materialize_base_struct(uid)
-      |> socket.assigns.block_module.changeset(params, socket.assigns.current_user.id, true)
-      |> as_shown(socket)
-      |> to_form(as: "entry_block", id: "entry_block_form-#{uid}")
+    socket = apply_block_op(socket, {:insert, uid, :end, params, authors}, :replay)
+    ops = socket.assigns.block_ops
 
-    socket =
-      socket
-      |> put_seed_form(uid, form)
-      |> apply_block_op({:insert, uid, :end, params, authors}, :replay)
-
+    # It can have more than it was made with: what the stored one in whose place it is has beside
+    socket = if Ops.known?(ops, uid), do: put_seed_form(socket, uid, materialized_form(socket, ops, uid)), else: socket
     {socket, uid}
   end
 
@@ -2374,7 +2367,7 @@ defmodule BrandoAdmin.Components.Form.BlockField do
   # block casts the forms of the blocks in it once more, over them. With `errors?`
   # the fields that are refused keep theirs: an error shows in a form with an
   # action, at an input that has been used, one there are params for.
-  defp as_shown(changeset, socket, errors? \\ false) do
+  defp as_shown(changeset, socket, errors?) do
     shown = map_changesets(changeset, &%{&1 | params: if(errors?, do: invalid_params(&1))})
     show_galleries(if(errors?, do: %{shown | action: :validate}, else: shown), socket.assigns.current_user.id)
   end

@@ -33,6 +33,7 @@ defmodule Brando.Drafts do
   defdelegate settle(draft, edits), to: Store
   defdelegate leave(draft, edits), to: Store
   defdelegate take(offered, writer), to: Store
+  defdelegate let_go(ids, writer), to: Store
   defdelegate take_over(from, to), to: Store
   defdelegate follow(identity, id), to: Store
   defdelegate streams(identity, id), to: Store

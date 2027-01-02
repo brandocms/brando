@@ -292,6 +292,11 @@ defmodule BrandoAdmin.Components.Form.BlockField.Recovery do
     uid in was and Ops.neighbours(now, uid) == Ops.neighbours(was, uid) and now -- (now -- was) == was -- (was -- now)
   end
 
+  @doc "Whether the field `part` of the block `uid` is what was `saved` there (`saved_parts/2`)."
+  @spec as_saved?(Ops.t(), Ops.uid(), term(), map() | nil) :: boolean()
+  def as_saved?(state, uid, [_ | _] = part, %{parts: parts}), do: set_back?(part, diff(state, uid), parts, false)
+  def as_saved?(_state, _uid, _part, _saved), do: false
+
   defp set_back?(:place, _diff, _saved, in_place?), do: in_place?
 
   defp set_back?([_ | _] = part, diff, saved, _in_place?) do
