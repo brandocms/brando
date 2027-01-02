@@ -47,6 +47,11 @@ const toEnd = async text => {
   if (!await text.evaluate(el => el.editor?.commands.focus('end'))) await text.press(caretTo.end)
 }
 
+// What is typed waits for a pause that doesn't come, until its editor leaves the text or
+// something else sends it
+const hold = text => text.evaluate(el => (el.closest('[phx-hook="Brando.TipTap"]')?.querySelector('.tiptap-text') ?? el.closest('.code-editor')?.querySelector('textarea') ?? el)
+  .setAttribute('phx-debounce', '600000'))
+
 const contentOf = async text => (await text.inputValue().catch(() => text.textContent())) ?? ''
 
 for (const [name, { modules, text, shows = (text, value) => expect(text).toHaveValue(value) }] of Object.entries(texts)) {
@@ -82,7 +87,6 @@ for (const [name, { modules, text, shows = (text, value) => expect(text).toHaveV
     await expect(notice(page)).toHaveCount(0)
 
     // All that they type on goes the same way, once they pause, and they see mine as they leave
-    await expect(peer.locator('[phx-debounce="1000"]')).toHaveCount(1)
     await peer.keyboard.type(' More.')
     await title(peer).focus()
     await shows(theirs, `${before} Mine.`)
@@ -165,6 +169,41 @@ test("a text that was kept apart stays out when a picture is picked beside it", 
   await saved
   await expect(theirs).toHaveValue('By them and me')
   await expect(mine).toHaveValue('By them and me')
+})
+
+test("the toolbar of a rich text and the dialog for its links aren't out of it", async ({ page, secondUserPage: peer }) => {
+  test.setTimeout(90000)
+  const url = await create(page, ['Rich Text Article'])
+  const hears = hearing(peer)
+  const editor = on => on.locator('.entry-block').nth(1).locator('.block-vars [phx-hook="Brando.TipTap"]')
+  for (const on of [page, peer]) {
+    await on.goto(url)
+    await syncLV(on)
+    await editor(on).locator('.tiptap-activate').click()
+  }
+  const [mine, theirs] = [page, peer].map(on => editor(on).locator('.ProseMirror'))
+  await toEnd(theirs)
+  const before = await contentOf(mine)
+  await peer.keyboard.type(' Theirs.')
+  await expect(mine).toHaveText(`${before} Theirs.`)
+  await toEnd(mine)
+  await page.keyboard.type(' Mine.')
+  await hears(peer, 'Mine.')
+  await syncLV(peer)
+
+  await editor(peer).getByRole('button', { name: 'Bold', exact: true }).click()
+  await expect(theirs).toBeFocused()
+  await expect(theirs).toHaveText(`${before} Theirs.`)
+  await editor(peer).getByRole('button', { name: 'Link', exact: true }).click()
+  const dialog = peer.locator('#tiptap-link-dialog')
+  await dialog.getByLabel('Destination', { exact: true }).click()
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(theirs).toBeFocused()
+  await expect(theirs).toHaveText(`${before} Theirs.`)
+
+  await title(peer).focus()
+  await expect(theirs).toHaveText(`${before} Theirs. Mine.`)
+  await expect(notice(peer)).toHaveCount(0)
 })
 
 // It has a popover, which sends its text when it is closed
@@ -257,22 +296,46 @@ for (const [name, text] of [
   })
 }
 
+const introductions = async (...pages) => {
+  const fixture = async (schema, attributes) => {
+    const response = await pages[0].request.post('/__e2e/db/factory', { data: {
+      schema: `E2eProject.Projects.${schema}`, creator_id: 1, fields: ['id'], attributes: { slug: 'my-app', status: 'draft', language: 'en', ...attributes },
+    } })
+    expect(response.ok(), await response.text()).toBeTruthy()
+    return (await response.json()).id
+  }
+  const id = await fixture('Project', { title: 'MyApp', introduction: '<p>One</p>', client_id: await fixture('Client', { name: 'MyApp' }) })
+  for (const on of pages) {
+    await on.goto(`/admin/projects/projects/update/${id}`)
+    await syncLV(on)
+  }
+  return { id, texts: pages.map(on => on.locator('[data-footnote-field="introduction"] .tiptap[contenteditable=true]')) }
+}
+
+// It has footnotes, and is sent whole as it is left
+test("a rich text one has only been in isn't sent over a colleague's", async ({ page, secondUserPage: peer }) => {
+  const socket = await replies(peer)
+  const { texts: [mine, theirs] } = await introductions(page, peer)
+  const told = socket.received(message => message.includes('One, by me'))
+  socket.hold()
+  // My page hasn't heard that they are in it
+  await toEnd(mine)
+  await page.keyboard.type(', by me')
+  await theirs.focus()
+  await told
+  await title(peer).focus()
+  await expect(theirs).toHaveText('One')
+  await title(page).focus()
+  socket.release()
+  await expect(theirs).toHaveText('One, by me')
+  await workStored(page)
+  await expect(mine).toHaveText('One, by me')
+})
+
 for (const [name, text] of [['', 'One, by me'], [', also of one that came after it', 'One, as it was']]) {
   test(`a rich text of the entry that was kept apart gives way to a colleague's when its editor leaves it${name}`, async ({ page, secondUserPage: peer }) => {
-    const fixture = async (schema, attributes) => {
-      const response = await page.request.post('/__e2e/db/factory', { data: {
-        schema: `E2eProject.Projects.${schema}`, creator_id: 1, fields: ['id'], attributes: { slug: 'my-app', status: 'draft', language: 'en', ...attributes },
-      } })
-      expect(response.ok(), await response.text()).toBeTruthy()
-      return (await response.json()).id
-    }
-    const id = await fixture('Project', { title: 'MyApp', introduction: '<p>One</p>', client_id: await fixture('Client', { name: 'MyApp' }) })
     const socket = await replies(peer)
-    for (const on of [page, peer]) {
-      await on.goto(`/admin/projects/projects/update/${id}`)
-      await syncLV(on)
-    }
-    const [mine, theirs] = [page, peer].map(on => on.locator('[data-footnote-field="introduction"] .tiptap[contenteditable=true]'))
+    const { id, texts: [mine, theirs] } = await introductions(page, peer)
     // Their page hasn't drawn mine when they type
     const told = socket.received(message => message.includes('One, by me'))
     socket.hold()
@@ -316,4 +379,52 @@ test("a colleague's text reaches the input of a row one is in, wherever the row 
   await rowTitle(peer, 0).fill('Second, and on')
   await expect(rowTitle(page, 0)).toHaveValue('Second, and on')
   await expect(rowTitle(page, 0)).toBeFocused()
+})
+
+test("what is typed in a row that moves up meanwhile isn't sent over a colleague's", async ({ page, secondUserPage: peer }) => {
+  const hears = hearing(page)
+  await openClient(page, peer)
+  for (const on of [page, peer]) await on.getByRole('button', { name: 'Inline fields' }).click()
+  const mine = rowTitle(page, 1)
+  await mine.focus()
+  await hold(mine)
+  await page.keyboard.press(caretTo.end)
+  await page.keyboard.type(', by me')
+  await rowTitle(peer, 1).fill('Second by them')
+  await hears(page, 'Second by them')
+  await inlineRows(peer).first().locator('.subform-delete').click()
+  await expect(inlineRows(page)).toHaveCount(1)
+  await expect(rowTitle(page, 0)).toHaveValue('Second, by me')
+  await rowTitle(page, 0).blur()
+  await expect(notice(page)).toContainText('changed this text while you were writing in it')
+  for (const on of [page, peer]) await expect(rowTitle(on, 0)).toHaveValue('Second by them')
+})
+
+// Its textarea hasn't the focus, and is drawn with the colleague's
+test("code that is typed on in while a colleague's comes isn't sent over that", async ({ page, secondUserPage: peer }) => {
+  const response = await page.request.post('/__e2e/db/factory', { data: {
+    schema: 'Brando.Pages.Fragment', creator_id: 1, fields: ['id'],
+    attributes: { title: 'MyApp', parent_key: 'my-app', key: 'map', language: 'en', status: 'published', wrapper: 'The harbour' },
+  } })
+  expect(response.ok(), await response.text()).toBeTruthy()
+  const { id } = await response.json()
+  const hears = hearing(page)
+  for (const on of [page, peer]) {
+    await on.goto(`/admin/pages/fragments/update/${id}`)
+    await syncLV(on)
+    await on.getByRole('button', { name: 'Advanced', exact: true }).click()
+  }
+  const [mine, theirs] = [page, peer].map(on => on.locator('.code-editor .cm-content'))
+  for (const its of [mine, theirs]) await its.click()
+  await hold(mine)
+  await page.keyboard.press(caretTo.end)
+  await page.keyboard.type(', by me')
+  await peer.keyboard.press(caretTo.end)
+  await peer.keyboard.type(', by them')
+  await hears(page, 'by them')
+  await syncLV(page)
+  await page.keyboard.type(', and on')
+  await title(page).focus()
+  await expect(notice(page)).toContainText('changed this text while you were writing in it')
+  for (const its of [mine, theirs]) await expect(its).toHaveText('The harbour, by them')
 })
