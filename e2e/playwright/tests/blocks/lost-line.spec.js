@@ -8,8 +8,9 @@ test.describe('A page without a line', () => {
   test.setTimeout(120000)
   test.use({ viewport: { width: 1440, height: 1800 } })
 
-  const openPage = async (...pages) => {
-    const response = await pages[0].request.post('/e2e/drafts/long-page', { data: { count: 3, modules: ['Rich Text Article'] } })
+  const openPage = async (page, { colleague, modules = ['Rich Text Article'] } = {}) => {
+    const pages = [page, colleague].filter(Boolean)
+    const response = await page.request.post('/e2e/drafts/long-page', { data: { count: 3, modules } })
     expect(response.ok(), await response.text()).toBe(true)
     const url = `/admin/pages/update/${(await response.json()).id}`
     for (const page of pages) {
@@ -79,7 +80,7 @@ test.describe('A page without a line', () => {
     test(`has a block that was dragged where it was put, after ${gap / 1000} s`, async ({ page: ann, secondUserPage: bo }) => {
       const line = await hangingLine(ann)
       await ann.clock.install()
-      const url = await openPage(ann, bo)
+      const url = await openPage(ann, { colleague: bo })
       const before = await headings(ann)
       line.hang()
       const handle = await ann.locator('.entry-block').nth(2).locator('.sort-handle').first().boundingBox()
@@ -101,6 +102,33 @@ test.describe('A page without a line', () => {
       await ann.goto(url)
       await syncLV(ann)
       await expect.poll(() => headings(ann)).toEqual(after)
+    })
+  }
+
+  // It is dropped when the connection has to be made again
+  for (const when of ['on its way', 'chosen without a line']) {
+    test(`says that a picture ${when} was not uploaded, which can be chosen again`, async ({ page }) => {
+      const line = await hangingLine(page)
+      await page.clock.install()
+      await openPage(page, { modules: ['Single Image with Caption'] })
+      const picture = page.locator('.picture-block')
+      const choose = () => picture.locator('.file-input').first().setInputFiles('./fixtures/image.jpg')
+      if (when === 'on its way') {
+        await choose()
+        await expect(page.locator('#brando-upload-manager-lv .upload-item')).toHaveCount(1)
+        line.hang()
+      } else {
+        line.hang()
+        await choose()
+      }
+      await page.clock.runFor(60000)
+      expect(await sameDocument(page)).toBe(true)
+      line.release()
+      const notUploaded = page.locator('.toast', { hasText: 'The file was not uploaded, as the connection was lost. Choose it again.' })
+      await expect(notUploaded).toHaveCount(1, { timeout: 30000 })
+      await syncLV(page, 30000)
+      await choose()
+      await expect(picture.locator('img')).toBeVisible({ timeout: 30000 })
     })
   }
 

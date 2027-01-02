@@ -257,7 +257,7 @@ export default (hooks) => {
     },
   })
 
-  watchLine(liveSocket, holdsAny)
+  watchLine(liveSocket, () => holdsAny() || window.BrandoUploads?.pending)
   // connect if there are any LiveViews on the page
   liveSocket.connect()
 

@@ -22985,6 +22985,11 @@ msgstr ""
 msgid "The file is too large. Choose a JSON file under 1 MB."
 msgstr ""
 
+#: lib/brando_admin/components/layouts/root.html.heex
+#, elixir-autogen, elixir-format
+msgid "The file was not uploaded, as the connection was lost. Choose it again."
+msgstr ""
+
 #: lib/brando/uploads/content_type.ex
 #, elixir-autogen, elixir-format
 msgid "The file's contents do not match its type."

@@ -50,6 +50,9 @@ if (!window.BrandoUploads) {
       if (this._hook === hook) this._hook = null
     },
 
+    // Whether a file is on its way, which goes with the page
+    get pending() { return !!this._hook?.pending() },
+
     // External transports (Mux/Bunny/Cloudflare provider hooks) — track in the drawer for
     // visibility. Returns a ref, or null when the manager isn't mounted
     // (callers must guard).
@@ -92,6 +95,8 @@ export default (app) => ({
     this._transferQueue = []
     this._activeTransfers = new Map()
     this._activeGroups = new Map()
+    // What the manager hasn't answered yet
+    this._intakes = new Set()
 
     // A timeout removes UploadEntry's update listener before the manager
     // replies with an error or a concurrent cancellation. Keep other files.
@@ -127,15 +132,25 @@ export default (app) => ({
     // A remounted manager has no intake records or upload channels for the
     // old server transfers. Drop waiting ones before freeing any slots.
     // Direct PUTs have their own persisted intents and can still complete.
+    let dropped = this._intakes.size
+    this._intakes.clear()
     this._transferQueue = this._transferQueue.filter(task => {
-      if (task.kind === 'server') cancelled(task.ref)
-      return task.kind !== 'server'
+      if (task.kind !== 'server') return true
+      cancelled(task.ref)
+      dropped++
+      return false
     })
     for (const [ref, kind] of this._activeTransfers) {
       if (kind !== 'server') continue
+      dropped++
       cancelled(ref)
       this.releaseSlot(ref)
     }
+    if (dropped) app.toast.notification('error', document.body.dataset.uploadLost)
+  },
+
+  pending() {
+    return this._intakes.size + this._transferQueue.length + this._activeTransfers.size > 0
   },
 
   destroyed() {
@@ -155,7 +170,9 @@ export default (app) => ({
       type: file.type,
     }))
 
+    this._intakes.add(fileMetas)
     this.pushEvent('intake', { files: fileMetas, target }, (reply) => {
+      this._intakes.delete(fileMetas)
       if (!reply || !reply.decisions) return
 
       reply.decisions.forEach((decision) => {
