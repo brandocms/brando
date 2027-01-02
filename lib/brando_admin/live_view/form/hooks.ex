@@ -301,10 +301,8 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
   defp frontend?(socket), do: match?(%{frontend: true}, socket.assigns[:presence_meta])
 
   defp subscribe_entry_topics(schema, entry_id) do
-    Enum.each(
-      ~w(dirty_fields active_field block_presence field_sync notes),
-      &PubSub.subscribe(Brando.pubsub(), Topic.entry(&1, schema, entry_id))
-    )
+    for event <- ~w(field_sync notes), do: PubSub.subscribe(Brando.pubsub(), Topic.entry(event, schema, entry_id))
+    WorkingCopy.listen(schema, entry_id)
   end
 
   # Catch-all for focus events from portal forms (multi-select create modals, etc)
@@ -1217,7 +1215,7 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
   defp handle_hooks_dirty_fields_info({:dirty_fields, fields, user_id}, socket) do
     socket =
       if user_id == socket.assigns.current_user.id do
-        Brando.presence().update_dirty_fields(socket.assigns.uri.path, user_id, fields)
+        Brando.presence().update_dirty_fields(socket.assigns.previous_presence_path, user_id, fields)
         socket
       else
         BrandoAdmin.Hooks.push_dirty_fields(socket, user_id, fields)
@@ -1236,7 +1234,7 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
     socket =
       cond do
         tab == BrandoAdmin.Presence.tab() ->
-          schedule_active_field_write(socket.assigns.uri.path, field)
+          schedule_active_field_write(socket.assigns.previous_presence_path, field)
           socket
 
         user_id == socket.assigns.current_user.id ->
@@ -1353,7 +1351,7 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
     if entry_id && old_uid && old_uid != uid do
       PubSub.broadcast(
         Brando.pubsub(),
-        Topic.entry("block_presence", socket.assigns.schema, entry_id),
+        WorkingCopy.topic("block_presence", socket.assigns.schema, entry_id),
         {:block_blur, %{uid: old_uid, user_id: current_user_id}}
       )
     end
@@ -1361,7 +1359,7 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
     if entry_id && may_send_presence?(socket) do
       PubSub.broadcast(
         Brando.pubsub(),
-        Topic.entry("block_presence", socket.assigns.schema, entry_id),
+        WorkingCopy.topic("block_presence", socket.assigns.schema, entry_id),
         {:block_focus, %{uid: uid, field: field, label: label, user_id: current_user_id}}
       )
     end
@@ -1404,7 +1402,7 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
       if entry_id do
         PubSub.broadcast(
           Brando.pubsub(),
-          Topic.entry("block_presence", socket.assigns.schema, entry_id),
+          WorkingCopy.topic("block_presence", socket.assigns.schema, entry_id),
           {:block_blur, %{uid: current_uid, user_id: socket.assigns.current_user.id}}
         )
       end
@@ -1534,7 +1532,7 @@ defmodule BrandoAdmin.LiveView.Form.Hooks do
       if focused_uid && entry_id && may_send_presence?(socket) do
         PubSub.broadcast(
           Brando.pubsub(),
-          Topic.entry("block_presence", socket.assigns.schema, entry_id),
+          WorkingCopy.topic("block_presence", socket.assigns.schema, entry_id),
           {:block_focus,
            %{
              uid: focused_uid,

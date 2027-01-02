@@ -76,7 +76,7 @@ defmodule BrandoAdmin.ContentConfigurationLiveTest do
   test "a palette is saved with a colour added in the form", %{conn: conn} do
     {view, _html} = live_form(conn, "#{@base}/palettes/create", "palette_form")
 
-    view |> element("#palette_form_form button", "Add entry") |> render_click()
+    view |> element("#palette_form_form button", "Add row") |> render_click()
     assert has_element?(view, "#palette_colors_0_name")
 
     # The colour picker's hook writes the hidden hex input, so it arrives with

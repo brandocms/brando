@@ -98,6 +98,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
           activity={@activity}
           comparison={@comparison}
           schema_version={@schema_version}
+          form_id={@form_id}
           myself={@myself}
         />
 
@@ -165,7 +166,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
                         class="revision-preview-button"
                         data-collect-entry="revision"
                         phx-hook="Brando.ConfirmClick"
-                        {preview_confirmation(revision, @schema_version)}
+                        {preview_confirmation(revision, @schema_version, @form_id)}
                         phx-confirm-click={
                           JS.push("select_revision",
                             value: %{revision: revision.revision},
@@ -250,7 +251,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
                             }
                             value={revision.revision}
                           >
-                            {gettext("Unprotect version")}
+                            {gettext("Unprotect revision")}
                           </Button.dropdown>
                           <Button.dropdown
                             :if={!revision.protected}
@@ -262,7 +263,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
                             }
                             value={revision.revision}
                           >
-                            {gettext("Protect version")}
+                            {gettext("Protect revision")}
                           </Button.dropdown>
 
                           <Button.dropdown
@@ -275,7 +276,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
                             }
                             value={revision.revision}
                           >
-                            {gettext("Schedule version")}
+                            {gettext("Schedule revision")}
                           </Button.dropdown>
                           <Button.dropdown
                             :if={revision.scheduled}
@@ -303,7 +304,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
                             }
                             value={revision.revision}
                           >
-                            {gettext("Delete version")}
+                            {gettext("Delete revision")}
                           </Button.dropdown>
                         </CircleDropdown.render>
                       </div>
@@ -672,6 +673,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
   attr :activity, :any, required: true
   attr :comparison, :any, required: true
   attr :schema_version, :any, required: true
+  attr :form_id, :string, required: true
   attr :myself, :any, required: true
 
   defp activity(%{comparison: %{event: event}} = assigns) do
@@ -716,7 +718,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
               class="activity-revision"
               data-collect-entry="revision"
               phx-hook="Brando.ConfirmClick"
-              {preview_confirmation(%{revision: event.revision}, @schema_version)}
+              {preview_confirmation(%{revision: event.revision}, @schema_version, @form_id)}
               phx-confirm-click={JS.push("select_revision", value: %{revision: event.revision}, target: @myself)}
             >
               {gettext("Revision #%{revision}", revision: event.revision)}
@@ -775,14 +777,20 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawer do
   defp creator_name(%{creator: %{name: nil}}), do: gettext("Unknown user")
   defp creator_name(%{creator: %{name: name}}), do: name
 
-  defp preview_confirmation(%{revision: number} = revision, current_schema_version) do
+  # Asked where there is something to know: what becomes of unsaved work, which the page
+  # knows of (`ConfirmClick`), or what the revision may lack
+  defp preview_confirmation(%{revision: number} = revision, current_schema_version, form_id) do
     outdated? = Map.get(revision, :schema_version, current_schema_version) != current_schema_version
 
     %{
+      "phx-confirm-click-when":
+        if(!outdated?, do: "##{form_id}-el .draft-save-state:is([data-state=dirty], [data-state=error])"),
       "phx-confirm-click-title": gettext("Open revision %{revision} as a working copy?", revision: number),
       "phx-confirm-click-message":
         sentences([
-          gettext("What is unsaved in the entry stays there until the working copy is saved."),
+          gettext(
+            "Your unsaved changes stay in the entry while you work on the copy. Where the copy has something else, it replaces them when you save it."
+          ),
           outdated? &&
             gettext("Its schema version differs from the current schema, so some fields may not load correctly.")
         ]),

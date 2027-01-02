@@ -73,7 +73,7 @@ test('a note on a field in a row stays on that row, for every editor and after a
 
   // Stored, it is another row to whoever opens the entry now
   await page.keyboard.press('ControlOrMeta+s')
-  await expect(page.locator('.toast-stack')).toContainText('updated', { ignoreCase: true })
+  await expect(page.locator('.draft-save-state').first()).toHaveAttribute('data-state', 'clean')
   await syncLV(page)
   for (const editor of editors) {
     await expect.poll(() => counts(editor)).toEqual([1, 0, 0, 0])

@@ -23,7 +23,7 @@ async function openInlineFields(page) {
 // test below.)
 async function addRow(page) {
   const count = await rows(page).count()
-  await table(page).getByRole('button', { name: 'Add entry' }).click()
+  await table(page).getByRole('button', { name: 'Add row' }).click()
   await expect(rows(page)).toHaveCount(count + 1)
   await syncLV(page)
 }
@@ -34,7 +34,7 @@ test('a conditional field regains its notes and dirty marker when it returns', a
   await page.goto('/admin/projects/clients/create')
   await syncLV(page)
   await openInlineFields(page)
-  await table(page).getByRole('button', { name: 'Ny rad' }).click()
+  await table(page).getByRole('button', { name: 'Legg til rad' }).click()
   const row = rows(page).first()
   const choose = async kind => {
     await row.locator('[data-select-input$="_kind"] button.button-edit').click()
@@ -186,14 +186,14 @@ test('the colour picker stays for what is typed in it when a keyboard opens', as
   await expect(picker).toBeHidden()
 })
 
-// Two quick clicks on Add entry. LiveView's client drops a click on a button
+// Two quick clicks on Add row. LiveView's client drops a click on a button
 // whose previous click is still unanswered, so a double click's second click
 // lands just after the first one's reply, before the form has sent the subform
 // its new row (the server answers the click first and updates the form after).
 // Each add must build on the form's latest rows, not on the copy the subform
 // last rendered with, or one of the two is lost.
 async function doubleAdd(page) {
-  await table(page).getByRole('button', { name: 'Add entry' }).evaluate(button => new Promise(resolve => {
+  await table(page).getByRole('button', { name: 'Add row' }).evaluate(button => new Promise(resolve => {
     const observer = new MutationObserver(() => {
       if (button.hasAttribute('data-phx-ref-src')) return
       observer.disconnect()
@@ -206,7 +206,7 @@ async function doubleAdd(page) {
   await syncLV(page)
 }
 
-test('a double click on Add entry adds two rows', async ({ page }) => {
+test('a double click on Add row adds two rows', async ({ page }) => {
   await page.goto('/admin/projects/clients/create')
   await syncLV(page)
   await openInlineFields(page)

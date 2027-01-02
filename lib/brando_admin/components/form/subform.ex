@@ -199,8 +199,8 @@ defmodule BrandoAdmin.Components.Form.Subform do
             <.subentry_add :if={@subform.add_entry} on_click={JS.push("add_subentry", target: @myself)} />
             <span :if={!@empty_subform_fields} class="subform-table-count">
               {ngettext(
-                "1 entry",
-                "%{count} entries",
+                "1 row",
+                "%{count} rows",
                 length(@rows)
               )}
             </span>
@@ -249,7 +249,7 @@ defmodule BrandoAdmin.Components.Form.Subform do
     ~H"""
     <button type="button" class="btn add-entry-button" phx-click={@on_click}>
       <.icon name="list-plus" />
-      {gettext("Add entry")}
+      {gettext("Add row")}
     </button>
     """
   end

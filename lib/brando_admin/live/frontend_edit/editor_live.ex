@@ -41,6 +41,7 @@ defmodule BrandoAdmin.FrontendEdit.EditorLive do
       |> assign(:dirty?, false)
       |> assign(:saved?, false)
       |> assign(:stale, nil)
+      |> assign(:gone, nil)
       |> assign(:save_error, nil)
       |> assign(:render_failed, nil)
       |> assign(:expect_own_mutation, false)
@@ -111,6 +112,7 @@ defmodule BrandoAdmin.FrontendEdit.EditorLive do
     |> assign(:owner, resolved.owner)
     |> assign(:focus, with_kinds(resolved.focus, params))
     |> assign(:title, resolved.title)
+    |> assign(:gone, nil)
     # Present at the entry's admin form, as someone editing from the website.
     |> assign(:presence_path, schema.__admin_route__(:update, [id]))
     |> assign(:presence_meta, %{frontend: true})
@@ -128,6 +130,7 @@ defmodule BrandoAdmin.FrontendEdit.EditorLive do
       socket
       |> assign_entry_details()
       |> assign(:last_mutation, nil)
+      |> assign(:elsewhere, nil)
       |> attach_hook(:frontend_edit_mutations, :handle_info, &mutation_hook/2)
 
     params = %{"entry_id" => to_string(id)}
@@ -229,9 +232,29 @@ defmodule BrandoAdmin.FrontendEdit.EditorLive do
     |> push_event("b:frontend-edit", %{type: "save_failed"})
   end
 
+  defp frontend_edit({:saved_elsewhere, mutation}, %{assigns: %{elsewhere: mutation}} = socket),
+    do: stale(socket, false)
+
+  # Of the block this is about, or one around it
+  defp frontend_edit({:deleted, %{uids: uids} = block}, %{assigns: %{focus: %{target: target}}} = socket),
+    do: if(target in uids, do: assign(socket, :gone, block), else: socket)
+
+  defp frontend_edit({:deleted, {:over, _field, [uid | _]}}, %{assigns: %{gone: %{uids: [uid | _]}}} = socket),
+    do: assign(socket, :gone, nil)
+
   defp frontend_edit(_message, socket), do: socket
 
-  # A save of this entry from anywhere else makes this editor's copy stale.
+  # Brando's own tests wait less, compiled in only where
+  # `config :brando, :form_load_gate?, true`.
+  if Application.compile_env(:brando, :form_load_gate?, false) do
+    defp saved_elsewhere_ms, do: Brando.RuntimeConfig.get_or(:saved_elsewhere_ms, 1_000)
+  else
+    defp saved_elsewhere_ms, do: 1_000
+  end
+
+  # A save of this entry that the edit session has no part in (a script, an activated
+  # revision) makes this editor's copy stale. The context tells of every save, and a form
+  # that saved says so a moment later (`:entry_saved`): this one then has what it saved.
   # Our own save broadcasts too; the form says one is coming first.
   # The form's own listeners can subscribe to the same topic, so one save may
   # arrive more than once; it is told apart by the entry it saved.
@@ -243,17 +266,27 @@ defmodule BrandoAdmin.FrontendEdit.EditorLive do
         mutation == socket.assigns.last_mutation ->
           socket
 
+        action == :deleted ->
+          socket |> assign(:last_mutation, mutation) |> stale(true)
+
         socket.assigns.expect_own_mutation ->
           assign(socket, expect_own_mutation: false, last_mutation: mutation)
 
         true ->
-          assign(socket, stale: %{name: saved_by(schema, id), deleted?: action == :deleted}, last_mutation: mutation)
+          Process.send_after(self(), {:frontend_edit, {:saved_elsewhere, mutation}}, saved_elsewhere_ms())
+          assign(socket, elsewhere: mutation, last_mutation: mutation)
       end
 
     {:cont, socket}
   end
 
+  defp mutation_hook({:entry_saved, _saved}, %{assigns: %{stale: stale}} = socket),
+    do: {:cont, assign(socket, elsewhere: nil, stale: if(stale[:deleted?], do: stale))}
+
   defp mutation_hook(_message, socket), do: {:cont, socket}
+
+  defp stale(%{assigns: %{owner: {schema, id, _field}}} = socket, deleted?),
+    do: assign(socket, elsewhere: nil, stale: %{name: saved_by(schema, id), deleted?: deleted?})
 
   defp saved_by(schema, id) do
     case Brando.Activity.for_entry(schema, id, limit: 1) do
@@ -357,6 +390,14 @@ defmodule BrandoAdmin.FrontendEdit.EditorLive do
           </div>
         </div>
 
+        <div :if={@gone} class="frontend-editor-notice is-error" role="alert" data-testid="frontend-edit-gone">
+          <.icon name="triangle-alert" />
+          <div>
+            <p>{gettext("%{name} deleted this block.", name: editor_name(@presences, @gone.by))}</p>
+            <p :if={@gone.text?}>{gettext("Your text is kept.")}</p>
+          </div>
+        </div>
+
         <div
           :if={@render_failed}
           class="frontend-editor-notice is-error"
@@ -436,7 +477,7 @@ defmodule BrandoAdmin.FrontendEdit.EditorLive do
           presences={@presences}
           schema={@schema}
           frontend_edit={@focus}
-          frontend_status={%{dirty?: @dirty?, saved?: @saved?, stale: @stale}}
+          frontend_status={%{dirty?: @dirty?, saved?: @saved?, stale: @stale, gone?: @gone != nil}}
         >
           <:header>{@title}</:header>
         </.live_component>
@@ -456,6 +497,13 @@ defmodule BrandoAdmin.FrontendEdit.EditorLive do
   # The full editor opens at the block, or at the field's tab.
   defp full_editor_url(admin_url, %{input: field}) when not is_nil(field), do: "#{admin_url}?field=#{field}"
   defp full_editor_url(admin_url, %{target: uid}), do: "#{admin_url}?block=#{uid}"
+
+  defp editor_name(presences, id) do
+    case presences do
+      %{^id => %{name: name}} when is_binary(name) -> name
+      _ -> gettext("Someone")
+    end
+  end
 
   defp others(presences, current_user) do
     presences

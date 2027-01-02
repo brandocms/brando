@@ -70,23 +70,22 @@ function clear(js, el, attrs, classes = []) {
   attrs.forEach(attr => js.removeAttribute(el, attr))
 }
 
+// What this page calls a field: a form field by its wrapper, or a ref by its block element.
+function labelOf(el) {
+  const label = el.classList.contains('ref_block')
+    ? el.querySelector(':scope > .block-toolbar .block-name')?.textContent?.trim() || el.dataset.blockType
+    : el.querySelector('.control-label > span')?.textContent?.trim()
+  return label || null
+}
+
 // The field an event happened in, inside a block: a form field (its wrapper
 // id) or a ref (its block element id), with a label to show others.
 export function fieldOf(blockEl, target) {
   const wrapper = target && target.closest && target.closest('.field-wrapper')
-  if (wrapper && blockEl.contains(wrapper) && wrapper.id) {
-    const label = wrapper.querySelector('.control-label > span')?.textContent?.trim()
-    return { field: wrapper.id, label: label || null }
-  }
+  if (wrapper && blockEl.contains(wrapper) && wrapper.id) return { field: wrapper.id, label: labelOf(wrapper) }
 
   const ref = target && target.closest && target.closest('.ref_block')
-  if (ref && blockEl.contains(ref) && ref.id) {
-    const label =
-      ref.querySelector(':scope > .block-toolbar .block-name')?.textContent?.trim() ||
-      ref.dataset.blockType ||
-      null
-    return { field: ref.id, label }
-  }
+  if (ref && blockEl.contains(ref) && ref.id) return { field: ref.id, label: labelOf(ref) }
 
   return { field: null, label: null }
 }
@@ -104,12 +103,15 @@ function mark(js, { uid, userId, field, label, name }) {
     js.setAttribute(block, 'data-presence-color-index', colorIndex)
   }
 
+  const fieldEl = field && document.getElementById(field)
   const toolbar = toolbarEl(uid)
   if (toolbar && firstName) {
     js.setAttribute(toolbar, 'data-toolbar-presence-user', String(userId))
     js.setAttribute(toolbar, 'data-presence-color-index', colorIndex)
     // The label truncates beside the actions; its title has it whole.
-    const text = label ? `${firstName} · ${oneLine(label)}` : firstName
+    // In this editor's own language, where the page has the field.
+    const shown = (fieldEl && labelOf(fieldEl)) || label
+    const text = shown ? `${firstName} · ${oneLine(shown)}` : firstName
     const presence = presenceEl(toolbar)
     if (presence) {
       js.setAttribute(presence, 'data-presence-label', text)
@@ -118,7 +120,6 @@ function mark(js, { uid, userId, field, label, name }) {
     }
   }
 
-  const fieldEl = field && document.getElementById(field)
   if (fieldEl && block && block.contains(fieldEl)) {
     js.setAttribute(fieldEl, 'data-field-presence-user', String(userId))
     js.setAttribute(fieldEl, 'data-presence-name', firstName)

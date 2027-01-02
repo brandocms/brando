@@ -55,6 +55,7 @@ config :brando, scoped_test_env: true
 config :brando, :form_load_gate?, true
 config :brando, remote_refresh_ms: 20
 config :brando, active_field_write_ms: 100
+config :brando, saved_elsewhere_ms: 20
 # One node: an environment delete need not wait for others to refresh
 config :brando, cache_sync_settle_ms: 0
 # A site settings change refused while the site is busy is told sooner

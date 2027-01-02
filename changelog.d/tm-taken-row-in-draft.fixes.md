@@ -1,0 +1,1 @@
+- What was typed in a row of a synchronized translation's block, such as a table's, stays in the recovery copy when the source has taken the row out and the editor types on in the block after the server has restarted.

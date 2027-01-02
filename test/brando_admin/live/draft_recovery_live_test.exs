@@ -114,6 +114,21 @@ defmodule BrandoAdmin.DraftRecoveryLiveTest do
       refute conn |> mount() |> notice?()
     end
 
+    test "of a new page is named, and goes right in", %{conn: conn} do
+      view = mount(conn)
+      type(view, %{"title" => "Autumn campaign", "uri" => "autumn-campaign"})
+      view = come_back(conn, view)
+      notice = view |> element("[data-testid=draft-notice]") |> render()
+      assert notice =~ "You’ve started a new page: “Autumn campaign”"
+      assert notice =~ ~r/It is from (to|yester)day at \d\d:\d\d, and isn’t saved\./
+
+      view |> element("[data-testid=draft-notice] button", "Continue") |> render_click()
+      flush_all()
+      render(view)
+      assert {field(view, "title"), field(view, "uri")} == {"Autumn campaign", "autumn-campaign"}
+      refute notice?(view) or has_element?(view, "[data-testid=draft-panel]")
+    end
+
     test "of a saved page shows only what was changed, beside what is saved now", %{conn: conn, current_user: user} do
       page = page(user)
       view = mount(conn, path(page))
@@ -123,6 +138,8 @@ defmodule BrandoAdmin.DraftRecoveryLiveTest do
       kill_live(view)
       Repo.update!(Ecto.Changeset.change(page, title: "Saved since", uri: "moved"))
       view = mount(conn, path(page))
+      notice = view |> element("[data-testid=draft-notice]") |> render()
+      assert notice =~ ~r/You have unsaved changes from (to|yester)day at \d\d:\d\d\./
       open_notice(view)
       review = panel(view)
       assert review =~ "Mine" and review =~ "Saved since"

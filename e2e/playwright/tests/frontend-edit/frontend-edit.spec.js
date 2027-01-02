@@ -159,7 +159,7 @@ test('Escape and the close button close the sidebar', async ({ page }) => {
   await expect(page.getByTestId('frontend-edit-sidebar')).toHaveCount(0)
 })
 
-test('the admin form and the sidebar show each other, and a save elsewhere stops this one', async ({ page, secondUserPage }) => {
+test('the admin form and the sidebar show each other, and each goes on after the other has saved', async ({ page, secondUserPage }) => {
   await startEditing(page)
   const editor = await openBlock(page, 'Welcome to the page')
   const url = await adminUrl(editor)
@@ -173,15 +173,21 @@ test('the admin form and the sidebar show each other, and a save elsewhere stops
   await expect(editor.getByTestId('frontend-edit-presence')).toBeVisible({ timeout: 10000 })
   await shot(page, '10-presence')
 
-  // They save; this editor may no longer save over them
+  // They save, and this editor has what they saved
   await secondUserPage.getByLabel('Title', { exact: true }).fill('Renamed in the admin')
+  const saved = secondUserPage.locator('.draft-save-state').first()
+  await expect(saved).not.toHaveAttribute('data-state', 'clean')
   await secondUserPage.keyboard.press('Control+s')
-  await expect(editor.getByTestId('frontend-edit-stale')).toBeVisible({ timeout: 15000 })
-  await shot(page, '11-stale')
+  await expect(saved).toHaveAttribute('data-state', 'clean', { timeout: 15000 })
 
-  await headlineInput(editor).fill('Over their save')
+  await headlineInput(editor).fill('After their save')
   await editor.getByTestId('submit').click()
-  await expect(editor.locator('dialog[open], .alert-dialog, [role="alertdialog"]').first()).toBeVisible({ timeout: 10000 })
+  await expect(editor.locator('.frontend-edit-status .lucide-circle-check')).toBeVisible({ timeout: 15000 })
+  await expect(editor.getByTestId('frontend-edit-stale')).toBeHidden()
+  await page.reload()
+  await expect(page.locator('body')).toContainText('After their save')
+  await secondUserPage.reload()
+  await expect(secondUserPage.getByLabel('Title', { exact: true })).toHaveValue('Renamed in the admin')
 })
 
 test('the full editor opens at the block', async ({ page }) => {

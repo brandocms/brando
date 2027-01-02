@@ -51,6 +51,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawerTest do
         copy_changed?: false,
         myself: "drawer-target",
         copy: nil,
+        form_id: "page_form",
         revision_data:
           AsyncResult.ok(%{
             revisions: [
@@ -84,9 +85,9 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawerTest do
     assert html =~ ~s(datetime="2026-07-15T12:00:00Z")
     assert html =~ ~s(id="preview-revision-12")
     assert html =~ ~s(phx-confirm-click-title="Open revision 12 as a working copy?")
-    assert html =~ "What is unsaved in the entry stays there"
+    assert html =~ "Your unsaved changes stay in the entry while you work on the copy"
     assert html =~ "Cancel schedule"
-    refute html =~ "Delete version"
+    refute html =~ "Delete revision"
   end
 
   test "each version names its author, with their avatar or else their initial, and its state" do
@@ -115,6 +116,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawerTest do
         copy_changed?: false,
         myself: "drawer-target",
         copy: nil,
+        form_id: "page_form",
         revision_data:
           AsyncResult.ok(%{
             revisions: [
@@ -164,6 +166,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawerTest do
         copy_changed?: false,
         myself: "drawer-target",
         copy: nil,
+        form_id: "page_form",
         revision_data: failed_result,
         schema_version: 2,
         show_publish_at: nil,
@@ -217,6 +220,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawerTest do
         copy_changed?: false,
         myself: "drawer-target",
         copy: nil,
+        form_id: "page_form",
         revision_data: AsyncResult.ok(%{revisions: [], has_more: false}),
         schema_version: 2,
         show_publish_at: nil,
@@ -266,6 +270,7 @@ defmodule BrandoAdmin.Components.Form.RevisionsDrawerTest do
         copy_changed?: false,
         myself: "drawer-target",
         copy: nil,
+        form_id: "page_form",
         revision_data: AsyncResult.ok(%{revisions: [], has_more: false}),
         schema_version: 2,
         show_publish_at: nil,

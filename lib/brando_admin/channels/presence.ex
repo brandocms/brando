@@ -24,7 +24,7 @@ defmodule BrandoAdmin.Presence do
   def broadcast_active_field(schema, entry_id, field, user_id) do
     Phoenix.PubSub.broadcast(
       Brando.pubsub(),
-      Brando.Tenant.Topic.entry("active_field", schema, entry_id),
+      BrandoAdmin.Components.Form.WorkingCopy.topic("active_field", schema, entry_id),
       {:active_field, field, user_id, tab()}
     )
   end

@@ -872,6 +872,16 @@ defmodule BrandoAdmin.Components.Form.BlockField.SettlementTest do
       assert {rows(made), rows_out(made)} == {[{1, "By Bob"}], [{:ann, "By Ann", ["a"]}]}
     end
 
+    # As a page that is there when the edit session begins again
+    test "is kept also where nothing else is unsaved" do
+      base = Ops.from_entry_blocks(table([@ann, @bob]))
+      ground = Ground.stored(table([@ann]))
+      {made, []} = base |> apply_all([{cell({"sync_uid", "r2"}, "By Ann"), by(:ann)}]) |> Settlement.again(base, ground)
+      assert {made.authors, rows_out(made)} == {%{}, [{:ann, "By Ann", ["a"]}]}
+      assert {again, []} = Settlement.again(made, ground.base, ground)
+      assert rows_out(again) == rows_out(made)
+    end
+
     test "keeps it beside a row that was added to the list" do
       ops = [
         {cell({"sync_uid", "r2"}, "By Ann"), by(:ann, 1)},

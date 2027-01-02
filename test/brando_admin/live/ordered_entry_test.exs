@@ -1529,7 +1529,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
 
       if c.mode == :groups do
         # B's view sends B away with the first message it gets from then on, which
-        # can be another than the submit
+        # can be another than the submit. The submit alone is refused, and sends none.
         Process.flag(:trap_exit, true)
         gone = Process.monitor(b.view.pid)
         cid = cid_of(b.view, "#article_form-el")
@@ -1539,6 +1539,7 @@ defmodule BrandoAdmin.OrderedEntryTest do
           push.(cid, "hook", "save_form", submit)
         end)
 
+        send(b.view.pid, :a_message)
         assert_receive {:DOWN, ^gone, _, _, {:shutdown, {:redirect, _}}}, 5_000
       else
         reviewer |> Changeset.change(role: :user) |> Repo.update!()

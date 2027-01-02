@@ -426,6 +426,8 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
      [{:server, :answers}, {:bob, :type, "note", :heard}, {:bob, :type, 1, :heard}, {:bob, :save}]},
     {"what was typed in a row the source takes out before the session began again is in the draft",
      [{:source, :cuts, :unheard}, {:bob, :type, "cell2", :unheard}, {:crash, :entry}]},
+    {"what was typed in a row that the source took out is in the draft when its editor types on in a new session",
+     [{:bob, :type, "cell2", :heard}, {:source, :cuts}, {:ann, :save}, {:crash, :entry}, {:bob, :type, 1, :heard}]},
     {"what a colleague has translated and saved stays when that is announced during a save",
      [{:source, :quotes}, {:ann, :save, {:bob, :save, "quote1"}}]},
     {"a field that somebody has saved as it was is the source's when another is typed in",

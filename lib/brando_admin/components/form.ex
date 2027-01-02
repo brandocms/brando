@@ -373,6 +373,7 @@ defmodule BrandoAdmin.Components.Form do
     do: {:ok, Drafts.typed_over(socket, field, items)}
 
   def update(%{event: "typed_over_again", settled: settled}, socket), do: {:ok, Drafts.settle(socket, settled)}
+  def update(%{event: "block_deleted", deleted: deleted}, socket), do: {:ok, Drafts.deleted(socket, deleted)}
 
   ## One tab per user edits
   #
@@ -3699,7 +3700,7 @@ defmodule BrandoAdmin.Components.Form do
     if entry && entry.id && (dirty_fields == [] or BrandoAdmin.Authorization.allowed?(:update, entry)) do
       Phoenix.PubSub.broadcast(
         Brando.pubsub(),
-        Brando.Tenant.Topic.entry("dirty_fields", socket.assigns.schema, entry.id),
+        WorkingCopy.topic("dirty_fields", socket.assigns.schema, entry.id),
         {:dirty_fields, dirty_fields, socket.assigns.current_user.id}
       )
     end
@@ -4501,7 +4502,11 @@ defmodule BrandoAdmin.Components.Form do
             {render_slot(@instructions)}
           </div>
 
-          <WorkingCopy.notice id={"#{@id}-working-copy"} copy={@copy_notice} />
+          <WorkingCopy.notice
+            id={"#{@id}-working-copy"}
+            copy={@copy_notice}
+            published?={Map.get(@entry, :status) == :published}
+          />
 
           <TabNotice.render
             id={"#{@id}-tab-notice"}
@@ -4519,8 +4524,22 @@ defmodule BrandoAdmin.Components.Form do
             entry_id={@entry_id}
           />
 
-          <Translation.source_changes id={"#{@id}-source-changes"} state={@translation} target={@myself} />
-          <LooseRows.notice id={"#{@id}-loose-rows"} rows={@loose_rows} late={@late_text} target={@myself} />
+          <%!-- What comes while its editor works, one under the other (`.form-over`) --%>
+          <div class="form-over">
+            <div>
+              <.live_component
+                module={DraftRecoveryComponent}
+                id={DraftRecoveryComponent.over_id(@id)}
+                dom_id={"#{@id}-draft-over"}
+                part={:over}
+                seed={@draft_seed}
+                target={@myself}
+                entry_id={@entry_id}
+              />
+              <Translation.source_changes id={"#{@id}-source-changes"} state={@translation} target={@myself} />
+              <LooseRows.notice id={"#{@id}-loose-rows"} rows={@loose_rows} late={@late_text} target={@myself} />
+            </div>
+          </div>
 
           <%!-- Leaves the viewport when the toolbar below it sticks; the Form
                 hook then gives the bar its page-coloured band (`is-stuck`). --%>
@@ -4670,11 +4689,11 @@ defmodule BrandoAdmin.Components.Form do
                   phx-click={JS.dispatch("brando:save-entry")}
                   type="button"
                   class="form-tool-save-button"
-                  title={gettext("Save and close")}
+                  title={WorkingCopy.save_label(@copy, :close)}
                   disabled={!@tab_editing?}
                 >
                   <.icon name="check" class="s" />
-                  <span>{gettext("Save and close")}</span>
+                  <span>{if @copy, do: gettext("Save to the entry"), else: WorkingCopy.save_label(nil, :close)}</span>
                 </button>
                 <SplitDropdown.render
                   id="save-dropdown"
@@ -4685,17 +4704,17 @@ defmodule BrandoAdmin.Components.Form do
                     value="close"
                     event={JS.dispatch("brando:save-entry")}
                   >
-                    {gettext("Save and close")}<Primitives.shortcut key="S" shift class="menu-item-hint" />
+                    {WorkingCopy.save_label(@copy, :close)}<Primitives.shortcut key="S" shift class="menu-item-hint" />
                   </Button.dropdown>
                   <Button.dropdown value="stay" event={JS.dispatch("brando:save-entry", detail: %{stay: true})}>
-                    {gettext("Save and continue editing")}<Primitives.shortcut key="S" class="menu-item-hint" />
+                    {WorkingCopy.save_label(@copy, :stay)}<Primitives.shortcut key="S" class="menu-item-hint" />
                   </Button.dropdown>
                   <Button.dropdown
                     :if={can_create_new?(@schema)}
                     value="new"
                     event={JS.dispatch("brando:save-entry", detail: %{mode: "new"})}
                   >
-                    {gettext("Save and create new")}
+                    {WorkingCopy.save_label(@copy, :new)}
                   </Button.dropdown>
                   <Button.dropdown
                     :if={Translation.source?(@translation)}
@@ -4869,7 +4888,7 @@ defmodule BrandoAdmin.Components.Form do
             disabled={!@tab_editing?}
             processing={@processing}
             form_id={@id}
-            label={gettext("Save and close")}
+            label={WorkingCopy.save_label(@copy, :close)}
             shortcut={%{key: "S", shift: true}}
             icon="check"
             class="btn btn--lg btn--save submit-button"
@@ -5137,7 +5156,8 @@ defmodule BrandoAdmin.Components.Form do
       <%= if @user.avatar do %>
         <Content.image image={@user.avatar} size={:thumb} />
       <% else %>
-        <.icon name="user" class="avatar-placeholder" />
+        <%!-- Drawn by CSS: a copy of this stands in the label of the field they are in --%>
+        <span class="avatar-placeholder user-initial" data-initial={String.first(@user.name || "?")} aria-hidden="true"></span>
       <% end %>
       <span :if={@user[:frontend?]} class="user-presence-website" aria-hidden="true">
         <.icon name="globe" />
@@ -5309,6 +5329,23 @@ defmodule BrandoAdmin.Components.Form do
   # An old page (`OldPages`) collects its forms, and holds its text nowhere
   # else. TODO: remove in 0.56
   def handle_event("draft_capture", params, socket), do: {:noreply, OldPages.keep_capture(socket, params)}
+
+  # What a colleague took out from under this editor's hands (`DraftRecovery`)
+  def handle_event("put_back", %{"uid" => uid}, %{assigns: %{id: id, draft: %{deleted: deleted}}} = socket) do
+    case Enum.find(deleted, &(hd(&1.uids) == uid)) do
+      %{field: field, state: :here} ->
+        send_update(BlockField, id: "#{id}-blocks-#{field}", event: "put_back", uid: uid)
+
+      _ ->
+        :ok
+    end
+
+    {:noreply, socket}
+  end
+
+  def handle_event("leave_out", params, socket), do: {:noreply, Drafts.leave_out(socket, params["uid"])}
+
+  def handle_event("draft_open", %{"id" => id}, socket), do: {:noreply, Drafts.review(socket, id)}
 
   def handle_event("draft_open", _, socket) do
     case Drafts.offered(socket.assigns.draft) do
@@ -6707,8 +6744,6 @@ defmodule BrandoAdmin.Components.Form do
     mutation_type = (get_field(changeset, :id) && :update) || :create
     Tracing.set_attributes(%{"brando.mutation": mutation_type})
 
-    send(self(), {:progress_popup, "Associating block fields..."})
-
     # The blocks join the entry only here, after its changeset ran, so the
     # creator trait is asked again whether this save edited anything — before
     # rendering, which would otherwise read as an edit.
@@ -6722,11 +6757,7 @@ defmodule BrandoAdmin.Components.Form do
     socket = assign(socket, :review_guard, nil)
     fence = Blocks.render_fence(new_changeset)
 
-    send(self(), {:progress_popup, "Rendering blocks for entry..."})
-
     {rendered_changeset, render_failures} = render_blocks_for_save(block_map, new_changeset)
-
-    send(self(), {:progress_popup, "Saving entry..."})
 
     socket = Translation.put_review(socket, params, snapshot[:operations])
     if FrontendEditor.frontend?(socket), do: FrontendEditor.saving(socket)
@@ -6838,10 +6869,8 @@ defmodule BrandoAdmin.Components.Form do
             )
   defp saved_entry_with_blocks(socket, entry, save) do
     save = record_written_rows(socket, entry, save)
-    %{schema: schema, current_user: current_user, mutation_type: mutation_type} = save
-    translated_singular = Brando.Blueprint.get_singular(schema)
+    %{schema: schema, current_user: current_user} = save
 
-    send(self(), {:progress_popup, "Entry saved."})
     if FrontendEditor.frontend?(socket), do: FrontendEditor.saved(socket, entry)
     {socket, save} = render_failed_after_save(socket, entry, save)
 
@@ -6855,14 +6884,21 @@ defmodule BrandoAdmin.Components.Form do
     save = Map.put(save, :blocks_left, blocks_left(socket, save, entry))
     socket = remember_saved_rows(socket, entry, save)
 
-    mutation_message =
-      Brando.Gettext
-      |> Gettext.dgettext("mutations", "#{mutation_type}", singular: translated_singular)
-      |> String.capitalize()
-
-    send(self(), {:toast, mutation_message})
-
+    tell_saved(socket, save)
     finish_save(socket, entry, baseline, save, &redirect_after_save_with_blocks(&1, entry, save))
+  end
+
+  # A form that stays open says itself that it is saved (`DraftRecovery`), but not where a
+  # working copy went
+  defp tell_saved(%{assigns: %{copy: %{revision: revision}}}, _save),
+    do: send(self(), {:toast, gettext("Revision %{revision} is now in the entry.", revision: revision)})
+
+  defp tell_saved(_socket, %{save_redirect_target: :self}), do: :ok
+
+  defp tell_saved(_socket, %{schema: schema, mutation_type: mutation_type}) do
+    singular = Brando.Blueprint.get_singular(schema)
+    message = Gettext.dgettext(Brando.Gettext, "mutations", "#{mutation_type}", singular: singular)
+    send(self(), {:toast, String.capitalize(message)})
   end
 
   # The entry saved, but a block template failed, so its stored HTML is
@@ -7046,8 +7082,6 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   defp refused_save_error(socket, reason) do
-    send(self(), {:progress_popup, "Saving entry failed..."})
-
     BrandoAdmin.Toast.send_to(socket.assigns.current_user, refused_save_text(reason), %{
       level: :error,
       type: :notification
@@ -7101,7 +7135,6 @@ defmodule BrandoAdmin.Components.Form do
 
   defp failed_save_with_blocks(socket, changeset, save) do
     log_rejected_save(changeset)
-    send(self(), {:progress_popup, "Saving entry failed..."})
     if socket.assigns.entry, do: EditSession.save_failed(SharedText.session_ref(socket.assigns))
 
     if FrontendEditor.frontend?(socket),
@@ -7174,8 +7207,7 @@ defmodule BrandoAdmin.Components.Form do
 
   defp saved_entry(socket, entry, save) do
     save = record_written_rows(socket, entry, save)
-    %{schema: schema, current_user: current_user, mutation_type: mutation_type} = save
-    singular = schema.__naming__().singular
+    %{schema: schema, current_user: current_user} = save
 
     Brando.Blueprint.AfterSave.run(schema, entry, save.changeset, current_user)
 
@@ -7184,8 +7216,7 @@ defmodule BrandoAdmin.Components.Form do
     baseline = announce_save(socket, entry, save)
     # No block field is here to do so
     socket = socket |> take_along(entry, :all) |> remember_saved_rows(entry, save)
-    send(self(), {:toast, "#{String.capitalize(singular)} #{mutation_type}d"})
-
+    tell_saved(socket, save)
     finish_save(socket, entry, baseline, save, &redirect_after_save(&1, entry, save))
   end
 
@@ -7587,7 +7618,9 @@ defmodule BrandoAdmin.Components.Form do
     socket = collect_review_guard(socket)
     tell_transformers(socket, event: "saving")
     socket = EntryRows.use_rows(socket, for({name, _, _} <- socket.assigns.form_blueprint.transformers, do: name))
-    send(self(), {:progress_popup, "Saving..."})
+    # Told before the blocks have answered, and so before the save. The box goes away by itself
+    # (`progressPopup`, assets/src/Toast).
+    send(self(), {:progress_popup, gettext("Saving…")})
 
     socket =
       socket
@@ -8649,7 +8682,6 @@ defmodule BrandoAdmin.Components.Form do
     socket = assign(socket, :save_mode, nil)
     require Logger
     Logger.warning("Refused a translation save that changed source-controlled content: #{inspect(paths)}")
-    send(self(), {:progress_popup, "Saving entry failed..."})
 
     send(
       self(),
