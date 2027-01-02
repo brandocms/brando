@@ -2156,7 +2156,7 @@ defmodule BrandoAdmin.WorkingCopyDocumentsTest do
 
   defp edits?(tab, form) do
     html = EditorTab.document(tab)
-    Floki.find(html, "[inert] ##{form}") == [] and Floki.find(html, "##{tab.form}_form[inert]") == []
+    Floki.find(html, "[data-closed] ##{form}") == [] and Floki.find(html, "##{tab.form}_form[data-closed]") == []
   end
 
   defp edited?(w) do
