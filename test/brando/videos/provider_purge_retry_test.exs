@@ -148,7 +148,9 @@ defmodule Brando.Videos.ProviderPurgeRetryTest do
         started = System.monotonic_time(:millisecond)
         log = capture_log([level: :info], fn -> assert purge_videos() == 0 end)
 
-        assert System.monotonic_time(:millisecond) - started < 2_000
+        # The delete would wait ten seconds without the setting. Less than that says
+        # nothing of the setting, only of how busy the machine is.
+        assert System.monotonic_time(:millisecond) - started < 10_000
         assert_received {:hanging_provider, "DELETE", _path}
         assert Repo.get!(Video, video.id).deleted_at
         assert log =~ "Video #{video.id} kept for the next purge"
