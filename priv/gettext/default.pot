@@ -25456,6 +25456,11 @@ msgstr ""
 msgid "Two fields share the key %{keys}. Each field needs its own key."
 msgstr ""
 
+#: lib/brando/content/module.ex
+#, elixir-autogen, elixir-format
+msgid "Two variables have the key %{key}. Give one of them another key."
+msgstr ""
+
 #: lib/brando/users/user.ex
 #: lib/brando_admin/live/user_two_factor_live.ex
 #: lib/brando_admin/live/user_two_factor_setup_live.ex

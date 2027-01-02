@@ -1,5 +1,7 @@
 defmodule Brando.ProposalFixtures do
   @moduledoc false
+  import Ecto.Query, only: [from: 2]
+
   alias Brando.Content.Block
   alias Brando.{Factory, Repo}
   alias Brando.Pages.Page
@@ -81,6 +83,14 @@ defmodule Brando.ProposalFixtures do
       )
 
     module
+  end
+
+  # A module or a block with `key` for every var, as a site has one from before
+  # `brando_262`: no save stores two of one key now
+  def one_key!(%schema{id: id} = owner, key) do
+    column = if schema == Brando.Content.Block, do: :block_id, else: :module_id
+    Repo.update_all(from(v in Brando.Content.Var, where: field(v, ^column) == ^id), set: [key: key])
+    Repo.preload(owner, :vars, force: true)
   end
 
   # A "Projects" multi module whose entry module "Project" has a `size`

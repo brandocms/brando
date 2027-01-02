@@ -25460,6 +25460,11 @@ msgstr "Slo på MCP-endepunktet"
 msgid "Two fields share the key %{keys}. Each field needs its own key."
 msgstr "To felter har nøkkelen %{keys}. Hvert felt må ha sin egen nøkkel."
 
+#: lib/brando/content/module.ex
+#, elixir-autogen, elixir-format
+msgid "Two variables have the key %{key}. Give one of them another key."
+msgstr "To variabler har nøkkelen %{key}. Gi en av dem en annen nøkkel."
+
 #: lib/brando/users/user.ex
 #: lib/brando_admin/live/user_two_factor_live.ex
 #: lib/brando_admin/live/user_two_factor_setup_live.ex

@@ -26,6 +26,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   alias Brando.Content.BlockIdentity
   alias Brando.Content.TableRow
   alias Brando.Content.Var
+  alias Brando.Content.VarGuard
   alias Brando.EditSession
   alias Brando.Factory
   alias Brando.Galleries.Gallery
@@ -87,6 +88,9 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     in_blocks = from(v in Var, where: not is_nil(v.block_id))
     if c.kind == :old_vars, do: Repo.update_all(in_blocks, set: [type: :string, options: []])
     if c.kind == :same_cells, do: Repo.update_all(TableRow, set: [sync_uid: nil])
+    # As a write past the changeset can store them
+    if c.kind == :same_key, do: Repo.update_all(in_blocks, set: [key: "it"])
+    if c.kind == :same_cells, do: Repo.update_all(from(v in Var, where: not is_nil(v.table_row_id)), set: [key: "name"])
     if c.kind == :same_rows, do: Repo.update_all(from(r in TableRow, where: r.sequence < 2), set: [sync_uid: "same"])
     %{blocks: rows} = EditSession.saved_rows(Page, page.id)
     {:ok, Map.merge(c, %{rows: rows, first_rows: rows, galleries: galleries(rows)})}
@@ -2325,6 +2329,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
       {key, [%{} | _] = rows} -> rows_in(rows, above ++ [key], key, galleries)
       {key, {tag, %{} = map}} when tag in [:merge, :replace] -> leaves_in(map, above ++ [key], galleries)
       {key, %{} = map} -> leaves_in(map, above ++ [key], galleries)
+      # It is the variable's name
+      {"key", _name} when is_map(galleries) -> []
       {key, value} -> [{above ++ [key], value}]
     end)
   end
@@ -2358,12 +2364,8 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
     if galleries && key == "vars", do: numbered(names), else: names
   end
 
-  # Two variables with one key are told apart by their places
-  defp numbered(names) do
-    for {{field, name}, n} <- Enum.with_index(names, 1) do
-      if Enum.count(names, &(&1 == {field, name})) > 1, do: {field, "#{name} #{n}"}, else: {field, name}
-    end
-  end
+  # Two variables with one key are told apart by the names a save gives them
+  defp numbered(names), do: VarGuard.own_keys(names, &elem(&1, 1), &put_elem(&1, 1, &2))
 
   # A gallery in a moved block is there by its id alone. One that was taken out
   # is there as none, beside the id it had.
@@ -2533,14 +2535,14 @@ defmodule BrandoAdmin.Components.Form.BlockField.OwnWorkSweepTest do
   end
 
   defp content(:same_key, c) do
-    vars = for text <- ~w(one two), do: var("it", "string", %{"value" => "saved #{text}"})
+    vars = for {key, text} <- [{"it__2", "one"}, {"it", "two"}], do: var(key, "string", %{"value" => "saved #{text}"})
     module = Fixtures.module!(c.user, "Two", "{{ it }}", vars: Enum.map(vars, &Map.delete(&1, "value")))
     fn -> block(module, vars: vars) end
   end
 
   defp content(:same_cells, c) do
-    vars = for text <- ~w(one two), do: var("name", "string", %{"value" => "saved #{text}"})
-    table(c, [string: "name", string: "name"], vars)
+    vars = for {key, text} <- [{"name__2", "one"}, {"name", "two"}], do: var(key, "string", %{"value" => "saved #{text}"})
+    table(c, [string: "name__2", string: "name"], vars)
   end
 
   defp content(kind, c) when kind in [:table, :same_rows] do
