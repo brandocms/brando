@@ -1,0 +1,1 @@
+- Block editor: an entry opens with a HEEx module that reads the block's table (`@block.table_rows`), one of its other fields such as `@block.type`, or `@forloop` in a multi block. The form gave the template less than the site does, and went down on what was missing.

@@ -249,6 +249,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
         module_class={@module_class}
         module_type={@module_type}
         heex_compiled_module={@heex_compiled_module}
+        forloop={@forloop}
         block_module={@block_module}
         liquid_splits={@liquid_splits}
         entry={@entry}
@@ -882,6 +883,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
   attr :block_id, :string, default: nil
   attr :module_type, :atom, default: :liquid
   attr :heex_compiled_module, :any, default: nil
+  attr :forloop, :map, default: nil
   attr :entry, :any, default: nil
   attr :entry_language, :string, default: nil
   attr :hidden_block_fields, :list, default: []
@@ -1057,6 +1059,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
               module_class={@module_class}
               module_type={@module_type}
               heex_compiled_module={@heex_compiled_module}
+              forloop={@forloop}
               has_table_template?={@has_table_template?}
               table_template_name={@table_template_name}
               target={@target}
@@ -3542,13 +3545,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
         %{}
       end
 
-    block = %{
-      class: assigns[:module_class],
-      uid: assigns[:uid],
-      module_id: block_form[:module_id] && block_form[:module_id].value,
-      anchor: block_form[:anchor] && block_form[:anchor].value,
-      description: block_form[:description] && block_form[:description].value
-    }
+    block = form_block(block_cs, assigns[:module_class])
 
     heex_ctx = %{
       refs_field: block_form[:refs],
@@ -3576,7 +3573,7 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
         entries: [],
         entries_with_meta: [],
         content: "",
-        forloop: nil,
+        forloop: assigns[:forloop],
         refs_field: block_form[:refs],
         target: assigns[:target],
         target_ref: assigns[:target_ref],
@@ -3585,6 +3582,13 @@ defmodule BrandoAdmin.Components.Form.Block.Render do
       })
 
     Brando.Villain.TemplateAdapter.Heex.put_vars(base, processed_vars)
+  end
+
+  # The block as its template reads it on the site, with what the form has in it
+  defp form_block(block_cs, class) do
+    [:uid, :type, :module_id, :sequence, :active, :collapsed, :table_rows, :anchor, :description]
+    |> Map.new(&{&1, Changeset.get_field(block_cs, &1)})
+    |> then(&Brando.Villain.TemplateAdapter.simple_block(%{class: class}, &1, row_keys: :existing_atom))
   end
 
   # The language of the entry being edited, for link pickers. nil for entries
