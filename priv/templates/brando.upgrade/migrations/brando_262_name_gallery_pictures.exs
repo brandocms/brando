@@ -19,15 +19,19 @@ defmodule Brando.Repo.Migrations.Brando262NameGalleryPictures do
   require Logger
 
   def up do
+    # Every variable is read, which takes longer the more there are. Each page that shows a
+    # gallery waits from the change of that table until this is over, so they are read before.
+    repeated = Enum.filter(prefixes(), &(repeated_keys(&1) != []))
+
     for prefix <- prefixes() do
       alter table(:galleries_gallery_objects, prefix: prefix) do
         add_if_not_exists :uid, :text
       end
     end
 
-    # In the order a save writes them in
+    # In the order a save writes them in, and read again, as one can have written since
     flush()
-    for prefix <- prefixes(), do: name_repeated_keys(prefix)
+    Enum.each(repeated, &name_repeated_keys/1)
   end
 
   def down do
@@ -64,7 +68,9 @@ defmodule Brando.Repo.Migrations.Brando262NameGalleryPictures do
     end
   end
 
-  defp name_repeated_keys(prefix) do
+  # The ids and keys of each block, table row, module and table template that has two with one
+  # key, and what to call it in the log
+  defp repeated_keys(prefix) do
     %{rows: rows} =
       repo().query!("""
       WITH repeated AS (
@@ -88,8 +94,14 @@ defmodule Brando.Repo.Migrations.Brando262NameGalleryPictures do
       LEFT JOIN "#{prefix}".content_table_templates template ON template.id = repeated.table_template_id
       """)
 
+    rows
+  end
+
+  defp name_repeated_keys(prefix) do
     renamed =
-      for [ids, keys, owner] <- rows, {id, key} <- renamed(ids, keys), do: {id, key, owner}
+      for [ids, keys, owner] <- repeated_keys(prefix),
+          {id, key} <- renamed(ids, keys),
+          do: {id, key, owner}
 
     if renamed != [] do
       repo().query!(
