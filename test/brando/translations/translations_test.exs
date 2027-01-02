@@ -436,10 +436,11 @@ defmodule Brando.TranslationsTest do
       Oban.Testing.with_testing_mode(:manual, fn ->
         {:ok, _} = SyncTest.update_article(c.source.id, %{year: 2024}, c.user)
         :sys.suspend(session)
-        with_call_timeout(50, fn -> assert {:ok, _} = perform_job(TranslationSync, %{"group_id" => group_id}) end)
+        with_call_timeout(50, fn -> assert :ok = perform_job(TranslationSync, %{"group_id" => group_id}) end)
         :sys.resume(session)
         version = pending(target).id
-        assert_enqueued(worker: TranslationSync, args: %{"tell" => group_id})
+        # The other languages have heard of it
+        assert_enqueued(worker: TranslationSync, args: %{"tell" => group_id, "member_id" => member_id})
         assert EditSession.version(session) != version
 
         assert :ok = perform_job(TranslationSync, %{"tell" => group_id, "member_id" => member_id})

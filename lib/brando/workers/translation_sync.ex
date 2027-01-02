@@ -28,7 +28,7 @@ defmodule Brando.Worker.TranslationSync do
 
   # An edit session that couldn't be put on its version. What was computed stays.
   def perform(%Oban.Job{args: %{"tell" => group_id, "member_id" => member_id}} = job),
-    do: TenantJob.run(job, fn -> tell(group_id, member_id) end)
+    do: TenantJob.run(job, fn -> if tell(group_id, member_id) == [], do: :ok, else: {:error, :not_told} end)
 
   def perform(%Oban.Job{args: %{"group_id" => group_id, "member_id" => member_id}} = job) do
     TenantJob.run(job, fn ->
@@ -54,26 +54,29 @@ defmodule Brando.Worker.TranslationSync do
     end)
   end
 
+  # Each that failed is told again by itself
   defp computed(group_id, member_id) do
-    with {:error, _reason} <- tell(group_id, member_id),
-         do: %{"tell" => group_id, "member_id" => member_id} |> TenantJob.attach() |> new(schedule_in: 5) |> Oban.insert()
+    for id <- tell(group_id, member_id),
+        do: %{"tell" => group_id, "member_id" => id} |> TenantJob.attach() |> new(schedule_in: 5) |> Oban.insert!()
+
+    :ok
   end
 
-  # Of one member, or of all. Listings show each language's open work
-  # (`Brando.Translations.listing_status/2`).
+  # Of one member, or of all: gives those whose session isn't on the version. Listings show
+  # each language's open work (`Brando.Translations.listing_status/2`).
   defp tell(group_id, member_id) do
     if schema = Translations.group_schema(group_id) do
-      told =
+      failed =
         for %{role: :target, synchronized: true, entry_id: id} = member <- Translations.list_members(group_id),
-            member_id in [nil, member.id] do
-          version = Translations.current_pending_for_member(member.id)
-          EditSession.version_computed(struct(schema, id: id), version && version.id)
-        end
+            member_id in [nil, member.id],
+            version <- [Translations.current_pending_for_member(member.id)],
+            EditSession.version_computed(struct(schema, id: id), version && version.id) != :ok,
+            do: member.id
 
       BrandoAdmin.LiveView.Listing.update_list_entries(schema)
-      Enum.find(told, :ok, &(&1 != :ok))
+      failed
     else
-      :ok
+      []
     end
   end
 end
