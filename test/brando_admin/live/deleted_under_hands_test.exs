@@ -823,6 +823,19 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
       end
     end
 
+    test "stays what it was while another block goes, and its deletion isn't saved", c do
+      both_see(c, "one")
+      blocks(c.a, event: "delete_block", uid: "one")
+      await(fn -> has_element?(c.b, @notice) end)
+      written_without(c, "three")
+      flush_all()
+      assert [["blocks", "blocks", "one"]] = c.bob |> drafts() |> hd() |> edits() |> Map.keys()
+      put_it_back(c.b)
+      for view <- [c.a, c.b], do: await(fn -> shown_text(view, "one") == "<p>Bob in one</p>" end)
+      settle(c.b)
+      refute has_element?(c.b, @notice)
+    end
+
     # The site's own context leaves it out, as it is saved
     test "is kept for who wrote in it, and is no news to who saved it", c do
       both_see(c, "two")

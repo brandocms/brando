@@ -197,7 +197,7 @@ defmodule BrandoAdmin.Components.Form.BlockField.Settlement do
 
   defp make({op, authors}, {state, gone}, was, by) do
     case apply_op(state, op, by) do
-      {:ok, state} when by == nil -> {Ops.put_authors(state, authors), gone}
+      {:ok, state} when by == nil -> {state |> Ops.put_authors(authors) |> Ops.keep_bin(was, op), gone}
       {:ok, state} -> {Ops.keep_gone_rows(state, was, authors), lost(op, authors, state) ++ gone}
       {:error, reason} -> {state, if(as_meant?(op, reason), do: [], else: Map.keys(authors)) ++ gone}
     end

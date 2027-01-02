@@ -845,6 +845,13 @@ defmodule BrandoAdmin.Components.Form.BlockField.Ops do
     end
   end
 
+  @doc "`state`, where `op` has been made again, with what others had in the block that it took out of `was`."
+  @spec keep_bin(t(), t(), op()) :: t()
+  def keep_bin(%__MODULE__{} = state, %__MODULE__{bins: bins}, {:delete, uid}) when is_map_key(bins, uid),
+    do: put_in(state.bins[uid], bins[uid])
+
+  def keep_bin(state, _was, _op), do: state
+
   @doc """
   The blocks somebody took out that aren't there again, for the work others had
   in them: each time one was taken out, `state` with what went put back where it
