@@ -40,7 +40,7 @@ function setup(t, { holds = () => false, answers = true } = {}) {
   const storage = new Map()
   const liveSocket = {
     main: view, roots: { page: view }, pendingLink: null,
-    localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)) },
+    sessionStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)), removeItem: key => storage.delete(key) },
     getSocket: () => socket,
     reloadWithJitter() {
       socket.connected = false
@@ -250,19 +250,25 @@ test('the browser asks for as long as the page holds something', t => {
   assert.equal(leaves(), true)
 })
 
-test('a page that has been loaded again and again waits longer, by the count that LiveView keeps', async t => {
-  const { liveSocket, view, loads, wait, storage } = setup(t)
-  const count = '/admin/pages/update/1-consecutive-reloads'
+test('a page that has been loaded again and again waits longer, until it is in', async t => {
+  const { liveSocket, view, loads, wait, isIn } = setup(t)
+  view.connected = false
+  for (let i = 1; i <= 10; i++) {
+    liveSocket.reloadWithJitter(view)
+    await wait(10000)
+    assert.equal(loads.length, i)
+  }
+  liveSocket.reloadWithJitter(view)
+  await wait(29999)
+  assert.equal(loads.length, 10)
+  await wait(30001)
+  assert.equal(loads.length, 11)
+
+  isIn()
   view.connected = false
   liveSocket.reloadWithJitter(view)
   await wait(10000)
-  assert.deepEqual([loads.length, storage.get(count)], [1, '1'])
-  storage.set(count, '10')
-  liveSocket.reloadWithJitter(view)
-  await wait(29999)
-  assert.equal(loads.length, 1)
-  await wait(30001)
-  assert.equal(loads.length, 2)
+  assert.equal(loads.length, 12)
 })
 
 test('what LiveView has given up beside the page joins again, also when that comes after the page is in', async t => {
@@ -302,6 +308,5 @@ test('LiveView asks for a new page where the page expects it, and says why of an
   assert.equal(source.match(/\.reloadWithJitter\(this(\.main)?\)/g).length, 3)
   assert.equal(source.match(/\.reloadWithJitter\(this, \(\) =>/g).length, 1)
   assert.match(source, /\n {2}isJoinPending\(\)/)
-  assert.match(source, /CONSECUTIVE_RELOADS = "consecutive-reloads"/)
   for (const name of ['redirect\\(to, flash, reloadToken\\)', 'historyRedirect\\(e, href,', 'unload\\(\\)', 'newRootView\\(el,']) assert.match(source, new RegExp(`\\n {2}${name}`))
 })

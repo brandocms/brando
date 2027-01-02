@@ -9,8 +9,9 @@ const QUIET_MS = 8000
 
 // When LiveView would load the page anew, the page has from this long to twice that to
 // connect again by itself. Not all of them come at once then. A page that has been loaded
-// so many times and still isn't in has longer, as in LiveView, which keeps the count.
+// so many times and still isn't in has longer.
 const NEW_PAGE_MS = 5000
+const LOADS_KEY = 'brando:loads'
 const LOADS = 10
 const LATER_MS = 30000
 // A server that is starting, or stopping, can refuse a page once or twice
@@ -83,6 +84,7 @@ export default function watchLine(liveSocket, holds) {
   const cameIn = () => {
     refusals = 0
     isOver(null)
+    liveSocket.sessionStorage.removeItem(LOADS_KEY)
     joinSticky()
   }
   // LiveView gives up what is beside the page, as the upload manager, after three refusals,
@@ -125,11 +127,10 @@ export default function watchLine(liveSocket, holds) {
     if (!unanswered && socket.isConnected() && ++refusals >= REFUSALS && holds()) isOver(load)
     clearTimeout(later)
     const stays = () => view.isDestroyed() || view.isConnected() || holds() || isClosed(view)
-    const count = `${window.location.pathname}-consecutive-reloads`
-    const loads = Number(this.localStorage.getItem(count)) || 0
+    const loads = Number(this.sessionStorage.getItem(LOADS_KEY)) || 0
     later = setTimeout(async () => {
       if (stays() || !await answers() || stays()) return
-      this.localStorage.setItem(count, loads + 1)
+      this.sessionStorage.setItem(LOADS_KEY, loads + 1)
       load()
     }, (loads < LOADS ? NEW_PAGE_MS : LATER_MS) * (1 + Math.random()))
   }
