@@ -486,7 +486,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecovery do
         <button
           type="button"
           class={["btn", length(@notice.items) == 1 && "btn--quiet"]}
-          phx-click="draft_review"
+          phx-click="draft_open"
           phx-value-id={hd(@notice.items).offer}
           phx-target={@target}
           data-action="compare"

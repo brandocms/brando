@@ -156,6 +156,7 @@ defmodule BrandoAdmin.DeletedUnderHandsTest do
     saved_away(c, "one")
     c.b |> element("#{@notice} button", "Have a look") |> render_click()
     panel = "[data-testid=draft-panel]"
+    assert_push_event(c.b, "b:scroll_to", %{selector: "#article_form-draft-recovery .draft-recovery-panel"})
     assert has_element?(c.b, "#{panel} [data-testid=draft-stays]", "It can’t go back by itself. Copy what you need.")
     assert has_element?(c.b, panel, "Bob in one")
     refute has_element?(c.b, "#{panel} button[phx-click=draft_restore]")

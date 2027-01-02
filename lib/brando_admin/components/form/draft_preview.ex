@@ -75,8 +75,11 @@ defmodule BrandoAdmin.Components.Form.DraftPreview do
 
   defp field_content(address, value), do: %{field_name(address) => value}
 
+  # In an editor's words: an ID is none, and nor is where a ref keeps its value
   defp field_name(address) do
-    Enum.map_join(address, " › ", fn
+    address
+    |> Enum.reject(&(&1 == "data" or match?([_list, name, _id] when name in ~w(uid sync_uid id), &1)))
+    |> Enum.map_join(" › ", fn
       [_list, _name, value] -> value
       key -> key
     end)

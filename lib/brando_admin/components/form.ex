@@ -5369,11 +5369,15 @@ defmodule BrandoAdmin.Components.Form do
 
   def handle_event("leave_out", params, socket), do: {:noreply, Drafts.leave_out(socket, params["uid"])}
 
-  def handle_event("draft_open", %{"id" => id}, socket), do: {:noreply, Drafts.review(socket, id)}
+  # The panel is at the top of the form, and what opens it can be anywhere
+  def handle_event("draft_open", %{"id" => id}, %{assigns: %{id: form}} = socket) do
+    panel = %{selector: "##{form}-draft-recovery .draft-recovery-panel"}
+    {:noreply, socket |> Drafts.review(id) |> push_event("b:scroll_to", panel)}
+  end
 
   def handle_event("draft_open", _, socket) do
     case Drafts.offered(socket.assigns.draft) do
-      [offer | _] -> {:noreply, Drafts.review(socket, offer.id)}
+      [offer | _] -> handle_event("draft_open", %{"id" => offer.id}, socket)
       [] -> {:noreply, socket}
     end
   end
