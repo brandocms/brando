@@ -4073,11 +4073,23 @@ defmodule E2EFixtureController do
     json(conn, %{ok: true})
   end
 
+  # The entry's edit session answers nothing, until it is let go or dies
+  def drafts(conn, %{"action" => "hold-session"} = params) do
+    json(conn, %{held: params |> edit_session() |> :sys.suspend()})
+  end
+
+  def drafts(conn, %{"action" => "release-session"} = params) do
+    json(conn, %{released: params |> edit_session() |> :sys.resume()})
+  end
+
+  def drafts(conn, %{"action" => "kill-session"} = params) do
+    json(conn, %{killed: params |> edit_session() |> Process.exit(:kill)})
+  end
+
   # The entry's edit session stops, as with a server that stops: what it has goes to the
   # drafts, and a page that is back joins a new one
-  def drafts(conn, %{"action" => "stop-session", "schema" => type, "id" => id}) do
-    schema = Module.safe_concat([type])
-    pid = Brando.EditSession.whereis(Brando.EditSession.ref_for(Repo.get!(schema, id)))
+  def drafts(conn, %{"action" => "stop-session"} = params) do
+    pid = edit_session(params)
     # It can be on its way out, as nobody is there
     stopped = pid && catch_exit_of(fn -> GenServer.stop(pid, :shutdown) end)
     json(conn, %{stopped: stopped})
@@ -4108,6 +4120,9 @@ defmodule E2EFixtureController do
     json(conn, %{id: page.id})
   end
 
+  defp edit_session(%{"schema" => schema, "id" => id}),
+    do: [schema] |> Module.safe_concat() |> Repo.get!(id) |> Brando.EditSession.ref_for() |> Brando.EditSession.whereis()
+
   defp catch_exit_of(stop) do
     stop.()
   catch
@@ -4121,8 +4136,7 @@ defmodule E2EFixtureController do
     changeset = Pages.Page.changeset(page, params, user)
 
     %{
-      "main" =>
-        BrandoAdmin.Components.Form.Drafts.main_params(Pages.Page, blueprint, changeset),
+      "main" => BrandoAdmin.Components.Form.Drafts.main_params(Pages.Page, blueprint, changeset),
       "blocks" => %{"blocks" => blocks},
       "transformers" => %{},
       "modules" => Drafts.Modules.manifest(%{"blocks" => blocks})

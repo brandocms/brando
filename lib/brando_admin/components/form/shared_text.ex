@@ -975,6 +975,9 @@ defmodule BrandoAdmin.Components.Form.SharedText do
       :error when kind == :rich ->
         %{unsupported: unsupported()}
 
+      :unavailable ->
+        %{again: true}
+
       _ ->
         %{error: true}
     end

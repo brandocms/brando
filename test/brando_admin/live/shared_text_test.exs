@@ -1416,6 +1416,34 @@ defmodule BrandoAdmin.SharedTextTest do
     assert %{unsupported: _} = text(reloaded, %{bind: true}, path)
   end
 
+  # Neither says anything of the text
+  test "a text is asked for again when its session is busy, or dies while it is asked", c do
+    {note, view, pid} = bound_note(c)
+    path = ~w(note subtitle)
+
+    :sys.suspend(pid)
+    with_call_timeout(50, fn -> assert text(view, %{bind: true}, path) == %{again: true} end)
+    :sys.resume(pid)
+    assert %{snapshot: _, name: name} = text(view, %{bind: true}, path)
+
+    :sys.suspend(pid)
+    waiting = Process.info(pid, :message_queue_len)
+
+    dies =
+      Task.async(fn ->
+        await(fn -> Process.info(pid, :message_queue_len) > waiting end)
+        Process.exit(pid, :kill)
+      end)
+
+    assert text(view, %{bind: true}, path) == %{again: true}
+    Task.await(dies)
+
+    await(fn -> EditSession.whereis(EditSession.ref_for(note)) not in [nil, pid] end)
+    settle(view)
+    assert %{snapshot: _, name: another} = text(view, %{bind: true}, path)
+    assert another != name
+  end
+
   test "a plain input for a retained rich subtitle reports the read-only value and keeps it on submit", c do
     outside = ~s(<p data-version="legacy">Outside</p>)
     {note, rich, _pid} = bound_note(c)

@@ -14,6 +14,9 @@ if (typeof document !== 'undefined' && document.addEventListener) {
   document.addEventListener('compositionend', () => { writing = null }, true)
 }
 
+// How long until a text is asked for again that its session didn't answer about in time
+const AGAIN_MS = 2000
+
 // Start tracking inputs synchronously. Only the Yjs implementation needs
 // the lazy chunk: focus, typing, patches and blur can all precede it.
 export function textSession(hook, load = () => import('./sharedText.js')) {
@@ -184,6 +187,11 @@ export function textSession(hook, load = () => import('./sharedText.js')) {
       push({ bind: true }).then(([result]) => {
         if (bindings.get(input) !== field || !field.reconcile()) return
         const reply = result?.value?.reply
+        if (reply?.again) {
+          field.asked = false
+          setTimeout(() => { if (bindings.get(input) === field) field.connect() }, AGAIN_MS)
+          return
+        }
         if (reply?.unsupported && reply.name) {
           // The saved patch arrived while the old binding owned the input.
           // Keep only the replacement's identity to follow its next reset.
