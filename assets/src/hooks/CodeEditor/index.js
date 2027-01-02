@@ -24,7 +24,9 @@ export default (app) => ({
     const value = this.el.dataset.value ?? ''
     const echo = value === this.serverValue || this.edits?.returned(value)
     this.serverValue = value
-    if (echo) {
+    // Without typing since the server's was shown there is nothing of this editor's to keep:
+    // an edit can have been kept apart from the entry, and come back when it's chosen
+    if (echo && this.typed) {
       // A patch may restore the textarea's server HTML while the editor still
       // has a local edit waiting for its debounce. Keep the submitted value in sync.
       this.$input.value = this.view.state.doc.toString()
@@ -48,7 +50,9 @@ export default (app) => ({
   syncInput() {
     return (transaction) => {
       this.view.update([transaction])
-      if (!transaction.changes.empty && !transaction.annotation(serverUpdate)) {
+      if (transaction.changes.empty) return
+      this.typed = !transaction.annotation(serverUpdate)
+      if (this.typed) {
         this.$input.value = this.view.state.sliceDoc()
         this.$input.dispatchEvent(new Event('input', { bubbles: true }))
       }

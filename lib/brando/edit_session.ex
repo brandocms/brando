@@ -1105,14 +1105,11 @@ defmodule Brando.EditSession do
     client = by(session, field, pid)
     by = if client, do: operation(client, seq)
 
-    result =
-      cond do
-        read_only?(session, pid) -> {:error, :read_only}
-        Flush.taken?(session, field, op, client, stamp) -> {:error, :taken}
-        true -> Data.apply_op(session.data, field, op, {pid, seq}, by)
-      end
+    made =
+      with nil <- refused(session, pid, field, op, client, stamp),
+           do: Data.apply_op(session.data, field, op, {pid, seq}, by)
 
-    case result do
+    case made do
       {:ok, data} ->
         session = Flush.stamp(%{session | data: data}, field, op, client, stamp)
         session = worked_on(session, pid)
@@ -1132,10 +1129,11 @@ defmodule Brando.EditSession do
         {:noreply, if(session.rescues == %{}, do: session, else: settle_rescues(session, field))}
 
       {:error, reason} ->
-        if reason != :taken,
+        if reason not in [:taken, :unseen],
           do: Logger.warning("[EditSession] rejected #{inspect(elem(op, 0))} for #{inspect(field)}: #{category(reason)}")
 
-        send(pid, {:edit_session, field, %{kind: :rejected, epoch: session.data.epoch, seq: seq, reason: reason}})
+        rejected = %{kind: :rejected, epoch: session.data.epoch, seq: seq, reason: reason, stamp: stamp}
+        send(pid, {:edit_session, field, rejected})
         {:noreply, %{session | data: Data.note_seq(session.data, field, pid, seq)}}
     end
   end
@@ -2114,6 +2112,15 @@ defmodule Brando.EditSession do
   # Whoever puts a working copy in its session may do that, whatever they may do with
   # the entry (`seed/3`)
   defp read_only?(session, pid), do: match?(%{^pid => %{read_only: true}}, session.clients) and not seeding?(session, pid)
+
+  defp refused(session, pid, field, op, client, stamp) do
+    cond do
+      read_only?(session, pid) -> {:error, :read_only}
+      Flush.taken?(session, field, op, client, stamp) -> {:error, :taken}
+      Flush.unseen?(session, field, op, client, stamp) -> {:error, :unseen}
+      true -> nil
+    end
+  end
 
   defp worked_on(session, pid), do: if(seeding?(session, pid), do: session, else: Flush.worked_on(session))
   defp seeding?(session, pid), do: Enum.any?(session.seeds, &match?({_part, {^pid, _waiting}}, &1))

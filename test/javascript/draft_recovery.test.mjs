@@ -74,7 +74,7 @@ function editor(t, { page = `page_form_${++pages}`, main = form('main'), enabled
     return prevented
   }
   return {
-    el, sent, classes, recovery, type, push, unloads,
+    el, main, sent, classes, recovery, type, push, unloads,
     tell: event => handlers.get('b:recovery')({ id: 'page_form', ...event }),
     // The first save of a new entry patches the form to it, and then the address
     created: id => {
@@ -105,7 +105,8 @@ function form(name, block) {
 const input = (owner, name, block) => ({
   name, value: '', type: 'text', form: owner, dataset: {},
   hasAttribute: () => false,
-  closest: selector => (block && selector !== '[data-row-key]' ? { dataset: { blockField: 'page[blocks]' } } : null),
+  contains: () => false,
+  closest: selector => (block && !['[data-row-key]', '[phx-hook="Brando.TipTap"]'].includes(selector) ? { dataset: { blockField: 'page[blocks]' } } : null),
 })
 
 test('a page where nothing was typed says so when it is back, and warns of nothing', t => {
@@ -498,6 +499,37 @@ test('a page that goes on to the entry it made takes along what was typed until 
 
   assert.deepEqual(editor(t, { page, id: '7' }).again(), [[['page[title]', 'Offline, and on']]])
   assert.deepEqual(editor(t, { page, id: null }).again(), [], 'the next new entry starts afresh')
+})
+
+test('what an editor typed before the connection was lost doesn\'t keep a colleague\'s text from its input', async t => {
+  const e = editor(t)
+  const given = () => new Promise(resolve => setTimeout(resolve))
+  const title = Object.assign(input(e.main, 'page[title]'), {
+    isConnected: true, matches: () => true, contains: el => el === title, dispatchEvent() {},
+  })
+  document.activeElement = title
+  e.type(title, 'by Ann')
+  e.tell({ stored: Number(e.push(title).get('__entry_push')) })
+  assert.equal(e.recovery.show(title, 'by Bo'), false)
+  e.recovery.disconnected()
+  // What was saved is drawn first
+  assert.equal(e.recovery.show(title, 'saved'), true)
+  e.recovery.reconnected()
+  assert.equal(e.recovery.show(title, 'by Bo'), true)
+  assert.equal(title.value, 'by Ann')
+  e.tell({ stored: e.sent.at(-1).push })
+  await given()
+  assert.equal(title.value, 'by Bo')
+  e.recovery.show(title, 'by Bo, and on')
+  assert.equal(title.value, 'by Bo, and on')
+
+  e.recovery.disconnected()
+  e.type(title, 'by Ann again')
+  e.recovery.reconnected()
+  assert.equal(e.recovery.show(title, 'by Bo'), false)
+  e.tell({ stored: e.sent.at(-1).push })
+  await given()
+  assert.equal(title.value, 'by Ann again')
 })
 
 // The entry and a revision of it opened as a working copy have the same form and path

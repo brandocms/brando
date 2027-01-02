@@ -1081,6 +1081,13 @@ msgstr "%{name} kan ikke tilbakestilles uten en migrering"
 msgid "%{name} changed %{fields} while you were away"
 msgstr "%{name} endret %{fields} mens du var borte"
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "%{name} changed %{fields} while you were writing in it"
+msgid_plural "%{name} changed %{fields} while you were writing in them"
+msgstr[0] "%{name} endret %{fields} mens du skrev i den"
+msgstr[1] "%{name} endret %{fields} mens du skrev i dem"
+
 #: lib/brando_admin/components/release_changes.ex
 #, elixir-autogen, elixir-format
 msgid "%{name} changed here after the apply"
@@ -1221,6 +1228,11 @@ msgstr "Endringen til %{name} erstattes når du tar releasen i bruk. Den tas var
 #, elixir-autogen, elixir-format
 msgid "%{name}’s edit stays and this module is left out of the apply. The release file is then out of date: Block modules marks it until a developer exports the module (Block modules → Export, or mix brando.modules export) and commits it to priv/modules."
 msgstr "Endringen til %{name} blir stående, og modulen holdes utenfor. Releasens fil er da utdatert: Blokkmoduler markerer den til en utvikler eksporterer modulen (Blokkmoduler → Eksporter, eller mix brando.modules export) og committer den til priv/modules."
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "%{name}’s version is there now, and yours is kept."
+msgstr "Versjonen til %{name} står der nå, og din er tatt vare på."
 
 #: lib/brando_admin/components/impact_visual.ex
 #, elixir-autogen, elixir-format
@@ -21417,6 +21429,13 @@ msgstr "Noen har bedt om å tilbakestille passordet for %{email}."
 
 #: lib/brando_admin/components/form/draft_recovery.ex
 #, elixir-autogen, elixir-format
+msgid "Somebody changed %{fields} while you were writing in it"
+msgid_plural "Somebody changed %{fields} while you were writing in them"
+msgstr[0] "Noen endret %{fields} mens du skrev i den"
+msgstr[1] "Noen endret %{fields} mens du skrev i dem"
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
 msgid "Somebody else changed %{fields} while you were away"
 msgstr "Noen andre endret %{fields} mens du var borte"
 
@@ -22238,6 +22257,11 @@ msgstr "Den varslingsruten finnes ikke i dette miljøet."
 #, elixir-autogen
 msgid "That passkey did not work. Try again, or use another way to log in."
 msgstr "Passnøkkelen virket ikke. Prøv igjen, eller logg inn på en annen måte."
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "That version is there now, and yours is kept."
+msgstr "Den versjonen står der nå, og din er tatt vare på."
 
 #: lib/brando_admin/live/sites/webhooks_live.ex
 #, elixir-autogen, elixir-format
@@ -26918,6 +26942,11 @@ msgstr "Det du har endret i denne arbeidskopien, forkastes."
 msgid "What you sent"
 msgstr "Det du sendte"
 
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "What you typed isn’t saved in the entry, but it is kept as a recovery copy"
+msgstr "Det du skrev, er ikke lagret i oppføringen, men det er tatt vare på som en gjenopprettingskopi"
+
 #: lib/brando_admin/live/sites/publishing_live.ex
 #, elixir-autogen, elixir-format
 msgid "When"
@@ -28847,6 +28876,11 @@ msgstr "og gjengir %{count} oppføringer på nytt, %{live} av dem publisert."
 #, elixir-autogen, elixir-format
 msgid "this block no longer takes dropped files"
 msgstr "denne blokken tar ikke lenger imot filer som slippes"
+
+#: lib/brando_admin/components/form/draft_recovery.ex
+#, elixir-autogen, elixir-format
+msgid "this text"
+msgstr "denne teksten"
 
 #: lib/brando_admin/components/form/structured_data.ex
 #, elixir-autogen, elixir-format

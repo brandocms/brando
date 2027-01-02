@@ -1084,9 +1084,22 @@ defmodule BrandoAdmin.Components.Form do
   # typed in.
   def update(%{action: :edit_rows, field: field, ops: ops} = params, socket) do
     typed = params[:typed] || %{}
-    socket = edit_rows(socket, field, ops, SharedText.identity(%{"__entry_operation" => typed["operation"]}))
-    number = SharedText.push_number(typed)
-    {:ok, if(number, do: Drafts.received(socket, number), else: socket)}
+
+    take = fn compared ->
+      identity = compared |> Map.put("__entry_operation", typed["operation"]) |> SharedText.identity()
+      edit_rows(socket, field, ops, identity)
+    end
+
+    with {:taken, socket} <- take_typed(socket, TypedInput.unstored(typed), take) do
+      number = SharedText.push_number(typed)
+      {:ok, if(number, do: Drafts.received(socket, number), else: socket)}
+    end
+  end
+
+  # Typed in a block, where it has found that a colleague has another text there
+  def update(%{event: "typed_unseen", unstored: unstored}, socket) do
+    {:noreply, socket} = handle_event("unstored", unstored, socket)
+    {:ok, socket}
   end
 
   def update(
@@ -5307,10 +5320,12 @@ defmodule BrandoAdmin.Components.Form do
   # lost connection, or another of the editor's tabs takes over. `part`, when it
   # holds more than this.
   def handle_event("unstored", %{"inputs" => inputs, "push" => number} = params, socket) when is_list(inputs) do
-    # By the draft its form named when that was typed, or when the page was back
+    # By the draft its form named when that was typed, or when the page was back. What is typed
+    # here is of what the form shows, which can be another since.
     inputs =
       for input <- inputs,
-          %{page: page} = typed <- TypedInput.read(input, socket.assigns.singular, socket.assigns.page_token) do
+          page <- [if(input["here"], do: socket.assigns.draft_token, else: socket.assigns.page_token)],
+          %{page: page} = typed <- TypedInput.read(input, socket.assigns.singular, page) do
         replaced = Drafts.content_of(socket, page)
         %{typed | of: Drafts.typed_in(socket, replaced, Drafts.another_entry(socket, input["entry"]))}
       end
@@ -5464,9 +5479,16 @@ defmodule BrandoAdmin.Components.Form do
   end
 
   def handle_event("validate", params, socket) do
-    result = validate(params, socket)
-    tell_received(socket, params)
-    result
+    take = fn compared -> params |> Map.merge(compared) |> validate(socket) |> elem(1) end
+
+    case take_typed(socket, TypedInput.unstored(params), take) do
+      {:taken, socket} ->
+        tell_received(socket, params)
+        {:noreply, socket}
+
+      {:ok, socket} ->
+        {:noreply, socket}
+    end
   end
 
   # LiveView's form recovery after a reconnect (`phx-auto-recover` on the main
@@ -8108,6 +8130,26 @@ defmodule BrandoAdmin.Components.Form do
   defp stored?(edits, streams) do
     Enum.all?(edits, fn {address, _value, stamps} ->
       Enum.all?(stamps, fn {stream, sequence} -> (streams[address][stream] || 0) >= sequence end)
+    end)
+  end
+
+  # `take` makes the edit that an event brings of what was typed in `unstored`, unless a
+  # colleague has another text there that its editor hasn't seen. The session can have that
+  # before this form does, and makes nothing of the edit then (`compared/2`). What was typed
+  # goes the way of what comes late, and its editor is offered theirs.
+  defp take_typed(_socket, nil, take), do: {:taken, take.(%{})}
+
+  defp take_typed(socket, %{"inputs" => inputs} = unstored, take) do
+    typed = %{holds: Enum.flat_map(inputs, &TypedInput.read(&1, socket.assigns.singular, nil))}
+    socket = if unseen?(socket, typed), do: socket, else: take.(%{compared: in_row(socket, typed)})
+    if unseen?(socket, typed), do: update(%{event: "typed_unseen", unstored: unstored}, socket), else: {:taken, socket}
+  end
+
+  # Nobody is known to have made a change without an author
+  defp unseen?(socket, %{holds: typed}) do
+    Enum.any?(typed, fn input ->
+      placed = placed(socket, input)
+      placed.named? and match?({:by, author, _value} when author != nil, changed_since(socket, placed, %{}))
     end)
   end
 

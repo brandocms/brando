@@ -172,11 +172,13 @@ function place(input, main) {
 // What an input showed before the typing in it, as the server can tell it again:
 // a long text by its size and a checksum of its bytes (FNV-1a)
 const SHORT = 1000
+// Every keystroke says it, so there it is shorter
+const SHORTER = 100
 // An input says of so many of its pushes that had no answer what was in them
 const PUSHED = 50
 
-export function print(value) {
-  if (typeof value !== 'string' || value.length <= SHORT) return value
+export function print(value, short = SHORT) {
+  if (typeof value !== 'string' || value.length <= short) return value
   const bytes = new TextEncoder().encode(value)
   let sum = 0x811c9dc5
   for (const byte of bytes) sum = Math.imul(sum ^ byte, 0x01000193) >>> 0
@@ -258,7 +260,8 @@ export default function unstored(main, number = counter()) {
   const carry = held => {
     const push = number()
     const inputs = held.map(([key, entry]) => {
-      const { input, sent, refused, inForm, pushed, ...typed } = entry
+      entry.again = true
+      const { input, sent, refused, inForm, again, pushed, ...typed } = entry
       const its = { key, ...typed, ...sentOf(entry) }
       goes(entry, push)
       return its
@@ -305,6 +308,16 @@ export default function unstored(main, number = counter()) {
 
     // The number of a push that is going out
     number,
+
+    // What a push of `input` says of it, before it goes (`sent`): all but what it has,
+    // which the push has itself. The server sees from it what its editor had before them.
+    says(input) {
+      const held = entries.get(placeOf(input)?.key)
+      if (!held || held.list || held.was === undefined) return null
+      const { form, field, rows, name, stamp, follows } = held
+      const pushed = held.pushed.slice(-1).map(([stamp, value]) => [stamp, print(value, SHORTER)])
+      return { key: placeOf(input).key, form, field, rows, name, stamp, follows, was: print(held.was, SHORTER), pushed }
+    },
 
     // Whether the server has all that was typed in `input`, one of the entry's or a block's
     settled(input) {
@@ -386,14 +399,14 @@ export default function unstored(main, number = counter()) {
 
     // The server has these in another place, where the editor is offered them.
     // `stamps` says what each was then: what is typed in it since stays. `shows`, what
-    // a colleague has there instead, for `show(input, value)` to put in it: LiveView
-    // leaves the one with the focus as it is.
+    // a colleague has there instead, for `show(input, value, again)` to put in it: LiveView
+    // leaves the one with the focus as it is. `again`: it was sent by a page that is back.
     release(keys, stamps = [], shows = [], show = () => {}) {
       const kept = new Map(keys.map((key, i) => [key, { stamp: stamps[i], shows: shows[i] }]))
-      drop(({ input, stamp, value }, key) => {
+      drop(({ input, stamp, value, again }, key) => {
         const its = kept.get(key)
         if (!its || (its.stamp ?? stamp) !== stamp) return false
-        if (typeof its.shows === 'string' && input && input.value === value && placeOf(input)?.key === key) show(input, its.shows)
+        if (typeof its.shows === 'string' && input && input.value === value && placeOf(input)?.key === key) show(input, its.shows, again)
         return true
       })
     },

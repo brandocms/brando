@@ -27,6 +27,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
   alias BrandoAdmin.Components.Form.Rows.Recovery
   alias BrandoAdmin.Components.Form.SharedText
   alias BrandoAdmin.Components.Form.TypedInput
+  alias BrandoAdmin.Components.Form.TypedOver
   alias BrandoAdmin.Components.Form.Visibility
   alias Ecto.Changeset
 
@@ -105,7 +106,7 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
       ctx = context(socket)
       state = ctx.state
       rev = Rows.event_rev(params) || state.rev
-      shown = [shown: Rows.shown(ctx, rev), since: Rows.shown_since(ctx, rev)]
+      shown = [shown: Rows.shown(ctx, rev), since: Rows.shown_since(ctx, rev) ++ typed_over(socket)]
       opts = [source: :input, identity: identity, user_id: user_id(socket)] ++ shown
 
       edits =
@@ -118,6 +119,16 @@ defmodule BrandoAdmin.Components.Form.EntryRows do
       |> submit(edits)
     end
   end
+
+  # What is on offer to its editor, and was not taken: their page has it in the input they are in
+  defp typed_over(%{assigns: %{draft: %{watched: watched}}} = socket) do
+    for {_offer, edits} <- watched,
+        %{address: ["rows", "leaf" | _] = address} = edit <- edits,
+        key = register(socket, address),
+        do: %{key => TypedOver.typed(edit)}
+  end
+
+  defp typed_over(_socket), do: []
 
   @doc """
   A changeset the server made: a component's, a delivered asset's, a restored

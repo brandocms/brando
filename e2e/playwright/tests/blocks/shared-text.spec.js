@@ -178,7 +178,7 @@ test.describe('Ordered entry fields', () => {
     await expect(a.input).toHaveValue(literal)
     await syncLV(peer)
     await expect(b.input).toBeFocused()
-    await expect(b.input).toHaveValue('Public')
+    await expect(b.input).toHaveValue(literal)
     await b.saveHere()
     expect((await storedProject(peer, url)).introduction).toBe(literal)
   })

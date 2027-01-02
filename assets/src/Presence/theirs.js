@@ -1,43 +1,62 @@
 // What the server has in a text that its editor is in, where the page shows another.
 //
 // LiveView leaves the input with the focus as it is, and draws nothing when its editor
-// leaves it. Without this it goes on showing what they typed, though a colleague's came
-// after it and is what is stored. A block's inputs have the same in `pendingInputs.js`.
+// leaves it. One they haven't typed in since they came to it shows what the server has all
+// the same: there is nothing to protect in it but the cursor. Any other goes on showing what
+// they typed until they leave it, and then what is stored, which can be a colleague's that
+// came after it. A block's inputs have the latter in `pendingInputs.js`.
 //
 // Dependency free, so `test/javascript/theirs.test.mjs` runs it in Node.
 
 const theirs = new Map()
 
-const inUse = input => (input.closest('[phx-hook="Brando.TipTap"]') || input).contains(document.activeElement)
+export const inUse = input => (input.closest('[phx-hook="Brando.TipTap"]') || input).contains(document.activeElement)
 
 const inBlock = input => input.closest('[data-block-uid]')
 
+// The input its editor is in, once they have typed in it. They have left it with the window too,
+// and when the connection is lost: it has the focus still when they are back.
+let typedIn = null
+export const leave = () => { typedIn = null }
+
 // An input whose text is its editor's has a mark, `data-own-text`. The server never sends it,
 // so the input loses it when it is drawn.
-export const own = input => { if (!inBlock(input)) input.dataset.ownText = '' }
+const mark = input => { input.dataset.ownText = '' }
+
+export function own(input) {
+  if (!input.name) return
+  if (inUse(input)) typedIn = input
+  if (!inBlock(input)) mark(input)
+}
+
+export const typedSince = input => typedIn === input
 
 // LiveView draws `to` in `from`. What waits for an answer it draws in a copy, and with the
 // answer the page from that. What still has the mark there is as it was copied, with what had
 // been typed by then, and the input keeps what it has. All else has what the server says.
-export function drawing(from, to) {
-  if (!from.isConnected || from.type === 'file' || inBlock(from)) return
+// `show` puts that in the input its editor is in, unless there is something of theirs in it.
+export function drawing(from, to, show = from.closest('[phx-hook="Brando.Form"]')?.brandoShow) {
+  if (!from.isConnected || from.type === 'file') return
   if ('ownText' in to.dataset) {
     to.defaultValue = from.defaultValue
     to.value = from.value
-  } else if (from.value === to.value || !inUse(from)) forget(from)
-  else {
-    theirs.set(from, { value: to.value, over: from.value })
-    own(to)
+    return
   }
+  forget(from)
+  if (from.value === to.value || !inUse(from) || show?.(from, to.value) || inBlock(from)) return
+  note(from, to.value)
+  mark(to)
 }
 
+export const note = (input, value) => theirs.set(input, { value, over: input.value })
+export const noted = input => theirs.has(input)
 export const forget = input => theirs.delete(input)
 
 // Shows it where its editor has left the input and typed no more since. `settled` says
 // whether the server has all they typed there: until then it can be an echo of that.
 export function giveBack(settled, show) {
   for (const [input, { value, over }] of theirs) {
-    if (input.isConnected && (inUse(input) || !settled(input))) continue
+    if (input.isConnected && (typedSince(input) || !settled(input))) continue
     theirs.delete(input)
     if (input.isConnected && input.value === over) show(input, value)
   }

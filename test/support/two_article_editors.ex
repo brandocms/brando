@@ -221,11 +221,11 @@ defmodule Brando.TwoArticleEditors do
     end
   end
 
-  @doc "A save, that keeps the form open unless `stay` is false."
-  def save(view, stay \\ true) do
-    push_save(view, "article_form", %{"stay" => stay})
+  @doc "A save, that keeps the form open unless `stay` is false. `edit` makes the form what the page has."
+  def save(view, stay \\ true, edit \\ &Function.identity/1) do
+    push_save(view, "article_form", %{"stay" => stay}, edit)
     assert_push_event(view, "b:submit", %{token: token}, 5_000)
-    push_save(view, "article_form", %{"token" => token})
+    push_save(view, "article_form", %{"token" => token}, edit)
     if stay, do: settle(view)
   end
 

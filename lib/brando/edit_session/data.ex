@@ -28,6 +28,8 @@ defmodule Brando.EditSession.Data do
   * `touched` — by block, and by a block's place, the last revision that changed it
     (`Ops.changed/2`), who made that, and the last one that anybody else did
     (`changed_since/5`).
+  * `settled` — whose the changes were that saves have stored: the last operations on
+    each part of a block, which the state lets go of then (`last/4`).
   * `written` — the last revision that put it on other rows.
   * `begun?` — whether somebody has brought work into the field, or changed
     anything in it. A page that only follows seeds it with the bare rows.
@@ -247,6 +249,7 @@ defmodule Brando.EditSession.Data do
       marks: %{},
       seqs: %{},
       touched: %{},
+      settled: %{},
       written: 0,
       version: :unset,
       begun?: false,
@@ -271,6 +274,13 @@ defmodule Brando.EditSession.Data do
   @spec note_seq(t(), field(), term(), non_neg_integer()) :: t()
   def note_seq(%__MODULE__{} = data, field, client, seq) do
     update_field(data, field, fn entry -> %{entry | seqs: Map.put(entry.seqs, client, seq)} end)
+  end
+
+  @doc "The last operation on `part` of the block `uid`, also when a save has stored it since."
+  @spec last(t(), field(), String.t(), Authors.part()) :: Authors.operation() | nil
+  def last(%__MODULE__{} = data, field, uid, part) do
+    %{state: state, settled: settled} = data.fields[field]
+    Enum.find_value([state.authors, settled], &List.first(Authors.operations(Map.get(&1, uid, %{}), part)))
   end
 
   @doc "The current state of `field`, or `nil`."
@@ -486,8 +496,9 @@ defmodule Brando.EditSession.Data do
         kept = Ops.edited(entry.state) ++ Ops.rewritten(entry.base, new_base) ++ Map.keys(entry.state.row_order)
         state = Ops.keep_rows(state, kept)
         rev = entry.rev + 1
+        settled = Map.merge(entry.settled, entry.state.authors, fn _uid, was, now -> Map.merge(was, now) end)
         entry = prune(%{entry | base: new_base, state: state, marks: marks, rev: rev, written: rev, touched: %{}})
-        {:ok, data |> put_field(field, entry) |> put_version(field, version), conflicts}
+        {:ok, data |> put_field(field, %{entry | settled: settled}) |> put_version(field, version), conflicts}
     end
   end
 

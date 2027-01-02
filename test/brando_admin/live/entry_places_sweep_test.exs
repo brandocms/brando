@@ -7,6 +7,8 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   # each step:
   #
   #   * both pages show the same, and that is what the steps make of it;
+  #   * what is typed over a colleague's text that the page hadn't shown, as it hadn't come or
+  #     its editor was typing there, has left that as it was, and is in a draft;
   #   * what was typed offline where a colleague has typed meanwhile, or in a thing they
   #     took out, is in a draft of whoever typed it;
   #   * a save has stored what the page showed.
@@ -135,6 +137,11 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
          ] do
        step
      end},
+    {"what is typed over what a colleague has just typed is kept beside it",
+     for(
+       place <- ~w(name item quote cell block_picture picked block card_text)a,
+       do: {:bob, :late, {:ann, :type, place, 1, :heard}, {:type, place, 1}}
+     )},
     {"what is typed in a block that a colleague has just taken out is kept",
      [{:bob, :late, {:ann, :take_out, :block, 0}, {:type, :block, 0}}]},
     {"one is asked about a text of a colleague's that came while the cursor was in it",
@@ -310,8 +317,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
 
   # `doc` has the things in each place, as `{number, text, image}`. `kept` has what was
   # typed and isn't shown, with whose it is, where that was and whether it is asked about.
-  # `typed` has who typed each text, and `focus` where each of them is typing, with what
-  # their page shows there: a colleague's text is drawn in an input when they leave it.
+  # `typed` has who typed each text, and `focus` where each of them is typing and what.
   defp world(c) do
     w = %{c: c, n: 0, tabs: %{}, offline: %{}, doc: nil, saved: nil, kept: %{}, typed: %{}, focus: %{}}
     w = Enum.reduce([:ann, :bob], w, &open(&2, &1))
@@ -346,11 +352,12 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
 
   defp typed(w, who, at, text), do: %{put_text(w, at, text) | typed: Map.put(w.typed, text, who)}
 
-  # The entry as their page shows it
-  defp shown_to(w, who) do
+  # What their page shows in a place: `drawn` is the entry as it had that, but for the input
+  # that they are typing in
+  defp shown(w, who, at, drawn) do
     case w.focus[who] do
-      {at, text} -> if there?(w.doc, at), do: put_text(w, at, text).doc, else: w.doc
-      nil -> w.doc
+      {^at, text} -> text
+      _ -> text(drawn, at)
     end
   end
 
@@ -381,7 +388,9 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
       ref = Process.monitor(session)
       Process.exit(session, :kill)
       assert_receive {:DOWN, ^ref, _, _, _}
-      w
+      # Nobody else knows who typed what is saved
+      saved = w.saved |> Map.values() |> List.flatten()
+      %{w | typed: Map.drop(w.typed, saved)}
     end
   end
 
@@ -397,6 +406,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   # Whether they are in the input they type in after it. A picture's text has one of its own.
   defp stays?({:type, place, _, _}), do: place != :picture
   defp stays?({:late, _, {:type, place, _}}), do: place != :picture
+  defp stays?({:offline, _server}), do: true
   defp stays?({action}), do: action in [:type_on, :more]
   defp stays?(_action), do: false
 
@@ -409,26 +419,29 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
     with {id, _, _} <- thing(doc, place, n), true <- has?(tab, place, index(doc, place, id)) do
       text = a_text(w, who, place)
       {form, path} = EntryPlaces.input(tab.html, place, index(doc, place, id))
-      w = put_in(w.offline[who].typed, Map.put(typed, {place, id}, {text, path, form}))
-      w |> let_go(who, {place, id}) |> put_tab(who, EditorTab.type(tab, form, path, text))
+      at = {place, id}
+      over = if typed[at], do: elem(typed[at], 3), else: shown(w, who, at, doc)
+      w = put_in(w.offline[who].typed, Map.put(typed, at, {text, path, form, over}))
+      w = put_in(w.focus[who], {at, text})
+      w |> let_go(who, at) |> put_tab(who, EditorTab.type(tab, form, path, text))
     else
       _ -> nil
     end
   end
 
   defp act(w, who, %{online?: false, view: %{pid: pid}} = tab, {:online}) do
-    %{doc: was, typed: typed, server: server} = w.offline[who]
-    fields = for {_, {text, path, "article_form_form"}} <- typed, into: %{}, do: {path, text}
+    %{typed: typed, server: server} = w.offline[who]
+    fields = for {_, {text, path, "article_form_form", _over}} <- typed, into: %{}, do: {path, text}
     w = put_tab(w, who, EditorTab.return(tab, fields))
     # LiveView lets go of the process that the page had before
     if server == :unnoticed and Process.alive?(pid), do: kill_live(tab.view)
     w = %{w | offline: Map.delete(w.offline, who)}
 
-    for {at, {text, _, _}} <- typed, reduce: w do
+    for {at, {text, _, _, over}} <- typed, reduce: w do
       w ->
         cond do
           not there?(w.doc, at) -> keep(w, who, at, text, false)
-          text(w.doc, at) != text(was, at) -> keep(w, who, at, text, true)
+          text(w.doc, at) != over -> keep(w, who, at, text, true)
           true -> typed(w, who, at, text)
         end
     end
@@ -447,10 +460,10 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   # The input keeps the focus and its text while the page is drawn around it. It is in the
   # same thing, wherever that is by now.
   defp act(w, who, tab, {:type_on}) do
-    with %{^who => {at, _text}} <- w.focus,
+    with %{^who => {at, _shown}} <- w.focus,
          true <- there?(w.doc, at),
          {text, tab} <- EditorTab.type_on(tab, " on") do
-      put_in(w.focus[who], {at, text}) |> put_tab(who, tab) |> let_go(who, at) |> typed(who, at, text)
+      w |> put_tab(who, tab) |> typed_over(who, at, text, w.doc)
     else
       _ -> nil
     end
@@ -506,7 +519,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
   defp act(w, who, tab, {:offline, server}) do
     if w.tabs[colleague(who)].online? do
       tab = EditorTab.lose(tab, server)
-      w = put_in(w.offline[who], %{doc: shown_to(w, who), typed: %{}, server: server})
+      w = put_in(w.offline[who], %{doc: w.doc, typed: %{}, server: server})
       put_tab(w, who, tab)
     end
   end
@@ -533,7 +546,7 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
 
     if asked != [] and has_element?(view, @typed_over) do
       view |> element("#{@typed_over} button[data-action=use]") |> render_click()
-      w = Enum.reduce(asked, w, fn {text, %{at: at}}, w -> put_text(w, at, text) end)
+      w = Enum.reduce(asked, w, fn {text, %{at: at}}, w -> typed(w, who, at, text) end)
       %{w | kept: Map.drop(w.kept, Enum.map(asked, &elem(&1, 0)))}
     end
   end
@@ -630,17 +643,32 @@ defmodule BrandoAdmin.EntryPlacesSweepTest do
     tab =
       if place == :picture do
         EntryPlaces.type(tab.view, place, index, text)
-        tab
+        EditorTab.blur(tab)
       else
         tab = if opts[:behind], do: tab, else: come_to(w, tab, doc, place, n)
         {form, path} = EntryPlaces.input(tab.html, place, index)
         EditorTab.type(tab, form, path, text, [shared: shared?(w, place)] ++ opts)
       end
 
-    w = w |> put_tab(who, tab) |> let_go(who, {place, id})
-    w = put_in(w.focus[who], {{place, id}, text})
-    if there?(w.doc, {place, id}), do: typed(w, who, {place, id}, text), else: keep(w, who, {place, id}, text, false)
+    w |> put_tab(who, tab) |> typed_over(who, {place, id}, text, doc)
   end
+
+  defp typed_over(w, who, {place, _id} = at, text, drawn) do
+    shown = shown(w, who, at, drawn)
+    w = let_go(w, who, at)
+    w = put_in(w.focus[who], {at, text})
+    now = if there?(w.doc, at), do: text(w.doc, at)
+
+    cond do
+      is_nil(now) -> keep(w, who, at, text, false)
+      now != shown and w.typed[now] == colleague(who) and says?(w, place) -> keep(w, who, at, text, true)
+      true -> typed(w, who, at, text)
+    end
+  end
+
+  # Whether the page says what was typed over there. A picture's text has a script of its own,
+  # which doesn't, and a text they share has what both of them type.
+  defp says?(w, place), do: place != :picture and not shared?(w, place)
 
   defp a_text(w, who, place) do
     text = "#{who} #{String.pad_leading("#{w.n}", 3, "0")}"

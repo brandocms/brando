@@ -493,33 +493,56 @@ test('a transformer string list row inserted above a value keeps every value thr
   await expect.poll(aliasValues).toEqual(['First one', 'First between', 'First two', ''])
 })
 
-// A card's texts aren't locked while a colleague is in them: who comes last is stored
+// A card's texts aren't locked while a colleague is in them: what is typed over theirs
+// without having been seen isn't stored, and is kept apart
+const notice = page => page.getByTestId('typed-over')
+
 for (const [name, was] of [['title', 'First'], ['label][en', 'First label'], ['phone', '55 55 55 55']]) {
   test(`two in the ${name.split(']')[0]} of one card both see what is stored when they have left it`, async ({ page: ann, secondUserPage: bo }) => {
-    const socket = await replies(ann)
+    const socket = await replies(bo)
     const url = await createClient(ann, { phone: '55 55 55 55' })
     await bo.goto(url)
     await syncLV(bo)
     const [anns, bos] = [ann, bo].map(page => field(rows(page).first(), name))
     for (const input of [anns, bos]) await input.click()
+    // His page hasn't drawn hers when he types
+    socket.hold()
+    const told = socket.received(message => message.includes(`${was} by Ann`))
     await anns.press(caretTo.lineEnd)
     await ann.keyboard.type(' by Ann')
-    await expect(ann.locator('[phx-hook="Brando.Form"]')).not.toHaveClass(/draft-pending/)
-    const told = socket.received(message => message.includes(`${was} by Bo`))
-    await bos.fill(`${was} by Bo`)
     await told
-    await syncLV(ann)
-    await expect(anns).toBeFocused()
-    await expect(anns).toHaveValue(`${was} by Ann`)
+    await bos.fill(`${was} by Bo`)
+    socket.release()
+    await expect(notice(bo)).toBeVisible()
+    await expect(bos).toBeFocused()
+    await expect(bos).toHaveValue(`${was} by Bo`)
 
     for (const input of [anns, bos]) await input.blur()
-    for (const input of [anns, bos]) await expect(input).toHaveValue(`${was} by Bo`)
+    for (const input of [anns, bos]) await expect(input).toHaveValue(`${was} by Ann`)
     await saveAndReload(bo, url)
     await ann.reload()
     await syncLV(ann)
-    for (const input of [anns, bos]) await expect(input).toHaveValue(`${was} by Bo`)
+    for (const input of [anns, bos]) await expect(input).toHaveValue(`${was} by Ann`)
   })
 }
+
+// It is held until the editor is left, and a colleague's is shown in it by then
+test('code in a card that a colleague has changed meanwhile is offered as it was typed', async ({ page: ann, secondUserPage: bo }) => {
+  const url = await createClient(ann)
+  await bo.goto(url)
+  await syncLV(bo)
+  const code = page => rows(page).first().locator('.code-editor').filter({ has: field(page, 'notes') })
+  await code(bo).locator('.cm-content').click()
+  await bo.keyboard.type('Code by Bo')
+  await code(ann).locator('.cm-content').click()
+  await ann.keyboard.type('Code by Ann')
+  await field(rows(ann).first(), 'title').focus()
+  await expect(code(bo).locator('.cm-content')).toHaveText('Code by Ann')
+
+  await field(rows(bo).first(), 'title').focus()
+  await notice(bo).getByRole('button', { name: 'Use mine' }).click()
+  for (const page of [ann, bo]) await expect(code(page).locator('.cm-content')).toHaveText('Code by Bo')
+})
 
 // LiveView draws in a copy of a form that waits for an answer, and then the form from that
 test('a letter that was deleted again in a card stays deleted when the form gets its answer', async ({ page: ann, secondUserPage: bo }) => {

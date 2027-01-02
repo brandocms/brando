@@ -14,6 +14,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
   alias BrandoAdmin.Components.Form.BlockField.Ops
   alias BrandoAdmin.Components.Form.Input.Blocks.TipTapLinkDialog
   alias BrandoAdmin.Components.Form.SharedText
+  alias BrandoAdmin.Components.Form.TypedInput
   alias BrandoAdmin.LiveView.Form.Tabs
   alias Ecto.Changeset
 
@@ -520,7 +521,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
       )
 
     socket
-    |> Block.assign_block_form(updated_form, target: edited(event, params_target), stamp: SharedText.identity(event))
+    |> Block.assign_block_form(updated_form, target: edited(event, params_target), stamp: stamp(event))
     |> assign(:form_has_changes, updated_form.source.changes !== %{})
     |> Block.maybe_update_liquex_block_var(params_target, params)
     |> Block.maybe_update_live_preview_block(whole?)
@@ -618,7 +619,7 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
       )
 
     socket
-    |> Block.assign_block_form(updated_form, target: edited(event, params_target), stamp: SharedText.identity(event))
+    |> Block.assign_block_form(updated_form, target: edited(event, params_target), stamp: stamp(event))
     |> assign(:form_has_changes, updated_form.source.changes !== %{})
     |> Block.maybe_update_liquex_block_var(params_target, params)
     |> Block.maybe_update_container(params_target)
@@ -832,6 +833,10 @@ defmodule BrandoAdmin.Components.Form.Block.Events do
 
   defp drop_refused(list) when is_list(list), do: Enum.map(list, &drop_refused/1)
   defp drop_refused(value), do: value
+
+  # With what the page says of what was typed, for the session to judge (`Flush.unseen?/5`)
+  defp stamp(event),
+    do: with(%{} = stamp <- SharedText.identity(event), do: Map.put(stamp, :typed, TypedInput.unstored(event)))
 
   # What a page tells of by itself when a colleague's change reaches one of its hidden
   # inputs (`Brando.PublishInput`) is nobody's edit: such an event names no input. A page

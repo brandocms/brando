@@ -57,7 +57,7 @@ defmodule BrandoAdmin.Components.Form.DraftRecoveryComponent do
   defp visible(%{status: status}, :details) when status in [:error, :refused], do: %{status: status}
   defp visible(_state, :details), do: %{}
   defp visible(state, :all), do: state
-  defp visible(state, _status), do: Map.take(state, ~w(status unsaved? saved_at offers open?)a)
+  defp visible(state, _status), do: Map.take(state, ~w(status unsaved? saved_at offers open? notice)a)
 
   def render(assigns) do
     ~H"""

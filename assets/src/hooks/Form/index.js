@@ -39,11 +39,16 @@ export default (app) => ({
     const inputSeen = new WeakSet()
     this.stamp = () => `${stream}:${this.$form.brandoInputRevision}`
     const typed = target => this.draftRecovery?.typed(target, this.stamp())
-    this.trackInput = ({ target, type }) => {
+    this.trackInput = event => {
+      const { target, type } = event
       if (target.brandoText?.binding) return this.trackBound(target, type, typed)
       // Some custom controls only dispatch change. A native control's
       // change on blur must not advance the identity of an earlier input.
-      if (type === 'change' && inputSeen.delete(target)) return
+      if (type === 'change' && inputSeen.delete(target)) {
+        // LiveView and a card can send the text once more here
+        if (this.draftRecovery?.apart(target)) event.stopPropagation()
+        return
+      }
       if (type === 'input') inputSeen.add(target)
       if (target.dataset?.entryRetained) delete target.dataset.entryRetained
       if (target.form === this.$form || target.form?.getAttribute('phx-change') === 'validate_block') this.markInput()
@@ -66,14 +71,21 @@ export default (app) => ({
     this.$form.brandoFollows = (input, name, value) => this.draftRecovery.follows(input, name, value)
     // On a screen that stays open when it is saved there is nothing to ask
     if (this.el.hasAttribute('data-save-closes')) this.$form.brandoMayClose = () => this.draftRecovery.mayClose()
+    // What the server has in an input that its editor hasn't typed in (`Presence/theirs.js`)
+    this.el.brandoShow = (input, value) => this.draftRecovery.show(input, value)
     // A rich text's own push of its form (`commitInput` in hooks/TipTap)
     this.el.brandoSent = input => this.draftRecovery.sent(input)
-    // A card's push of what was typed in it (hooks/TransformerFields)
-    this.el.brandoPush = inputs => {
+    // A card's push of what was typed in it (hooks/TransformerFields), which `params` has:
+    // the server can have drawn another text in the input since
+    this.el.brandoPush = (inputs, params) => {
       if (inputs.length === 0) return {}
       const push = this.draftRecovery.number()
-      inputs.forEach(input => this.draftRecovery.sent(input, push))
-      return { push, ...(stream && { operation: this.stamp() }) }
+      const values = new URLSearchParams(params)
+      const typed = inputs.flatMap(input => {
+        const says = this.draftRecovery.sent(input, push)
+        return says ? [{ ...says, value: values.get(input.name) }] : []
+      })
+      return { push, typed, ...(stream && { operation: this.stamp() }) }
     }
     this.tabs = formTabs(this)
     this.open = carryOpen(this)

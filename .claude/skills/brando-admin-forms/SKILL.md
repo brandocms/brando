@@ -357,6 +357,17 @@ its changes reach the session as registers or block ops.
    What the page had sent of an input before its connection went is its editor's own,
    though it never heard of it: the input says so (`pushed`, by stamp), and the last of
    it that the draft's streams have is what was shown (`TypedInput.shown/2`).
+   A text says the same with each push (`__entry_typed`, or `typed` beside a card's), with
+   long ones by size and checksum (`says` in `unstored.js`): what is typed over a
+   colleague's change that its editor hasn't seen isn't made. For the entry's fields and
+   rows the form tells (`take_typed/3`), and for a block's op the session, which answers
+   `:unseen` (`Flush.unseen?/5`). A save is no end to that: the session remembers who
+   made what it stored (`settled` in `EditSession.Data`). The text goes the way of what
+   comes late, in one draft however much is typed on, and the input goes on showing it
+   until its editor leaves it, also with the window or when the connection is lost. One they
+   haven't typed in since they came to it shows the colleague's at once; on a page that is
+   back once the server has answered, as what was saved is drawn first. So a hook that
+   writes in an input from a script has to tell of it with an `input` event.
    In a value with several inputs, as hours are, a colleague's part is looked up before
    any of them goes in (`with_theirs/3`): the register is this editor's after that.
    Such a draft says `"over"`, as one from `Drafts.keep_late/3` does, and has a

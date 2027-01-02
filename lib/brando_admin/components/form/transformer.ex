@@ -1204,7 +1204,7 @@ defmodule BrandoAdmin.Components.Form.Transformer do
   def handle_event("update_field", %{"dom_id" => dom_id, "field" => field, "value" => value} = event, socket) do
     with %{name: name} <- editable_field(socket.assigns, field),
          %{pending: nil, key: key} <- find_item(socket, dom_id) do
-      {:noreply, edit_rows(socket, [{:put, key, %{name => value}}], Map.take(event, ["push", "operation"]))}
+      {:noreply, edit_rows(socket, [{:put, key, %{name => value}}], Map.take(event, ["push", "operation", "typed"]))}
     else
       _ -> {:noreply, socket}
     end

@@ -153,7 +153,7 @@ export default () => ({
       params,
       edited,
       // The page holds them until this push is stored
-      ...this.el.closest?.('[phx-hook="Brando.Form"]')?.brandoPush?.(inputs)
+      ...this.el.closest?.('[phx-hook="Brando.Form"]')?.brandoPush?.(inputs, params)
     })
   },
 

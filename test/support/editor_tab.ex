@@ -295,6 +295,10 @@ defmodule Brando.Test.EditorTab do
     end
   end
 
+  @doc "What its page shows in an input, which is not what the server has drawn while its editor is in it."
+  @spec value(t(), String.t(), [String.t()]) :: String.t()
+  def value(tab, form, path), do: tab |> command(:show, form: form, name: name(path)) |> elem(0) |> Map.fetch!("value")
+
   defp name([root | path]), do: root <> Enum.map_join(path, &"[#{&1}]")
 
   @doc "Pushes an event to the component with `selector`, the form's own without one."
@@ -443,11 +447,13 @@ defmodule Brando.Test.EditorTab do
 
   defp input(tag, attrs, children) do
     textarea? = tag == "textarea"
+    # A block's description is a text in its settings, and tests type in it without opening those
+    settings? = String.ends_with?(attrs["name"], "[block][description]")
 
     %{
       name: attrs["name"],
       value: if(textarea?, do: Floki.text(children), else: attrs["value"] || ""),
-      type: if(textarea?, do: tag, else: attrs["type"] || "text"),
+      type: if(textarea?, do: tag, else: (!settings? && attrs["type"]) || "text"),
       rich: (attrs["class"] || "") =~ "tiptap-text",
       checked: is_map_key(attrs, "checked"),
       own: is_map_key(attrs, "phx-change")

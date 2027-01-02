@@ -1543,6 +1543,25 @@ defmodule BrandoAdmin.Components.Form.BlockField do
     end
   end
 
+  # Typed without having seen what a colleague has there: the form keeps it
+  defp handle_session_message(%{assigns: %{edit_session: %Replica{} = replica}} = socket, %{reason: :unseen} = message) do
+    case Replica.receive_rejected(replica, message) do
+      {replica, displayed, op} ->
+        send_update(BrandoAdmin.Components.Form,
+          id: socket.assigns.form_id,
+          event: "typed_unseen",
+          unstored: message.stamp.typed
+        )
+
+        socket
+        |> assign(:edit_session, replica)
+        |> show_state(displayed, hint_uids(op, socket.assigns.block_ops), op: op)
+
+      :stale ->
+        socket
+    end
+  end
+
   defp handle_session_message(%{assigns: %{edit_session: %Replica{} = replica}} = socket, %{kind: :rejected} = message) do
     case Replica.receive_rejected(replica, message) do
       {replica, displayed, op} ->

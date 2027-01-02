@@ -10,6 +10,7 @@
 // is gone with a reload, and stays when LiveView navigates.
 import draftRecovery from '../../assets/src/hooks/Form/draftRecovery.js'
 import { draw as drawInput, write } from '../../assets/src/Presence/drawn.js'
+import { note } from '../../assets/src/Presence/theirs.js'
 import { blockItems } from '../../assets/src/Presence/unstored.js'
 
 const origin = 'https://example.com'
@@ -19,9 +20,13 @@ const handlers = new Map()
 let sent = []
 let forms = new Map()
 let recovery = null
-// The input its editor was in last, whose text LiveView leaves alone
+// The input its editor is in, whose text LiveView leaves alone
 let focused = null
-// The last change of a shared text, `{input, push}`
+const focus = input => {
+  delete focused?.brandoText
+  focused = document.activeElement = input
+}
+// The last change of a shared text, `{input, push}`. Its input is the text's (`brandoText`).
 let shared = null
 let el = null
 
@@ -53,12 +58,16 @@ function drawForm(form, { attrs, inputs }) {
     Object.assign(element, input, {
       matches: () => TEXTS.includes(input.type),
       classList: { contains: name => name === 'tiptap-text' && input.rich },
+      contains: el => el === element,
     })
     // A rich text's input is hidden, and drawn by its editor
+    const editor = { contains: el => el === element, querySelector: () => element, dispatchEvent() {} }
     if (element !== focused) drawInput(element, value)
+    else if (!element.brandoText && !recovery.show(element, value)) note(element, value)
     return Object.assign(element, {
       hasAttribute: name => name === 'phx-change' && input.own,
       closest(selector) {
+        if (selector === '[phx-hook="Brando.TipTap"]') return input.rich ? editor : null
         if (selector === '[data-row-key]') return rowOf(input.rows)
         return selector === '[data-block-field]' && input.field ? { dataset: { blockField: input.field } } : null
       },
@@ -93,7 +102,7 @@ const inputOf = ({ form, name }) => {
 const source = new EventTarget()
 const mount = page => {
   handlers.clear()
-  focused = null
+  focus(null)
   stream = crypto.randomUUID()
   el = { ...on(listeners.el), querySelector: () => source, contains: () => false }
   draw(page)
@@ -130,7 +139,7 @@ const commands = {
   },
   type({ value, ...input }) {
     const target = inputOf(input)
-    focused = target
+    focus(target)
     if (target.type === 'hidden') write(target, value)
     else target.value = value
     main().brandoInputRevision++
@@ -142,8 +151,19 @@ const commands = {
     const target = inputOf(input)
     const data = new Map()
     listeners.el.get('formdata')({ target: target.form, formData: { set: (name, value) => data.set(name, value), delete() {} } })
-    for (const pushed of [target, target.form]) listeners.el.get('phx:push')({ target: pushed, detail: { eventType: 'change' } })
-    return { form: { __entry_operation: stamp(), ...Object.fromEntries(data) } }
+    const payload = { meta: {} }
+    for (const pushed of [target, target.form]) listeners.el.get('phx:push')({ target: pushed, detail: { eventType: 'change', payload } })
+    // LiveViewTest has only the form to send it in
+    const typed = payload.meta.__entry_typed && { __entry_typed: JSON.stringify(payload.meta.__entry_typed) }
+    return { form: { __entry_operation: stamp(), ...Object.fromEntries(data), ...typed } }
+  },
+  show: input => ({ value: inputOf(input).value }),
+  blur() {
+    const target = focused
+    focus(null)
+    if (target) listeners.el.get('focusout')?.({ target })
+    // After what the script does then
+    return new Promise(resolve => setTimeout(resolve))
   },
   // With shared typing (`Presence/textSession.js`): the rows that a text is in, by the names
   // the page has for them
@@ -151,21 +171,27 @@ const commands = {
   // What is typed goes as a change of the text
   share(input) {
     shared = { input: inputOf(input), push: recovery.number() }
+    shared.input.brandoText = true
     recovery.sent(shared.input, shared.push)
     return { push: shared.push }
   },
   // The server couldn't take it
-  sentBack() { recovery.sentBack(shared.input, shared.push) },
+  sentBack() {
+    recovery.sentBack(shared.input, shared.push)
+    delete shared.input.brandoText
+  },
   // A colleague's, in the text its editor is in
   merged({ value }) { if (focused) drawInput(focused, value) },
-  blur() { focused = null },
   // The input that is typed in, with the name it has by now
   focused() {
     const input = focused?.isConnected ? { form: focused.form.attrs.id, name: focused.name, value: focused.value } : null
     return { input }
   },
   tell({ event }) { handlers.get('b:recovery')(event) },
-  offline() { recovery.disconnected() },
+  offline() {
+    delete focused?.brandoText
+    recovery.disconnected()
+  },
   online() { recovery.reconnected() },
 }
 
@@ -177,7 +203,7 @@ const answer = value => {
 }
 
 async function run(command) {
-  const result = commands[command.do](command)
+  const result = await commands[command.do](command)
   // What the script does after this task, as it does when LiveView has patched
   await new Promise(setImmediate)
   answer({ ...result, sent, waiting: recovery.waiting })

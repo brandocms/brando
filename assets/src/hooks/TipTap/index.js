@@ -10,6 +10,7 @@ import { resolveCapabilities } from '../../components/TipTap/config'
 import { defaultLabels } from '../../components/TipTap/labels'
 import { write } from '../../Presence/drawn'
 import pending from '../../Presence/pending'
+import { inUse } from '../../Presence/theirs'
 import RichTextPreview from './preview'
 import visitBlock from '../Form/visitBlock'
 import { ONE_INPUT } from '../Form/oneInput'
@@ -277,7 +278,13 @@ export default app => ({
 
   followInput() {
     if (this._collaboration || this._input.brandoText) return
-    if (this.el.dataset.tiptapType !== 'rich_text' || this.el.closest('[data-block-uid]')) return
+    if (this.el.dataset.tiptapType !== 'rich_text' || this.el.closest('[data-block-uid]')) {
+      // A block's editor in use shows its own text until it's left
+      // (`Presence/pendingInputs.js`). Its input has that too: what is typed next would
+      // else be over the server's text, as if that had been seen.
+      if (inUse(this._input)) this._input.value = this._shown
+      return
+    }
     // A form that is not followed is read on Save (the gallery caption's
     // popover, an object config's form): its input keeps the editor's text,
     // not the stored one a patch renders into it.
@@ -541,7 +548,8 @@ export default app => ({
     if (!form || !this._editor || this._destroyed) return
     input.dispatchEvent(new CustomEvent(ONE_INPUT, { bubbles: true }))
     const fields = Array.from(new FormData(form)).filter(([, value]) => typeof value === 'string')
-    form.closest('[phx-hook="Brando.Form"]')?.brandoSent?.(input)
+    const typed = form.closest('[phx-hook="Brando.Form"]')?.brandoSent?.(input)
+    if (typed) fields.push(['__entry_typed', JSON.stringify(typed)])
     this.pushEditorEvent('commit_tiptap', { form: new URLSearchParams(fields).toString(), target: input.name.match(/[^\[\]]+/g) }, onCommitted)
   },
 
